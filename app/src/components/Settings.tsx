@@ -434,7 +434,7 @@ function AccountNameField(props: { account: Account; onError: (text: string) => 
           );
         }}
       />
-      <span class="st-muted st-field-note">How the app names it (the sidebar, favourites). People see the name under Send as.</span>
+      <span class="st-muted st-field-note">How the app names this account (the sidebar, favourites). The name people see your mail is from is beside your address below.</span>
     </Field>
   );
 }
