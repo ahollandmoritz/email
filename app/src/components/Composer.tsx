@@ -29,7 +29,7 @@ import {
 } from '../lib/compose';
 import { switchRecipients, type ReplyRecipients } from '../lib/recipients';
 import { api } from '../api';
-import { composeDraftId, onCloseRequested, onFileDrop, pickFiles, setWindowTitle } from '../lib/windows';
+import { clipboardText, composeDraftId, onCloseRequested, onFileDrop, pickFiles, setWindowTitle } from '../lib/windows';
 import { GMAIL_LIMIT } from '../lib/compose';
 import { MOD } from '../lib/shortcuts';
 import { DRAG, platform } from '../lib/platform';
@@ -608,6 +608,12 @@ const PaletteHighlight = Highlight.extend({
   },
 });
 
+/** The paste-as-plain-text key: ⇧⌘V or ⌥⇧⌘V on a Mac, Ctrl+Shift+V elsewhere. */
+function isPastePlain(e: KeyboardEvent): boolean {
+  if (e.code !== 'KeyV' || !e.shiftKey) return false;
+  return platform === 'macos' ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey && !e.altKey;
+}
+
 /** Pasted HTML without its text and background colors, unless it was copied in the editor
  *  itself (ProseMirror marks its own with `data-pm-slice`). */
 function withoutPastedColors(html: string): string {
@@ -706,6 +712,16 @@ export function Composer() {
         // text would be unreadable on the white mail is read on. What's copied within the
         // message keeps them.
         transformPastedHTML: withoutPastedColors,
+        // Paste as plain text: ⇧⌘V (or the Mac's ⌥⇧⌘V), Ctrl+Shift+V elsewhere. Webviews differ
+        // on that key (some paste with formatting, some not at all), so the app reads the text.
+        handleKeyDown: (view, event) => {
+          if (!isPastePlain(event)) return false;
+          event.preventDefault();
+          void clipboardText().then((text) => {
+            if (text && !view.isDestroyed) view.pasteText(text);
+          });
+          return true;
+        },
         // A picture on the clipboard (a screenshot, an image copied from a page): into the
         // message where the cursor is, not attached. Files dropped on the window still attach.
         handlePaste: (_view, event) => {

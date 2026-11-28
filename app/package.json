@@ -16,6 +16,7 @@
   "dependencies": {
     "@tanstack/solid-virtual": "3.13.48",
     "@tauri-apps/api": "2.12.4",
+    "@tauri-apps/plugin-clipboard-manager": "2.5.0",
     "@tauri-apps/plugin-dialog": "2.8.3",
     "@tiptap/core": "3.32.0",
     "@tiptap/extension-code-block": "3.32.0",

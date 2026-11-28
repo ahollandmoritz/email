@@ -1,6 +1,7 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import { readText } from '@tauri-apps/plugin-clipboard-manager';
 import { emit as tauriEmit, listen as tauriListen } from '@tauri-apps/api/event';
 import { api, isTauri, type FileInfo } from '../api';
 
@@ -132,4 +133,14 @@ export function onFileDrop(over: (on: boolean) => void, drop: (files: FileInfo[]
     const files = [...(e.dataTransfer?.files ?? [])].map((f) => ({ path: f.name, name: f.name, size: f.size }));
     if (files.length) drop(files);
   });
+}
+
+/** The clipboard's text (for pasting it as plain text), or null when it holds none. Read by the
+ *  app itself: no webview pastes as plain text on the same key everywhere. */
+export async function clipboardText(): Promise<string | null> {
+  try {
+    return isTauri ? await readText() : await navigator.clipboard.readText();
+  } catch {
+    return null;
+  }
 }

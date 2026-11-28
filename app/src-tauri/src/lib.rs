@@ -1699,6 +1699,8 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        // Paste as plain text (⇧⌘V / Ctrl+Shift+V) reads the clipboard's text itself.
+        .plugin(tauri_plugin_clipboard_manager::init())
         // Starting at login: a launch agent on macOS, the registry on Windows, an autostart
         // entry on Linux; started with STARTED_AT_LOGIN.
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![STARTED_AT_LOGIN])))

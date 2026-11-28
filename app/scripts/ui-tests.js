@@ -427,6 +427,35 @@ describe('compose', () => {
     }
   });
 
+  test('Ctrl/⌘+Shift+V pastes the clipboard as plain text', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      const popup = context.waitForEvent('page');
+      await page.keyboard.press('c');
+      const w = await popup;
+      w.on('pageerror', (e) => errors.push(e.message));
+      await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(w.url()).origin });
+      const editor = w.locator('.cmp-editor .ProseMirror');
+      await editor.waitFor();
+      await editor.click();
+      await w.evaluate(() =>
+        navigator.clipboard.write([
+          new ClipboardItem({
+            'text/html': new Blob(['<p><b style="color:#d1242f">Bold red</b> and <a href="https://example.com">a link</a></p><p>Second line</p>'], { type: 'text/html' }),
+            'text/plain': new Blob(['Bold red and a link\nSecond line'], { type: 'text/plain' }),
+          }),
+        ]),
+      );
+      await w.keyboard.press('ControlOrMeta+Shift+v');
+      await editor.getByText('Bold red and a link').waitFor();
+      assert.equal(await editor.locator('strong, b, a, span[style]').count(), 0, await editor.innerHTML());
+      assert.ok((await editor.innerText()).includes('Second line'), 'its lines kept');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('--- draws a line and # makes a heading, each styled inline as sent', async () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {
