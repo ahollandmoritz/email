@@ -24,6 +24,11 @@ async function moveOldOrder(): Promise<void> {
   }
 }
 
+/** An account as the app names it: the name the user gave it, else its address. */
+export function accountName(a: { name?: string | null; email: string }): string {
+  return a.name?.trim() || a.email;
+}
+
 /** Each account's marker (letter and colour), told apart from the others'. */
 const marks = createRoot(() => createMemo(() => accountMarks(accounts() ?? [])));
 export function accountMark(a: Account): AccountMark {

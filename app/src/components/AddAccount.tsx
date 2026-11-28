@@ -169,7 +169,7 @@ export function AddAccountForm(props: { onAdded: (a: Account) => void; onCancel?
       </Show>
       <label class="field">
         <span class="field-label">
-          Display name <span class="optional">optional</span>
+          Your name <span class="optional">optional: what people see your mail is from; change it in Settings › Accounts › Send as</span>
         </span>
         <input
           ref={displayNameEl}

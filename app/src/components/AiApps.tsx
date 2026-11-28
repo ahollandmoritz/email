@@ -1,6 +1,6 @@
 import { createResource, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { api, errorMessage, events, type McpConfirm, type McpSettings } from '../api';
-import { accounts } from '../state';
+import { accounts, accountName } from '../state';
 import { platform } from '../lib/platform';
 import { showToast } from './Toast';
 import { clock } from '../lib/format';
@@ -99,7 +99,7 @@ export function AiAppsSection() {
                   {(a) => (
                     <label class="mcp-row">
                       <input type="checkbox" disabled={!st().enabled} checked={allowedAccount(a.id)} onChange={() => toggleAccount(a.id)} />
-                      <span>{a.email}</span>
+                      <span>{accountName(a)}</span>
                     </label>
                   )}
                 </For>

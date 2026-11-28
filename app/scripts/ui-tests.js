@@ -3424,7 +3424,32 @@ describe('favorite folders', () => {
       const favBox = await page.locator('.sidebar .favorites').boundingBox();
       const acctBox = await page.locator('.sidebar .account').first().boundingBox();
       assert.ok(favBox.y < acctBox.y, 'favorites sit above the accounts');
-      assert.ok((await fav.locator('.folder-sub').textContent()).length > 0, 'with more than one account, the row says whose it is');
+      // With more than one account, the row says whose it is: the account's name as the app
+      // shows it (its address until named), not the name its mail goes out under.
+      const sub = fav.locator('.folder-sub');
+      const addr = (await sub.textContent()).trim();
+      assert.match(addr, /^[^@\s]+@[^@\s]+$/, 'not named: its address');
+      // Named in Settings › the account › Identity: that, here and in the sidebar.
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-acct', { hasText: addr }).click();
+      const nameBox = page.locator('.st-field', { hasText: 'Account name' }).locator('input');
+      await nameBox.fill('Home mail');
+      await nameBox.press('Tab');
+      await page.locator('.st-acct-title', { hasText: 'Home mail' }).waitFor();
+      assert.equal(await page.locator('.st-acct-title .st-acct-addr').textContent(), addr, 'its address beside it');
+      await page.keyboard.press('Escape');
+      await page.locator('.settings').waitFor({ state: 'detached' });
+      await hasText(sub, 'Home mail', 'the favourite');
+      assert.match(await fav.getAttribute('title'), new RegExp(`Home mail \\(${addr.replace(/[.]/g, '\\.')}\\)`));
+      assert.ok((await page.locator('.sidebar .account-name').allTextContents()).includes('Home mail'), 'the sidebar');
+      // Emptied: the address again.
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-acct', { hasText: 'Home mail' }).click();
+      await page.locator('.st-field', { hasText: 'Account name' }).locator('input').fill('');
+      await page.locator('.st-field', { hasText: 'Account name' }).locator('input').press('Tab');
+      await page.locator('.st-acct-title', { hasText: addr }).waitFor();
+      await page.keyboard.press('Escape');
+      await hasText(sub, addr, 'back to its address');
       await fav.click();
       await page.waitForSelector('.folder-layer .row');
       assert.equal(await fav.evaluate((e) => e.classList.contains('selected')), true, 'the pinned row opens the folder');

@@ -203,6 +203,13 @@ CREATE TABLE IF NOT EXISTS signatures (
     html     TEXT NOT NULL,
     position INTEGER NOT NULL
 );
+-- An account's own name, as the app shows it (the sidebar, favourites, Settings), set by the
+-- user; none: its address. Apart from display_name, the name its mail is sent under (often the
+-- same for all of one person's accounts). A table, not a column: added with no schema step.
+CREATE TABLE IF NOT EXISTS account_names (
+    account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL
+);
 -- Other addresses an account sends as (see crate::identities).
 CREATE TABLE IF NOT EXISTS identities (
     id         INTEGER PRIMARY KEY,
@@ -1037,10 +1044,12 @@ impl Store {
             params![email, display_name, provider.as_str(), host, port],
         )?;
         let id: i64 = db.query_row("SELECT id FROM accounts WHERE email=?1", [email], |r| r.get(0))?;
-        let (smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, graph) = db.query_row(
-            "SELECT smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, coalesce(graph, 0) FROM accounts WHERE id=?1",
+        let (smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, graph, name) = db.query_row(
+            "SELECT smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, coalesce(graph, 0),
+                    (SELECT name FROM account_names n WHERE n.account_id = accounts.id)
+             FROM accounts WHERE id=?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?, AuthKind::parse(&r.get::<_, String>(2)?), r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, AuthKind::parse(&r.get::<_, String>(2)?), r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
         )?;
         Ok(Account {
             id,
@@ -1056,6 +1065,7 @@ impl Store {
             graph,
             mark_letter,
             mark_color,
+            name,
         })
     }
 
@@ -1071,7 +1081,7 @@ impl Store {
         let db = self.db();
         let mut stmt = db.prepare(
             "SELECT id, email, display_name, provider, imap_host, imap_port, smtp_host, smtp_port, auth, keywords,
-                    mark_letter, mark_color, coalesce(graph, 0)
+                    mark_letter, mark_color, coalesce(graph, 0), (SELECT name FROM account_names n WHERE n.account_id = accounts.id)
              FROM accounts ORDER BY position IS NULL, position, id",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -1089,6 +1099,7 @@ impl Store {
                 mark_letter: r.get(10)?,
                 mark_color: r.get(11)?,
                 graph: r.get(12)?,
+                name: r.get(13)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -2780,6 +2791,18 @@ impl Store {
     }
 
     /// An account's marker as the user set it (None: automatic).
+    /// The account's own name as the app shows it; empty or None: its address.
+    pub fn set_account_name(&self, account_id: i64, name: Option<&str>) -> Result<()> {
+        match name.map(str::trim).filter(|n| !n.is_empty()) {
+            Some(n) => self.db().execute(
+                "INSERT INTO account_names (account_id, name) VALUES (?1, ?2) ON CONFLICT(account_id) DO UPDATE SET name=excluded.name",
+                params![account_id, n],
+            )?,
+            None => self.db().execute("DELETE FROM account_names WHERE account_id=?1", [account_id])?,
+        };
+        Ok(())
+    }
+
     pub fn set_account_mark(&self, account_id: i64, letter: Option<&str>, color: Option<&str>) -> Result<()> {
         self.db().execute(
             "UPDATE accounts SET mark_letter=?2, mark_color=?3 WHERE id=?1",

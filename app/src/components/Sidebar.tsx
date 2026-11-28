@@ -4,7 +4,7 @@ import { folderMenu } from './ContextMenu';
 import { hint } from '../lib/shortcuts';
 import { createStore } from 'solid-js/store';
 import { api, errorMessage, type Account, type Folder, type FolderRole, type SyncStatus } from '../api';
-import { checkNow, checking, folderById, foldersByAccount, moveAccount, selectedFolderId, selectFolder, syncByAccount, accounts, mainView, setMainView } from '../state';
+import { checkNow, checking, folderById, foldersByAccount, moveAccount, selectedFolderId, selectFolder, syncByAccount, accounts, mainView, setMainView, accountName } from '../state';
 import { AccountDot } from './FolderSwitcher';
 import { cancelExport, exportLabel, exportNow } from '../lib/exports';
 import { fmtNum, loadPref, savePref } from '../lib/format';
@@ -250,7 +250,7 @@ function SyncPopoverRow(props: { account: Account; status: SyncStatus | undefine
       <div class="sf-row sp-row" classList={{ error: isAttention(phase()), warn: isWarning(phase()), active: active() }}>
         <AccountDot account={props.account} size={22} />
         <span class="sf-email" title={props.account.email}>
-          {props.account.email}
+          {accountName(props.account)}
         </span>
         <span class="sf-status sp-status">
           <StatusGlyph phase={phase()} />
@@ -484,7 +484,7 @@ function FolderRow(props: { folder: Folder; depth: number; role?: boolean; fav?:
       onContextMenu={(e) => folderMenu(e, props.folder)}
       title={
         props.fav
-          ? `${props.folder.path.join(' / ')}\n${acct()?.email ?? ''}\nDrag (or ${platform === 'macos' ? '⌥' : 'Alt'}+↑/↓) to reorder`
+          ? `${props.folder.path.join(' / ')}\n${acct() ? (acct()!.name?.trim() ? `${acct()!.name!.trim()} (${acct()!.email})` : acct()!.email) : ''}\nDrag (or ${platform === 'macos' ? '⌥' : 'Alt'}+↑/↓) to reorder`
           : props.folder.path.join(' / ')
       }
     >
@@ -493,7 +493,9 @@ function FolderRow(props: { folder: Folder; depth: number; role?: boolean; fav?:
       </span>
       <span class="folder-name">{props.folder.displayName}</span>
       <Show when={props.fav && (accounts() ?? []).length > 1}>
-        <span class="folder-sub">{acct()?.displayName || acct()?.email}</span>
+        {/* Which account's: its name as the app shows it (its address unless the user named it;
+            not the name mail goes out under, often the same for all of one person's accounts). */}
+        <span class="folder-sub">{acct() ? accountName(acct()!) : ''}</span>
       </Show>
       <Badge n={badgeFor(props.folder)} />
     </button>
@@ -768,13 +770,13 @@ function AccountSection(props: { account: Account; index: number }) {
           toggleAccount(props.account.id);
         }}
         aria-expanded={!collapsed()}
-        title={`${props.account.displayName && props.account.displayName !== props.account.email ? `${props.account.displayName} <${props.account.email}>` : props.account.email}\nDrag (or ${platform === 'macos' ? '⌥' : 'Alt'}+↑/↓) to reorder`}
+        title={`${props.account.name?.trim() ? `${props.account.name.trim()} (${props.account.email})` : props.account.email}\nDrag (or ${platform === 'macos' ? '⌥' : 'Alt'}+↑/↓) to reorder`}
       >
         <span class="disclosure" classList={{ open: !collapsed() }}>
           <ChevronIcon size={12} />
         </span>
         <AccountDot account={props.account} size={16} />
-        <span class="account-name">{props.account.email}</span>
+        <span class="account-name">{accountName(props.account)}</span>
         {/* Always-reserved slot so the header never shifts when a problem appears. */}
         <span class="acct-flag" aria-hidden={!isAttention(status()?.phase)}>
           <Show when={status()?.phase === 'auth'}>

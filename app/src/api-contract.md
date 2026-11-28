@@ -181,6 +181,7 @@ interface SyncStatus {
 | `forget_address` | `{ addr }` | `void` — leaves the address out of `suggest_addresses` from now on |
 | `take_mailto_links` | – | `string[]` — `mailto:` links other programs sent (the `mailto` event says some came), each once |
 | `set_account_order` | `{ ids }` | `void` — the order accounts are listed in (`list_accounts`), first to last; others after them |
+| `set_account_name` | `{ accountId, name }` | `void` — the account's own name as the app shows it (`Account.name`); null or empty: its address. Apart from `displayName`, the name its mail is sent under |
 | `set_account_mark` | `{ accountId, letter, color }` | `void` — the account's marker: one letter, a palette colour name; `null` = automatic |
 | `update_password` | `{ accountId, password }` | `void` — verifies with the server (throws a readable string if rejected), saves to the keychain, restarts sync |
 | `set_allow_remote` | `{ id, allow }` | `void` — remembers the "Load images" choice per message |
