@@ -2176,7 +2176,7 @@ impl Core {
     }
 
     /// Always load remote images in mail from everyone at this message's sender's domain;
-    /// returns it ("@papercut.com"). Only when the user turned such rules on (Settings ›
+    /// returns it ("@example.com"). Only when the user turned such rules on (Settings ›
     /// General › Privacy), not for gmail.com and the like (anyone can write from there), and
     /// where the account's server checks senders, only when it vouched for this one.
     pub fn allow_remote_from_domain(&self, id: i64) -> Result<String> {
@@ -2582,19 +2582,19 @@ mod send_as_tests {
         let dir = std::env::temp_dir().join(format!("mail-core-send-as-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let core = Core::open(&dir, Secrets::memory()).unwrap();
-        let acct = core.store.insert_account("lars@pehrsson.info", "Lars Pehrsson", Provider::Imap, "imap.example.com", 993).unwrap();
+        let acct = core.store.insert_account("john@example.com", "John Doe", Provider::Imap, "imap.example.com", 993).unwrap();
         core.store.set_smtp_server(acct.id, Some(("smtp.example.com", 587))).unwrap();
         let lf = |name: &str, role| ListedFolder { raw_name: name.into(), path: vec![name.into()], role: Some(role), selectable: true };
         core.store.sync_folder_list(acct.id, &[lf("INBOX", FolderRole::Inbox), lf("Sent", FolderRole::Sent), lf("Drafts", FolderRole::Drafts)]).unwrap();
 
         // Kept and checked.
-        let au = core.save_identity(identity(acct.id, " lars@pehrsson.au ", "Lars", true)).unwrap();
+        let au = core.save_identity(identity(acct.id, " john@example.net ", "John", true)).unwrap();
         let shop = core.save_identity(identity(acct.id, "shop@store.example", "", false)).unwrap();
-        for bad in ["lars@pehrsson.info", "LARS@pehrsson.au", "nobody"] {
+        for bad in ["john@example.com", "JOHN@example.net", "nobody"] {
             assert!(core.save_identity(identity(acct.id, bad, "", false)).is_err(), "{bad}");
         }
         let list = core.identities().unwrap();
-        assert_eq!(list.iter().map(|i| (i.email.as_str(), i.is_default)).collect::<Vec<_>>(), [("lars@pehrsson.au", true), ("shop@store.example", false)]);
+        assert_eq!(list.iter().map(|i| (i.email.as_str(), i.is_default)).collect::<Vec<_>>(), [("john@example.net", true), ("shop@store.example", false)]);
         // One default per account: making another the default takes it from the first.
         let mut s = list[1].clone();
         s.is_default = true;
@@ -2639,10 +2639,10 @@ mod send_as_tests {
             .collect();
         assert_eq!(sent.len(), 3);
         let from = |raw: &str| raw.lines().find(|l| l.starts_with("From:")).unwrap_or_default().to_string();
-        assert!(from(&sent[0].0).contains("Lars") && from(&sent[0].0).contains("<lars@pehrsson.au>"), "{}", from(&sent[0].0));
-        assert!(from(&sent[1].0).contains("Lars Pehrsson") && from(&sent[1].0).contains("<shop@store.example>"), "no name of its own: the account's: {}", from(&sent[1].0));
-        assert!(from(&sent[2].0).contains("<lars@pehrsson.info>"), "{}", from(&sent[2].0));
-        assert!(sent.iter().all(|(_, env)| env == "lars@pehrsson.info"), "the account's own address as the envelope sender");
+        assert!(from(&sent[0].0).contains("John") && from(&sent[0].0).contains("<john@example.net>"), "{}", from(&sent[0].0));
+        assert!(from(&sent[1].0).contains("John Doe") && from(&sent[1].0).contains("<shop@store.example>"), "no name of its own: the account's: {}", from(&sent[1].0));
+        assert!(from(&sent[2].0).contains("<john@example.com>"), "{}", from(&sent[2].0));
+        assert!(sent.iter().all(|(_, env)| env == "john@example.com"), "the account's own address as the envelope sender");
         // An address that isn't the account's (or no longer is): not sent.
         assert!(core.send_message(req(Some(9999))).await.is_err());
 
@@ -2653,7 +2653,7 @@ mod send_as_tests {
             let rec = HeaderRecord { uid, subject: format!("m{uid}"), from_addr: "bob@example.org".into(), to_addrs: to.into(), date: 1_800_000_000, ..Default::default() };
             core.store.upsert_headers(acct.id, inbox, &[rec], &none).unwrap();
             let id = core.store.message_ids_for_uids(inbox, &[uid]).unwrap()[0];
-            let raw = format!("{delivered}From: Bob <bob@example.org>\r\nTo: {to}\r\nCc: lars@pehrsson.au, ann@example.org\r\nSubject: m{uid}\r\nContent-Type: text/plain\r\n\r\nHello\r\n");
+            let raw = format!("{delivered}From: Bob <bob@example.org>\r\nTo: {to}\r\nCc: john@example.net, ann@example.org\r\nSubject: m{uid}\r\nContent-Type: text/plain\r\n\r\nHello\r\n");
             core.store.store_body(id, raw.as_bytes(), None, false, None).unwrap();
             id
         };
@@ -2663,10 +2663,10 @@ mod send_as_tests {
         let all: Vec<String> = ctx.to.iter().chain(&ctx.cc).map(|a| a.addr.clone()).collect();
         assert_eq!(all, ["bob@example.org", "ann@example.org"], "none of the account's addresses");
         // Came to the account's own address: answered from it.
-        let to_me = mail(2, "lars@pehrsson.info", "");
+        let to_me = mail(2, "john@example.com", "");
         assert_eq!(core.reply_context(to_me, ReplyMode::Reply).await.unwrap().from_identity, Some(au), "Cc has .au: that one");
         // Only the server's note says where it came to (a catch-all, Bcc): that domain's.
-        let bcc = mail(3, "list@lists.example", "Delivered-To: webshop@pehrsson.au\r\n");
+        let bcc = mail(3, "list@lists.example", "Delivered-To: webshop@example.net\r\n");
         assert_eq!(core.reply_context(bcc, ReplyMode::Reply).await.unwrap().from_identity, Some(au));
 
         // Removing the account removes its addresses.

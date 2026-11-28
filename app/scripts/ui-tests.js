@@ -1989,7 +1989,7 @@ describe('signatures', () => {
       await page.waitForFunction(() => document.querySelector('.sig-name')?.value === 'Signature');
       await page.locator('.sig-name').fill('Work');
       await page.locator('.sig-editor .ProseMirror').click();
-      await page.keyboard.type('Lars Pehrsson, Example AB');
+      await page.keyboard.type('John Doe, Example Inc.');
       await page.waitForTimeout(700);
       await page.locator('.sig-add').click();
       await page.waitForFunction(() => document.querySelector('.sig-name')?.value === 'Signature 2');
@@ -2006,7 +2006,7 @@ describe('signatures', () => {
       const w = await popup;
       w.on('pageerror', (e) => errors.push(e.message));
       await w.locator('.cmp-sig-body').waitFor();
-      assert.equal((await w.locator('.cmp-sig-body').textContent()).trim(), 'Lars Pehrsson, Example AB');
+      assert.equal((await w.locator('.cmp-sig-body').textContent()).trim(), 'John Doe, Example Inc.');
       // The picker shows the one in use (not "No signature").
       await w.waitForTimeout(300);
       const sigBox = w.locator('.sel.cmp-sig-select');
@@ -2173,7 +2173,7 @@ describe('signature html', () => {
       await page.waitForFunction(() => document.querySelector('.sig-name')?.value === 'Signature');
       await page.locator('.sig-html-btn').click();
       assert.equal(await page.locator('.sig-editor').isVisible(), false);
-      await page.locator('textarea.sig-html').fill('<p style="color:#c00">Lars</p><table><tr><td style="color:navy">PaperCut</td></tr></table>');
+      await page.locator('textarea.sig-html').fill('<p style="color:#c00">John</p><table><tr><td style="color:navy">Example Inc.</td></tr></table>');
       await page.waitForTimeout(800);
       await page.locator('.sig-preview p[style*="color"]').waitFor();
       assert.equal(await page.locator('.sig-html-btn').getAttribute('aria-pressed'), 'true');
@@ -2189,7 +2189,7 @@ describe('signature html', () => {
       const w = await popup;
       w.on('pageerror', (e) => errors.push(e.message));
       await w.locator('.cmp-sig-body p[style*="color"]').waitFor();
-      assert.match(await w.locator('.cmp-sig-body').textContent(), /PaperCut/);
+      assert.match(await w.locator('.cmp-sig-body').textContent(), /Example Inc\./);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -2242,7 +2242,7 @@ describe('signature pictures', () => {
       await page.locator('.sig-add').click();
       await page.waitForFunction(() => document.querySelector('.sig-name')?.value === 'Signature');
       await page.locator('.sig-editor .ProseMirror').click();
-      await page.keyboard.type('Lars ');
+      await page.keyboard.type('John ');
       // Paste a 2000×1000 picture (a big screenshot): it comes in scaled down to 800 wide.
       await page.locator('.sig-editor .ProseMirror').evaluate(async (el) => {
         const c = document.createElement('canvas');

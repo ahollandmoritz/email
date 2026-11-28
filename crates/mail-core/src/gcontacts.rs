@@ -1027,9 +1027,9 @@ mod tests {
             "addresses": [{ "formattedValue": "1 Main St\nMelbourne VIC 3000", "formattedType": "Home" }],
             "birthdays": [{ "date": { "month": 5, "day": 14 } }],
             "events": [{ "date": { "year": 2001, "month": 6, "day": 2 }, "formattedType": "Anniversary" }],
-            "urls": [{ "value": "https://pehrsson.info", "formattedType": "Homepage" }],
+            "urls": [{ "value": "https://example.com", "formattedType": "Homepage" }],
             "relations": [{ "person": "Oliver", "formattedType": "Child" }],
-            "imClients": [{ "username": "lars.p", "formattedProtocol": "Skype" }],
+            "imClients": [{ "username": "john.d", "formattedProtocol": "Skype" }],
         });
         let d = details(&p);
         assert_eq!((d.title.as_str(), d.department.as_str()), ("Engineer", "R&D"));
@@ -1039,9 +1039,9 @@ mod tests {
         assert_eq!(d.addresses[0].value, "1 Main St\nMelbourne VIC 3000");
         assert_eq!(d.birthday, Some(Day { year: None, month: 5, day: 14 }));
         assert_eq!(d.events, [(Day { year: Some(2001), month: 6, day: 2 }, "Anniversary".to_string())]);
-        assert_eq!(d.websites[0].value, "https://pehrsson.info");
+        assert_eq!(d.websites[0].value, "https://example.com");
         assert_eq!(d.relations[0], Labeled { value: "Oliver".into(), label: "Child".into() });
-        assert_eq!(d.chat[0], Labeled { value: "lars.p".into(), label: "Skype".into() });
+        assert_eq!(d.chat[0], Labeled { value: "john.d".into(), label: "Skype".into() });
         assert_eq!(d.link.as_deref(), Some("https://contacts.google.com/person/c123"));
         // A person with nothing more: empty, no errors.
         assert_eq!(details(&json!({})), Details::default());

@@ -87,12 +87,12 @@ mod tests {
 
     #[test]
     fn suggestions_by_name_company_or_address() {
-        let cards = [card("Åsa Berg", &["asa@x.se", "asa.berg@y.com"], "Acme"), card("Bob Ek", &["bob@acme.com"], "")];
+        let cards = [card("Åsa Berg", &["asa@x.example", "asa.berg@y.example"], "Acme"), card("Bob Ek", &["bob@acme.example"], "")];
         let got = |q: &str| suggest(&cards, q, 10).into_iter().map(|a| a.addr).collect::<Vec<_>>();
-        assert_eq!(got("åsa"), ["asa.berg@y.com", "asa@x.se"]);
-        assert_eq!(got("berg"), ["asa.berg@y.com", "asa@x.se"]);
-        assert_eq!(got("acme"), ["bob@acme.com", "asa.berg@y.com", "asa@x.se"], "the address's domain, or the company (Å after B)");
-        assert_eq!(got("bob"), ["bob@acme.com"]);
+        assert_eq!(got("åsa"), ["asa.berg@y.example", "asa@x.example"]);
+        assert_eq!(got("berg"), ["asa.berg@y.example", "asa@x.example"]);
+        assert_eq!(got("acme"), ["bob@acme.example", "asa.berg@y.example", "asa@x.example"], "the address's domain, or the company (Å after B)");
+        assert_eq!(got("bob"), ["bob@acme.example"]);
         assert!(got("zed").is_empty() && got(" ").is_empty());
         assert_eq!(suggest(&cards, "bob", 1)[0].name.as_deref(), Some("Bob Ek"));
     }

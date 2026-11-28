@@ -107,11 +107,11 @@ mod tests {
 
     #[test]
     fn replies_go_out_from_the_address_mail_came_to() {
-        let ids = [id(1, "lars@pehrsson.au", true), id(2, "info@shop.example", false)];
-        let me = "lars@pehrsson.info";
+        let ids = [id(1, "john@example.net", true), id(2, "info@shop.example", false)];
+        let me = "john@example.com";
         assert_eq!(for_reply(me, &ids, &to(&["Bob <x>", "INFO@shop.example"])), Some(2), "the identity, any case");
-        assert_eq!(for_reply(me, &ids, &to(&["lars@pehrsson.info"])), None, "the account's own address");
-        assert_eq!(for_reply(me, &ids, &to(&["webshop@pehrsson.au"])), Some(1), "a catch-all: the address at that domain");
+        assert_eq!(for_reply(me, &ids, &to(&["john@example.com"])), None, "the account's own address");
+        assert_eq!(for_reply(me, &ids, &to(&["webshop@example.net"])), Some(1), "a catch-all: the address at that domain");
         assert_eq!(for_reply(me, &ids, &to(&["list@lists.example"])), Some(1), "neither: the default");
         assert_eq!(for_reply(me, &[id(1, "a@b.example", false)], &to(&["list@lists.example"])), None, "no default: the account's own");
         // Several at the domain: the default one.
@@ -121,13 +121,13 @@ mod tests {
 
     #[test]
     fn the_sender_has_the_identity_s_name_or_the_account_s() {
-        let mut named = id(3, "lars@pehrsson.au", false);
-        named.name = " Lars P ".into();
+        let mut named = id(3, "john@example.net", false);
+        named.name = " John D ".into();
         let ids = [named, id(4, "x@y.example", false)];
-        let s = |i| sender("lars@pehrsson.info", "Lars Pehrsson", &ids, i);
-        assert_eq!(s(None), Some(Addr { name: Some("Lars Pehrsson".into()), addr: "lars@pehrsson.info".into() }));
-        assert_eq!(s(Some(3)), Some(Addr { name: Some("Lars P".into()), addr: "lars@pehrsson.au".into() }));
-        assert_eq!(s(Some(4)).unwrap().name.as_deref(), Some("Lars Pehrsson"), "no name of its own");
+        let s = |i| sender("john@example.com", "John Doe", &ids, i);
+        assert_eq!(s(None), Some(Addr { name: Some("John Doe".into()), addr: "john@example.com".into() }));
+        assert_eq!(s(Some(3)), Some(Addr { name: Some("John D".into()), addr: "john@example.net".into() }));
+        assert_eq!(s(Some(4)).unwrap().name.as_deref(), Some("John Doe"), "no name of its own");
         assert_eq!(s(Some(99)), None, "not one of the account's");
     }
 

@@ -3176,7 +3176,7 @@ impl Store {
     }
 
     /// "Load images" chosen for this message, or always for its sender or the sender's domain
-    /// ("@papercut.com" takes ann@papercut.com and ann@mail.papercut.com, not ann@xpapercut.com).
+    /// ("@example.com" takes ann@example.com and ann@mail.example.com, not ann@xexample.com).
     /// `domain_verified`: a domain's rule counts (domain rules are on, and the From address is
     /// believed, `Core::from_believed`). `sender_verified`: a rule for the sender's own address
     /// counts (false where the server checks senders and didn't vouch for this one).
@@ -5135,12 +5135,12 @@ mod tests {
         let store = Store::open(&dir).unwrap();
         let card = |name: &str, emails: &[&str]| Card { name: name.into(), emails: emails.iter().map(|s| s.to_string()).collect(), ..Default::default() };
         let bob = store.save_card(card("bob", &["bob@x.com", " BOB@x.com"])).unwrap();
-        let asa = store.save_card(card("Åsa", &["asa@x.se"])).unwrap();
+        let asa = store.save_card(card("Åsa", &["asa@x.example"])).unwrap();
         assert!(store.save_card(card(" ", &[])).is_err(), "needs something to show");
         let all = store.cards().unwrap();
         assert_eq!(all.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["bob", "Åsa"], "by name, any case");
         assert_eq!(all[0].emails, ["bob@x.com"], "the same address once");
-        store.save_card(Card { id: asa, company: "Acme".into(), phones: vec!["+46 70".into()], ..card("Åsa B", &["asa@x.se"]) }).unwrap();
+        store.save_card(Card { id: asa, company: "Acme".into(), phones: vec!["+46 70".into()], ..card("Åsa B", &["asa@x.example"]) }).unwrap();
         let a = store.cards().unwrap().into_iter().find(|c| c.id == asa).unwrap();
         assert_eq!((a.name.as_str(), a.company.as_str(), a.phones.len()), ("Åsa B", "Acme", 1));
         store.delete_card(bob).unwrap();
@@ -5155,13 +5155,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let store = Store::open(&dir).unwrap();
         let a = store.insert_account("x@example.com", "x", Provider::Imap, "h", 993).unwrap();
-        let work = store.save_signature(None, " Work ", "<p><b>Lars</b></p>").unwrap();
+        let work = store.save_signature(None, " Work ", "<p><b>John</b></p>").unwrap();
         let home = store.save_signature(None, "Home", "<p>L</p>").unwrap();
         assert!(store.save_signature(None, "  ", "x").is_err(), "needs a name");
-        store.save_signature(Some(home), "Home", "<p>Lars</p>").unwrap();
+        store.save_signature(Some(home), "Home", "<p>John</p>").unwrap();
         store.set_signature_defaults(a.id, Some(work), Some(home)).unwrap();
         let s = store.signatures().unwrap();
-        assert_eq!(s.signatures.iter().map(|x| (x.name.as_str(), x.html.as_str())).collect::<Vec<_>>(), [("Work", "<p><b>Lars</b></p>"), ("Home", "<p>Lars</p>")]);
+        assert_eq!(s.signatures.iter().map(|x| (x.name.as_str(), x.html.as_str())).collect::<Vec<_>>(), [("Work", "<p><b>John</b></p>"), ("Home", "<p>John</p>")]);
         assert_eq!((s.defaults[0].new_id, s.defaults[0].reply_id), (Some(work), Some(home)));
         store.delete_signature(work).unwrap();
         let s = store.signatures().unwrap();

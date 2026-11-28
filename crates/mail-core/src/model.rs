@@ -352,7 +352,7 @@ pub struct MessageDetail {
     pub has_remote_content: bool,
     /// The user chose "Load images" for this message before.
     pub remote_allowed: bool,
-    /// The sender's own domain ("papercut.com", from "ann@mail.papercut.com"), for "Always from
+    /// The sender's own domain ("example.com", from "ann@mail.example.com"), for "Always from
     /// everyone at …"; None for mail services anyone has an address at (gmail.com…), and when
     /// the account's server checks senders and this one didn't pass (`Core::from_believed`).
     pub sender_domain: Option<String>,

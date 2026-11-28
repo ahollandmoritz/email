@@ -580,7 +580,7 @@ mod tests {
     fn domains() {
         assert_eq!(icon_domain("noreply@email.stackoverflow.com").as_deref(), Some("stackoverflow.com"));
         assert_eq!(icon_domain("Jane <jane@shop.example.co.uk>").as_deref(), Some("example.co.uk"));
-        assert_eq!(icon_domain("a@papercut.com").as_deref(), Some("papercut.com"));
+        assert_eq!(icon_domain("a@example.org").as_deref(), Some("example.org"));
         assert_eq!(icon_domain("someone@gmail.com"), None, "shared");
         assert_eq!(icon_domain("someone@hotmail.co.uk"), None, "shared");
         assert_eq!(icon_domain("no-domain"), None);

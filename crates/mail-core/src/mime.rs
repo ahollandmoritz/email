@@ -971,8 +971,8 @@ pub(crate) mod tests {
 
     #[test]
     fn signatures_keep_formatting_only() {
-        let out = sanitize_signature(r#"<p><b>Lars</b> <a href="https://x.se" onclick="x()">x.se</a></p><style>body{display:none}</style><script>1</script>"#);
-        assert!(out.contains("<b>Lars</b>") && out.contains(r#"href="https://x.se""#));
+        let out = sanitize_signature(r#"<p><b>John</b> <a href="https://example.com" onclick="x()">example.com</a></p><style>body{display:none}</style><script>1</script>"#);
+        assert!(out.contains("<b>John</b>") && out.contains(r#"href="https://example.com""#));
         assert!(!out.contains("onclick") && !out.contains("<style") && !out.contains("script"));
         // A pasted picture stays; data: anywhere else (or not an image) goes.
         let img = sanitize_signature(r#"<p><img src="data:image/png;base64,iVBORw0KGgo=" width="120" height="40"><a href="data:text/html;base64,PHNjcmlwdD4=">x</a><img src="data:image/svg+xml;base64,PHN2Zz4="></p>"#);
@@ -980,7 +980,7 @@ pub(crate) mod tests {
         assert!(!img.contains("data:text/html") && !img.contains("svg+xml"), "{img}");
         // Pasted HTML: colours, fonts, tables kept; scripted CSS not.
         let pasted = sanitize_signature(
-            r#"<table cellpadding="0" style="border-collapse:collapse"><tr><td valign="top" style="color:#c00;font-family:Georgia"><font color="navy" face="Arial">Lars</font></td><td style="background:url(javascript:alert(1))">x</td></tr></table>"#,
+            r#"<table cellpadding="0" style="border-collapse:collapse"><tr><td valign="top" style="color:#c00;font-family:Georgia"><font color="navy" face="Arial">John</font></td><td style="background:url(javascript:alert(1))">x</td></tr></table>"#,
         );
         assert!(pasted.contains(r#"style="color:#c00;font-family:Georgia""#) && pasted.contains(r#"<font color="navy" face="Arial">"#), "{pasted}");
         assert!(pasted.contains(r#"cellpadding="0""#) && pasted.contains(r#"valign="top""#), "{pasted}");
@@ -1030,12 +1030,12 @@ pub(crate) mod tests {
 
     #[test]
     fn title_is_not_shown() {
-        let html = "<!DOCTYPE html><html lang=\"en\"><head><title>bp Australia</title><meta charset=\"utf-8\"><style>p{color:red}</style></head><body><p>Hi Lars,</p></body></html>";
+        let html = "<!DOCTYPE html><html lang=\"en\"><head><title>Newsletter</title><meta charset=\"utf-8\"><style>p{color:red}</style></head><body><p>Hi John,</p></body></html>";
         let out = sanitize_html(html, &HashMap::new());
         assert!(!out.contains("bp Australia"), "{out}");
-        assert!(out.contains("Hi Lars,") && out.contains("p{color:red}"), "{out}");
-        let sig = sanitize_signature("<html><head><title>Signature</title></head><body><b>Lars</b></body></html>");
-        assert!(!sig.contains("Signature") && sig.contains("<b>Lars</b>"), "{sig}");
+        assert!(out.contains("Hi John,") && out.contains("p{color:red}"), "{out}");
+        let sig = sanitize_signature("<html><head><title>Signature</title></head><body><b>John</b></body></html>");
+        assert!(!sig.contains("Signature") && sig.contains("<b>John</b>"), "{sig}");
     }
 
     /// FLOWED_IDS=1,2,3 BODIES_DB=/path/bodies.db cargo test -p mail-core real_flowed -- --ignored --nocapture
