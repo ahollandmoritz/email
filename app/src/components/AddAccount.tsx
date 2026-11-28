@@ -169,7 +169,7 @@ export function AddAccountForm(props: { onAdded: (a: Account) => void; onCancel?
       </Show>
       <label class="field">
         <span class="field-label">
-          Your name <span class="optional">optional: what people see your mail is from; change it later on the account's Identity tab in Settings</span>
+          Your name <span class="optional">optional</span>
         </span>
         <input
           ref={displayNameEl}
@@ -179,6 +179,7 @@ export function AddAccountForm(props: { onAdded: (a: Account) => void; onCancel?
           value={displayName()}
           onInput={(e) => setDisplayName(e.currentTarget.value)}
         />
+        <div class="field-hint">What people see your mail is from.</div>
       </label>
 
       <button type="button" class="advanced-toggle" onClick={() => setAdvanced((v) => !v)} aria-expanded={advanced()}>

@@ -4,7 +4,7 @@ import { folderMenu } from './ContextMenu';
 import { hint } from '../lib/shortcuts';
 import { createStore } from 'solid-js/store';
 import { api, errorMessage, type Account, type Folder, type FolderRole, type SyncStatus } from '../api';
-import { checkNow, checking, folderById, foldersByAccount, moveAccount, selectedFolderId, selectFolder, syncByAccount, accounts, mainView, setMainView, accountName } from '../state';
+import { checkNow, checking, folderById, foldersByAccount, moveAccount, selectedFolderId, selectFolder, syncByAccount, accounts, mainView, setMainView, accountName, accountTitle } from '../state';
 import { AccountDot } from './FolderSwitcher';
 import { cancelExport, exportLabel, exportNow } from '../lib/exports';
 import { fmtNum, loadPref, savePref } from '../lib/format';
@@ -484,7 +484,7 @@ function FolderRow(props: { folder: Folder; depth: number; role?: boolean; fav?:
       onContextMenu={(e) => folderMenu(e, props.folder)}
       title={
         props.fav
-          ? `${props.folder.path.join(' / ')}\n${acct() ? (acct()!.name?.trim() ? `${acct()!.name!.trim()} (${acct()!.email})` : acct()!.email) : ''}\nDrag (or ${platform === 'macos' ? '⌥' : 'Alt'}+↑/↓) to reorder`
+          ? `${props.folder.path.join(' / ')}\n${acct() ? accountTitle(acct()!) : ''}\nDrag (or ${platform === 'macos' ? '⌥' : 'Alt'}+↑/↓) to reorder`
           : props.folder.path.join(' / ')
       }
     >
@@ -770,7 +770,7 @@ function AccountSection(props: { account: Account; index: number }) {
           toggleAccount(props.account.id);
         }}
         aria-expanded={!collapsed()}
-        title={`${props.account.name?.trim() ? `${props.account.name.trim()} (${props.account.email})` : props.account.email}\nDrag (or ${platform === 'macos' ? '⌥' : 'Alt'}+↑/↓) to reorder`}
+        title={`${accountTitle(props.account)}\nDrag (or ${platform === 'macos' ? '⌥' : 'Alt'}+↑/↓) to reorder`}
       >
         <span class="disclosure" classList={{ open: !collapsed() }}>
           <ChevronIcon size={12} />

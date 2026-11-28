@@ -308,8 +308,8 @@ async fn set_account_order(core: State<'_, Arc<Core>>, ids: Vec<i64>) -> Res<()>
 }
 
 #[tauri::command]
-async fn set_account_name(core: State<'_, Arc<Core>>, account_id: i64, name: Option<String>) -> Res<()> {
-    core.set_account_name(account_id, name.as_deref()).map_err(err)
+async fn set_account_nickname(core: State<'_, Arc<Core>>, account_id: i64, nickname: Option<String>) -> Res<()> {
+    core.set_account_nickname(account_id, nickname.as_deref()).map_err(err)
 }
 
 #[tauri::command]
@@ -1852,7 +1852,7 @@ pub fn run() {
             set_display_name,
             set_account_order,
             set_account_mark,
-            set_account_name,
+            set_account_nickname,
             detect_provider,
             add_microsoft_account,
             microsoft_sign_in_again,

@@ -24,9 +24,15 @@ async function moveOldOrder(): Promise<void> {
   }
 }
 
-/** An account as the app names it: the name the user gave it, else its address. */
-export function accountName(a: { name?: string | null; email: string }): string {
-  return a.name?.trim() || a.email;
+/** An account as the app names it: its nickname, else its address. */
+export function accountName(a: { nickname?: string | null; email: string }): string {
+  return a.nickname?.trim() || a.email;
+}
+
+/** For a tooltip: the nickname with the address beside it, else the address. */
+export function accountTitle(a: { nickname?: string | null; email: string }): string {
+  const n = a.nickname?.trim();
+  return n ? `${n} (${a.email})` : a.email;
 }
 
 /** Each account's marker (letter and colour), told apart from the others'. */

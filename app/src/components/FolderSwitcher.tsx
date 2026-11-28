@@ -6,7 +6,7 @@ import type { Account, Folder } from '../api';
 import { fmtNum } from '../lib/format';
 import { DRAG } from '../lib/platform';
 import { norm } from '../lib/query';
-import { accountMark, accounts, folderById, foldersByAccount, selectedFolderId, selectFolder, accountName } from '../state';
+import { accountMark, accounts, folderById, foldersByAccount, selectedFolderId, selectFolder, accountName, accountTitle } from '../state';
 import { ChevronIcon, RoleIcon } from './Icons';
 import { isInboxPath, ROLE_ORDER } from './Sidebar';
 
@@ -25,7 +25,7 @@ export function AccountDot(props: { account: Account; size?: number }) {
       class="acct-dot"
       classList={{ 'has-logo': !!logo() }}
       style={{ background: logo() ? '#fff' : accountMark(props.account).color, width: `${props.size ?? 18}px`, height: `${props.size ?? 18}px` }}
-      title={props.account.name?.trim() ? `${props.account.name.trim()} (${props.account.email})` : props.account.email}
+      title={accountTitle(props.account)}
       aria-label={accountName(props.account)}
       role="img"
     >

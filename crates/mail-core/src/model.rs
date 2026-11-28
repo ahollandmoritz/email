@@ -56,9 +56,9 @@ pub struct Account {
     pub mark_letter: Option<String>,
     /// A colour name from the app's palette; None: automatic.
     pub mark_color: Option<String>,
-    /// Its name as the app shows it, set by the user; None: its address. Apart from
-    /// `display_name`, the name its mail is sent under.
-    pub name: Option<String>,
+    /// Its nickname, how the app names it (sidebar, favorites, its marker's letter), set by the
+    /// user; None: its address. Apart from `display_name`, the name its mail is sent under.
+    pub nickname: Option<String>,
 }
 
 /// How an account signs in.

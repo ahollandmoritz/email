@@ -57,6 +57,16 @@ test('accounts with the same initial get different letters', () => {
   assert.deepEqual([1, 2, 3].map((id) => m.get(id).letter), ['J', 'E', 'W']);
 });
 
+test('a nickname gives the letter; taken, the address gives it', () => {
+  const m = accountMarks([
+    { id: 1, email: 'john@example.com', nickname: 'Work' },
+    { id: 2, email: 'jdoe@example.org', nickname: ' 2nd' },
+    { id: 3, email: 'doe@work.example.net', nickname: 'Weekend' },
+    { id: 4, email: 'jane@example.net', nickname: '  ' },
+  ]);
+  assert.deepEqual([1, 2, 3, 4].map((id) => m.get(id).letter), ['W', '2', 'D', 'J']);
+});
+
 test('accounts whose colours would match get different ones', () => {
   // Find two addresses that hash to the same hue (what happened with a real pair).
   const seen = new Map();

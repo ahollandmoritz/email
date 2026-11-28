@@ -42,6 +42,8 @@ export interface AccountMark {
 export interface MarkedAccount {
   id: number;
   email: string;
+  /** the account's nickname: its first letter comes first */
+  nickname?: string | null;
   markLetter?: string | null;
   markColor?: string | null;
 }
@@ -60,7 +62,8 @@ const paletteColor = (name: string | null | undefined) => MARK_COLORS.find((c) =
 /**
  * Each account's letter and colour. What the user set is kept as is, and the rest steer clear
  * of it. Automatic ones are given in id order (the order accounts were added), each keeping
- * what it would get alone unless an earlier one has it: the letter falls back to the domain's
+ * what it would get alone unless an earlier one has it: the letter (the nickname's initial, if
+ * it has one, else the address's) falls back to the next of those and then the domain's
  * initial, the colour turns round the wheel until it's clear of the others. So adding an
  * account never changes the existing ones.
  */
@@ -78,7 +81,9 @@ export function accountMarks(accounts: readonly MarkedAccount[]): Map<number, Ac
   for (const a of [...accounts].sort((x, y) => x.id - y.id)) {
     const email = a.email.toLowerCase();
     const [local = '', domain = ''] = email.split('@');
-    const candidates = [local[0], domain[0]].filter(Boolean).map((c) => c!.toUpperCase());
+    // The nickname's first letter or digit (what the user calls it), then the address's.
+    const nick = a.nickname?.trim().match(/[\p{L}\p{N}]/u)?.[0];
+    const candidates = [nick, local[0], domain[0]].filter(Boolean).map((c) => c!.toUpperCase());
     const autoLetter = candidates.find((c) => !letters.has(c)) ?? candidates[0] ?? '?';
     const letter = setLetter(a);
     letters.add(letter ?? autoLetter);

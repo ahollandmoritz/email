@@ -416,26 +416,27 @@ function MarkColor(props: { account: Account; onPick: (color: string | null) => 
   );
 }
 
-/** The account's own name, as the app shows it (the sidebar, favourites, Settings); empty: its
- *  address. Not the name its mail goes out under: that's in Send as. Saved when changed. */
-function AccountNameField(props: { account: Account; onError: (text: string) => void }) {
+/** The account's nickname, how the app names it (the sidebar, favorites, its marker's letter);
+ *  empty: its address. Not the name its mail goes out under: that's in the addresses table.
+ *  Saved when changed. */
+function NicknameField(props: { account: Account; onError: (text: string) => void }) {
   return (
-    <Field label="Account name">
+    <Field label="Nickname">
       <input
         class="st-input"
         type="text"
         placeholder={props.account.email}
-        value={props.account.name ?? ''}
-        aria-label="Account name"
+        value={props.account.nickname ?? ''}
+        aria-label="Nickname"
         onChange={(e) => {
-          const name = e.currentTarget.value.trim();
-          void api.setAccountName(props.account.id, name || null).then(
+          const nickname = e.currentTarget.value.trim();
+          void api.setAccountNickname(props.account.id, nickname || null).then(
             () => reloadAccounts(),
             (err) => props.onError(errorMessage(err)),
           );
         }}
       />
-      <span class="st-muted st-field-note">How the app names this account (the sidebar, favourites). The name people see your mail is from is beside your address below.</span>
+      <span class="st-muted st-field-note">Only you see it: it tells your accounts apart.</span>
     </Field>
   );
 }
@@ -708,7 +709,7 @@ function AccountPage(props: { d: AccountDetails }) {
       <div class="st-tab-panel" role="tabpanel" aria-label={tabs().find((t) => t.id === tab())?.title}>
         <Switch>
           <Match when={tab() === 'identity'}>
-            <Show when={account()}>{(a) => <AccountNameField account={a()} onError={(text) => setMsg({ text, error: true })} />}</Show>
+            <Show when={account()}>{(a) => <NicknameField account={a()} onError={(text) => setMsg({ text, error: true })} />}</Show>
             <Show when={account()}>{(a) => <MarkField account={a()} onError={(text) => setMsg({ text, error: true })} />}</Show>
             <SendAsGroup accountId={props.d.id} email={props.d.email} name={name()} onRename={setName} />
           </Match>
@@ -1378,7 +1379,7 @@ function Panel() {
             {(a) => (
               <h3 class="st-acct-title">
                 {accountName(a())}
-                <Show when={a().name?.trim()}>
+                <Show when={a().nickname?.trim()}>
                   <span class="st-acct-addr">{a().email}</span>
                 </Show>
                 <span class="st-acct-type">{PROVIDER[a().provider] ?? a().provider}</span>

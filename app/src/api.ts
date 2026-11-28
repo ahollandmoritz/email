@@ -384,9 +384,10 @@ export const api = {
   takeMailtoLinks: (): Promise<string[]> => call('take_mailto_links', {}),
   /** The order accounts are listed in, first to last. */
   setAccountOrder: (ids: number[]): Promise<void> => call('set_account_order', { ids }),
+  /** An account's nickname, how the app names it; null or empty: none (its address). */
+  setAccountNickname: (accountId: number, nickname: string | null): Promise<void> =>
+    call('set_account_nickname', { accountId, nickname }),
   /** An account's marker letter and colour; null for automatic. */
-  /** The account's own name as the app shows it; null or empty: its address. */
-  setAccountName: (accountId: number, name: string | null): Promise<void> => call('set_account_name', { accountId, name }),
   setAccountMark: (accountId: number, letter: string | null, color: string | null): Promise<void> =>
     call('set_account_mark', { accountId, letter, color }),
   /** Desktop notifications for new mail in an Inbox (while the window isn't in use). */

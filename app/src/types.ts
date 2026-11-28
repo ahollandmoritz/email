@@ -16,9 +16,9 @@ export interface Account {
   /** its marker's letter and colour (a palette name, lib/accountMarks) as the user set them;
    *  null: automatic */
   markLetter: string | null;
-  /** its name as the app shows it, set by the user; null: its address (`accountName`). Apart
-   *  from `displayName`, the name its mail is sent under. */
-  name: string | null;
+  /** its nickname, how the app names it (`accountName`; its marker's letter too), set by the
+   *  user; null: its address. Apart from `displayName`, the name its mail is sent under. */
+  nickname: string | null;
   markColor: string | null;
 }
 
@@ -835,7 +835,7 @@ export interface CommandMap {
   default_mail_status: { args: Record<string, never>; ret: DefaultMail };
   make_default_mail: { args: Record<string, never>; ret: void };
   set_account_mark: { args: { accountId: number; letter: string | null; color: string | null }; ret: void };
-  set_account_name: { args: { accountId: number; name: string | null }; ret: void };
+  set_account_nickname: { args: { accountId: number; nickname: string | null }; ret: void };
   set_notifications: { args: { enabled: boolean; whileInUse: boolean; details: boolean }; ret: void };
   test_notification: { args: undefined; ret: void };
   account_storage: { args: undefined; ret: AccountStorage[] };

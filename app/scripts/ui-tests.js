@@ -3529,7 +3529,7 @@ describe('favorite folders', () => {
       // Named in Settings › the account › Identity: that, here and in the sidebar.
       await page.keyboard.press('ControlOrMeta+,');
       await page.locator('.st-nav-acct', { hasText: addr }).click();
-      const nameBox = page.locator('.st-field', { hasText: 'Account name' }).locator('input');
+      const nameBox = page.locator('.st-field', { hasText: 'Nickname' }).locator('input');
       await nameBox.fill('Home mail');
       await nameBox.press('Tab');
       await page.locator('.st-acct-title', { hasText: 'Home mail' }).waitFor();
@@ -3539,11 +3539,13 @@ describe('favorite folders', () => {
       await hasText(sub, 'Home mail', 'the favourite');
       assert.match(await fav.getAttribute('title'), new RegExp(`Home mail \\(${addr.replace(/[.]/g, '\\.')}\\)`));
       assert.ok((await page.locator('.sidebar .account-name').allTextContents()).includes('Home mail'), 'the sidebar');
+      const marker = page.locator('.sidebar .account', { hasText: 'Home mail' }).locator('.acct-dot').first();
+      assert.equal((await marker.textContent()).trim(), 'H', 'its marker takes the nickname’s letter');
       // Emptied: the address again.
       await page.keyboard.press('ControlOrMeta+,');
       await page.locator('.st-nav-acct', { hasText: 'Home mail' }).click();
-      await page.locator('.st-field', { hasText: 'Account name' }).locator('input').fill('');
-      await page.locator('.st-field', { hasText: 'Account name' }).locator('input').press('Tab');
+      await page.locator('.st-field', { hasText: 'Nickname' }).locator('input').fill('');
+      await page.locator('.st-field', { hasText: 'Nickname' }).locator('input').press('Tab');
       await page.locator('.st-acct-title', { hasText: addr }).waitFor();
       await page.keyboard.press('Escape');
       await hasText(sub, addr, 'back to its address');

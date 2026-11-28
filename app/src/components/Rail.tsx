@@ -6,7 +6,7 @@ import type { Account, Folder } from '../api';
 import { fmtNum } from '../lib/format';
 import { flyout, setFlyout, toggleSidebar } from '../lib/layout';
 import { DRAG } from '../lib/platform';
-import { accountMark, accounts, folderById, foldersByAccount, mainView, selectedFolderId, selectFolder, setMainView, accountName } from '../state';
+import { accountMark, accounts, folderById, foldersByAccount, mainView, selectedFolderId, selectFolder, setMainView, accountName, accountTitle } from '../state';
 import { FoldersIcon, PeopleIcon, RoleIcon, SidebarIcon } from './Icons';
 import { pinFavorites } from '../lib/favorites';
 import { badgeFor, favoriteFolders, isAccountCollapsed, isInboxPath, roleFolders, SyncFooter, toggleAccount } from './Sidebar';
@@ -52,7 +52,7 @@ function RailAccount(props: { account: Account }) {
   // the marker is selected if the open folder is in this account.
   const inboxUnread = () => roles().find((f) => f.role === 'inbox' || isInboxPath(f))?.unread ?? 0;
   const holdsSelection = () => folderById(selectedFolderId())?.accountId === props.account.id;
-  const tip = () => `${accountName(props.account)}${props.account.name?.trim() ? ` (${props.account.email})` : ''}\n${collapsed() ? 'Show' : 'Hide'} its folders`;
+  const tip = () => `${accountTitle(props.account)}\n${collapsed() ? 'Show' : 'Hide'} its folders`;
   return (
     <div class="rail-acct">
       <button
@@ -123,7 +123,10 @@ export function Rail() {
         <Show when={favoriteFolders().length > 0}>
           <div class="rail-favs" classList={{ pinned: pinFavorites() }} aria-label="Favorite folders">
             <For each={favoriteFolders()}>
-              {(f) => <RailFolder f={f} acct={(() => { const a = (accounts() ?? []).find((x) => x.id === f.accountId); return a ? accountName(a) : undefined; })()} />}
+              {(f) => {
+                const a = (accounts() ?? []).find((x) => x.id === f.accountId);
+                return <RailFolder f={f} acct={a ? accountName(a) : undefined} />;
+              }}
             </For>
           </div>
         </Show>

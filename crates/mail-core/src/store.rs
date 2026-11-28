@@ -76,7 +76,8 @@ CREATE TABLE IF NOT EXISTS accounts (
     position     INTEGER,               -- the user's order (dragged in the sidebar); NULL: after the others, by id
     mark_letter  TEXT,                  -- its marker's letter, set by the user; NULL: automatic
     mark_color   TEXT,                  -- its marker's colour (a name from the app's palette); NULL: automatic
-    graph        INTEGER                -- Microsoft: tags and snooze through Graph (1), allowed by the user
+    graph        INTEGER,               -- Microsoft: tags and snooze through Graph (1), allowed by the user
+    nickname     TEXT                   -- how the app names it (sidebar, favorites…), set by the user; NULL: its address
 );
 
 CREATE TABLE IF NOT EXISTS folders (
@@ -202,13 +203,6 @@ CREATE TABLE IF NOT EXISTS signatures (
     name     TEXT NOT NULL,
     html     TEXT NOT NULL,
     position INTEGER NOT NULL
-);
--- An account's own name, as the app shows it (the sidebar, favourites, Settings), set by the
--- user; none: its address. Apart from display_name, the name its mail is sent under (often the
--- same for all of one person's accounts). A table, not a column: added with no schema step.
-CREATE TABLE IF NOT EXISTS account_names (
-    account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
-    name       TEXT NOT NULL
 );
 -- Other addresses an account sends as (see crate::identities).
 CREATE TABLE IF NOT EXISTS identities (
@@ -480,6 +474,21 @@ const MIGRATIONS: &[fn(&Connection) -> Result<()>] = &[
             if !cols.is_empty() && !cols.iter().any(|c| c == col) {
                 db.execute_batch(&format!("ALTER TABLE identities ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0;"))?;
             }
+        }
+        Ok(())
+    },
+    // 16: an account's nickname, how the app names it apart from the sender name (kept for a
+    // while in a table of its own, `account_names`, by builds that had it)
+    |db| {
+        let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('accounts') WHERE name='nickname'")?.exists([])?;
+        if !has {
+            db.execute_batch("ALTER TABLE accounts ADD COLUMN nickname TEXT;")?;
+        }
+        if table_exists(db, "account_names")? {
+            db.execute_batch(
+                "UPDATE accounts SET nickname = (SELECT name FROM account_names n WHERE n.account_id = accounts.id);
+                 DROP TABLE account_names;",
+            )?;
         }
         Ok(())
     },
@@ -1061,9 +1070,8 @@ impl Store {
             params![email, display_name, provider.as_str(), host, port],
         )?;
         let id: i64 = db.query_row("SELECT id FROM accounts WHERE email=?1", [email], |r| r.get(0))?;
-        let (smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, graph, name) = db.query_row(
-            "SELECT smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, coalesce(graph, 0),
-                    (SELECT name FROM account_names n WHERE n.account_id = accounts.id)
+        let (smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, graph, nickname) = db.query_row(
+            "SELECT smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, coalesce(graph, 0), nickname
              FROM accounts WHERE id=?1",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?, AuthKind::parse(&r.get::<_, String>(2)?), r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
@@ -1082,7 +1090,7 @@ impl Store {
             graph,
             mark_letter,
             mark_color,
-            name,
+            nickname,
         })
     }
 
@@ -1098,7 +1106,7 @@ impl Store {
         let db = self.db();
         let mut stmt = db.prepare(
             "SELECT id, email, display_name, provider, imap_host, imap_port, smtp_host, smtp_port, auth, keywords,
-                    mark_letter, mark_color, coalesce(graph, 0), (SELECT name FROM account_names n WHERE n.account_id = accounts.id)
+                    mark_letter, mark_color, coalesce(graph, 0), nickname
              FROM accounts ORDER BY position IS NULL, position, id",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -1116,7 +1124,7 @@ impl Store {
                 mark_letter: r.get(10)?,
                 mark_color: r.get(11)?,
                 graph: r.get(12)?,
-                name: r.get(13)?,
+                nickname: r.get(13)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -2829,19 +2837,14 @@ impl Store {
         Ok(())
     }
 
-    /// An account's marker as the user set it (None: automatic).
-    /// The account's own name as the app shows it; empty or None: its address.
-    pub fn set_account_name(&self, account_id: i64, name: Option<&str>) -> Result<()> {
-        match name.map(str::trim).filter(|n| !n.is_empty()) {
-            Some(n) => self.db().execute(
-                "INSERT INTO account_names (account_id, name) VALUES (?1, ?2) ON CONFLICT(account_id) DO UPDATE SET name=excluded.name",
-                params![account_id, n],
-            )?,
-            None => self.db().execute("DELETE FROM account_names WHERE account_id=?1", [account_id])?,
-        };
+    /// An account's nickname, how the app names it; empty or None: none (its address).
+    pub fn set_account_nickname(&self, account_id: i64, nickname: Option<&str>) -> Result<()> {
+        let nickname = nickname.map(str::trim).filter(|n| !n.is_empty());
+        self.db().execute("UPDATE accounts SET nickname=?2 WHERE id=?1", params![account_id, nickname])?;
         Ok(())
     }
 
+    /// An account's marker as the user set it (None: automatic).
     pub fn set_account_mark(&self, account_id: i64, letter: Option<&str>, color: Option<&str>) -> Result<()> {
         self.db().execute(
             "UPDATE accounts SET mark_letter=?2, mark_color=?3 WHERE id=?1",
@@ -5674,7 +5677,7 @@ mod tests {
                 "ALTER TABLE accounts DROP COLUMN keep_attachments; ALTER TABLE accounts DROP COLUMN auth;
                  ALTER TABLE accounts DROP COLUMN keywords; ALTER TABLE accounts DROP COLUMN position;
                  ALTER TABLE accounts DROP COLUMN mark_letter; ALTER TABLE accounts DROP COLUMN mark_color;
-                 ALTER TABLE accounts DROP COLUMN graph;
+                 ALTER TABLE accounts DROP COLUMN graph; ALTER TABLE accounts DROP COLUMN nickname;
                  ALTER TABLE messages DROP COLUMN attachments_stored;
                  DROP INDEX messages_unindexed; ALTER TABLE messages DROP COLUMN body_indexed;
                  DROP TABLE identities;
@@ -5830,6 +5833,32 @@ mod tests {
         let after = store.disk_usage().unwrap();
         assert!(after.bytes + 9_000_000 < freed.bytes, "given back: {after:?}");
         assert!(after.reclaimable_bytes < 1_000_000, "{after:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nicknames_come_over_from_the_account_names_table() {
+        let dir = std::env::temp_dir().join(format!("mail-core-nickname-mig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let id = {
+            let store = Store::open(&dir).unwrap();
+            store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "imap.example.com", 993).unwrap().id
+        };
+        // As a build that kept nicknames in a table of their own left it (version 15).
+        let db = Connection::open(dir.join("mail.db")).unwrap();
+        db.execute_batch(&format!(
+            "ALTER TABLE accounts DROP COLUMN nickname;
+             CREATE TABLE account_names (account_id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+             INSERT INTO account_names VALUES ({id}, 'Home mail');
+             PRAGMA user_version={};",
+            SCHEMA_VERSION - 1
+        ))
+        .unwrap();
+        drop(db);
+        let store = Store::open(&dir).unwrap();
+        assert_eq!(store.accounts().unwrap()[0].nickname.as_deref(), Some("Home mail"));
+        assert!(!table_exists(&store.db(), "account_names").unwrap(), "the table goes");
+        drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
