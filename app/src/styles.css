@@ -4003,7 +4003,9 @@ html.macos .app.rail-mode .search-bar {
 }
 .sc-grid {
   columns: 3 270px;
-  column-gap: 28px;
+  column-gap: 40px;
+  /* a line between the columns: easier to tell which keys go with which list */
+  column-rule: 1px solid var(--sep);
 }
 .sc-section {
   break-inside: avoid;
@@ -4024,12 +4026,16 @@ html.macos .app.rail-mode .search-bar {
   min-height: 26px;
   font-size: 12.5px;
 }
+/* One width for every row's keys, so the descriptions line up; a second combination that
+   doesn't fit goes under the first. */
 .sc-keys {
   flex: none;
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  min-width: 112px;
+  gap: 3px 4px;
+  width: 112px;
+  padding-block: 2px;
 }
 .sc-combo {
   display: inline-flex;
