@@ -2,6 +2,7 @@ import { createSignal } from 'solid-js';
 import { api, errorMessage, events, type Action, type ActionKind, type MessageSummary, type ThreadSummary } from '../api';
 import {
   folderById,
+  noteReadChange,
   patchSelectedSummary,
   searchActive,
   selectedMessageId,
@@ -166,6 +167,7 @@ export async function runAction(action: Action, o: RunOpts): Promise<void> {
     nav?.refresh();
     if (currentId() === next) restore(prev);
   };
+  if (action.kind === 'read' || action.kind === 'unread') noteReadChange();
   setRunning((n) => n + 1);
   try {
     const res = await api.applyAction(action, o.ids, o.folderId);

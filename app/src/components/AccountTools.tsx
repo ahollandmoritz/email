@@ -7,6 +7,7 @@ import { onAccountRemoved } from '../state';
 import { CloseIcon } from './Icons';
 import { showToast } from './Toast';
 import { Modal } from './Modal';
+import { offerCompact } from './Compact';
 
 // Settings › Accounts: exporting an account's mail, and removing an account from this computer.
 
@@ -105,13 +106,19 @@ export function RemoveDialog(props: { account: Acct; onClose: () => void; onExpo
       await onAccountRemoved(props.account.id);
       props.onClose();
       showToast({ kind: 'ok', text: `Removed ${props.account.email} from this computer` });
+      // Its space is free inside Email's data: offer to give it back to the disk.
+      void offerCompact();
     } catch (e) {
       setErr(errorMessage(e));
       setBusy(false);
     }
   };
+  // Removing can't be stopped part-way: the dialog stays until it's done.
+  const close = () => {
+    if (!busy()) props.onClose();
+  };
   return (
-    <Dialog title={`Remove ${props.account.email}?`} onClose={props.onClose}>
+    <Dialog title={`Remove ${props.account.email}?`} onClose={close}>
       <div class="acct-dialog-body">
         <p>
           Everything Email keeps for this account on this computer is deleted
@@ -121,23 +128,32 @@ export function RemoveDialog(props: { account: Acct; onClose: () => void; onExpo
           <strong>Nothing changes on the server.</strong> Your mail stays there, and you can add the account again
           later.
         </p>
-        <p class="st-muted">
-          To keep a copy of its mail,{' '}
-          <button class="link-btn" onClick={props.onExport}>
-            export it
-          </button>{' '}
-          first.
-        </p>
+        {/* While removing, this line says what's happening; both share one place, so nothing moves. */}
+        <div class="swap">
+          <p class="st-muted" aria-hidden={busy()}>
+            To keep a copy of its mail,{' '}
+            <button class="link-btn" tabIndex={busy() ? -1 : 0} onClick={props.onExport}>
+              export it
+            </button>{' '}
+            first.
+          </p>
+          <p class="st-muted" role="status" aria-hidden={!busy()}>
+            {plan() ? `Deleting its ${fmtNum(plan()!.messages)} messages from this computer…` : 'Deleting its mail from this computer…'}
+          </p>
+        </div>
         <Show when={err()}>
           <p class="st-acct-msg error">{err()}</p>
         </Show>
       </div>
       <div class="form-actions">
-        <button class="btn secondary" onClick={props.onClose}>
+        <button class="btn secondary" disabled={busy()} onClick={close}>
           Cancel
         </button>
-        <button class="btn danger" disabled={busy()} onClick={() => void remove()}>
-          Remove account
+        <button class="btn danger swap" classList={{ busy: busy() }} disabled={busy()} onClick={() => void remove()}>
+          <span aria-hidden={busy()}>Remove account</span>
+          <span aria-hidden={!busy()}>
+            <span class="spinner small on-accent" /> Removing…
+          </span>
         </button>
       </div>
     </Dialog>

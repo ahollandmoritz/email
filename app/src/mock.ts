@@ -75,6 +75,9 @@ function mulberry32(seed: number) {
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** Email's databases (Settings › Accounts, compacting): their size, and what's free in them. */
+let diskBytes = 6_300_000_000;
+let diskFree = 41_000_000;
 
 function pick<T>(rnd: () => number, arr: readonly T[]): T {
   return arr[Math.floor(rnd() * arr.length)] as T;
@@ -2609,7 +2612,19 @@ export function createMockBackend(): Backend {
       const total = acc?.provider === 'gmail' ? 7845 : 1793;
       const kept = total - (attachmentsMissing.get(accountId) ?? total);
       attachmentsMissing.set(accountId, total);
-      return { messages: kept, freedBytes: kept * 458_000 };
+      diskFree += kept * 458_000;
+      return kept;
+    },
+    async disk_usage() {
+      await sleep(20);
+      return { bytes: diskBytes, reclaimableBytes: diskFree, neededBytes: 2 * (diskBytes - diskFree) * 0.8, availableBytes: 220e9 };
+    },
+    async compact_storage() {
+      await sleep(2500);
+      const freed = diskFree;
+      diskBytes -= freed;
+      diskFree = 4_000_000;
+      return freed;
     },
     async set_notifications() {},
     async test_notification() {
@@ -2665,7 +2680,8 @@ export function createMockBackend(): Backend {
       if (exporting) exporting.cancel = true;
     },
     async remove_account({ accountId }) {
-      await sleep(5);
+      await sleep(1200); // a large account takes a while: the dialog shows it
+      diskFree += 1_400_000_000;
       const i = accounts.findIndex((a) => a.id === accountId);
       if (i >= 0) accounts.splice(i, 1);
       for (const f of [...folders.values()]) if (f.accountId === accountId) folders.delete(f.id);

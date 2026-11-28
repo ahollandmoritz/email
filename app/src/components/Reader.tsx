@@ -10,7 +10,7 @@ import { analyzePlain, collapseHtmlQuotes, QUOTE_FRAME_CSS, type QNode } from '.
 import { cacheClear, cacheGet, cacheMarkRemoteAllowed, cachePut, onMessageReady, readyAt } from '../lib/body';
 import { linkify, longDate } from '../lib/format';
 import { domainRules } from '../lib/privacy';
-import { patchSelectedSummary, readerMessageId, restorePending, searchActive, selectedFolderId, selectedMessageId, selectedSummary } from '../state';
+import { patchSelectedSummary, readChangeCount, readerMessageId, restorePending, searchActive, selectedFolderId, selectedMessageId, selectedSummary } from '../state';
 import { HeaderActions, type ActionTarget } from './Actions';
 import { pendingSnooze } from './Snooze';
 import { searchTag, TagChips } from './Tags';
@@ -297,6 +297,9 @@ export function Reader(props: { ref?: (el: HTMLElement) => void }) {
   const [error, setError] = createSignal<string | null>(null);
   let token = 0;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The message open, and the read/unread actions so far when it was opened. */
+  let openedId: number | null = null;
+  let readAt = 0;
 
   // New message → images blocked again.
   createEffect(on(readerMessageId, () => setAllowRemote(false)));
@@ -344,8 +347,9 @@ export function Reader(props: { ref?: (el: HTMLElement) => void }) {
         // A remembered "Load images" choice applies without asking again.
         setShown({ d, remote: remote || d.remoteAllowed });
         setPhase('ready');
-        // Opening a message marks it read; the core no-ops if it already is. Shown read first, so
-        // a "Mark unread" made meanwhile isn't overwritten when the answer comes back.
+        // Opening a message marks it read (the core no-ops if it already is), unless it was
+        // marked read or unread while the body loaded: that choice stands.
+        if (readChangeCount() !== readAt) return;
         if (selectedSummary()?.id === id && selectedSummary()?.unread) patchSelectedSummary(id, { unread: false });
         api.setRead(id, true).catch(() => {});
         return;
@@ -375,7 +379,12 @@ export function Reader(props: { ref?: (el: HTMLElement) => void }) {
       clearTimeout(retryTimer);
       setShown(null);
       setPhase('idle');
+      openedId = null;
       return;
+    }
+    if (id !== openedId) {
+      openedId = id;
+      readAt = readChangeCount();
     }
     void load(id, remote);
   });

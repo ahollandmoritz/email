@@ -872,11 +872,28 @@ fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
     conn.execute_batch(
         "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;
-         PRAGMA temp_store=MEMORY; PRAGMA cache_size=-65536;",
+         PRAGMA temp_store=MEMORY; PRAGMA cache_size=-65536; PRAGMA journal_size_limit=67108864;",
     )?;
     // Sort keys for lists ordered by sender / recipient (see `crate::sort`).
     crate::sort::register(&conn)?;
     Ok(conn)
+}
+
+/// Free space on the disk holding `dir`, if it can be told.
+#[cfg(unix)]
+fn free_space(dir: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: a NUL-terminated path and a struct of the right type to fill.
+    if unsafe { libc::statvfs(path.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    Some(st.f_bavail as u64 * st.f_frsize as u64)
+}
+#[cfg(not(unix))]
+fn free_space(_dir: &Path) -> Option<u64> {
+    None
 }
 
 /// The mail database was last opened by a newer version of the app (its schema is ahead of this
@@ -1096,6 +1113,28 @@ impl Store {
 
     /// Give back the space of data deleted in bulk (an account removed): both databases rebuilt
     /// (VACUUM), with their temporary copies on disk. Slow on a large mailbox.
+    /// Both databases' size on disk and what compacting them would give back ([`DiskUsage`]).
+    /// Quick: a few pragmas on the read connections and the files' sizes.
+    pub fn disk_usage(&self) -> Result<DiskUsage> {
+        let mut u = DiskUsage { available_bytes: free_space(&self.dir), ..Default::default() };
+        let len = |f: &str| std::fs::metadata(self.dir.join(f)).map(|m| m.len()).unwrap_or(0);
+        for (name, conn) in [("mail.db", &self.read), ("bodies.db", &self.bodies_read)] {
+            let (page, free) = {
+                let c = conn.lock().unwrap_or_else(|e| e.into_inner());
+                let page: i64 = c.query_row("PRAGMA page_size", [], |r| r.get(0))?;
+                let free: i64 = c.query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
+                (page.max(0) as u64, free.max(0) as u64)
+            };
+            let (file, wal) = (len(name), len(&format!("{name}-wal")));
+            u.bytes += file + wal;
+            u.reclaimable_bytes += (free * page).min(file) + wal;
+            u.needed_bytes = u.needed_bytes.max(2 * file.saturating_sub(free * page));
+        }
+        Ok(u)
+    }
+
+    /// VACUUM both databases (bodies.db first: the larger), giving back their free pages. Every
+    /// write waits until it's done, minutes for a large mailbox, so only when the user asks.
     pub fn compact(&self) -> Result<()> {
         let sql = "PRAGMA temp_store=FILE; VACUUM; PRAGMA temp_store=MEMORY; PRAGMA wal_checkpoint(TRUNCATE);";
         self.bodies.lock().unwrap_or_else(|e| e.into_inner()).execute_batch(sql)?;
@@ -2831,9 +2870,9 @@ impl Store {
     /// Make an account's stored messages attachment-free again (Settings › Accounts › Offline ›
     /// Remove): each whole message with attachments becomes the copy a download without them
     /// would have stored (`partial::strip_local`), its attachments fetched again when opened.
-    /// Then the body database is compacted so the space goes back to the disk. Returns the
-    /// messages changed and the bytes freed.
-    pub fn remove_attachments(&self, account_id: i64) -> Result<(u64, u64)> {
+    /// Returns the messages changed. The space is free inside the database (new mail reuses it)
+    /// and goes back to the disk when the user compacts ([`Self::compact`]).
+    pub fn remove_attachments(&self, account_id: i64) -> Result<u64> {
         let ids: Vec<i64> = {
             let db = self.rdb();
             let mut stmt = db.prepare(
@@ -2849,16 +2888,8 @@ impl Store {
             self.store_body(id, &stripped, snippet.as_deref(), true, Some(&serde_json::to_string(&omitted)?))?;
             changed += 1;
         }
-        let file = self.dir.join("bodies.db");
-        let size = || std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0) + std::fs::metadata(self.dir.join("bodies.db-wal")).map(|m| m.len()).unwrap_or(0);
-        let before = size();
-        if changed > 0 {
-            let bodies = self.bodies.lock().unwrap_or_else(|e| e.into_inner());
-            // VACUUM builds a whole temporary copy: on disk, not in memory (temp_store is MEMORY
-            // for everything else).
-            bodies.execute_batch("PRAGMA temp_store=FILE; VACUUM; PRAGMA temp_store=MEMORY; PRAGMA wal_checkpoint(TRUNCATE);")?;
-        }
-        Ok((changed, before.saturating_sub(size())))
+        // The space comes back when the user compacts (asked afterwards; see `compact`).
+        Ok(changed)
     }
 
     /// Per account: messages with attachments still to download (stored without them) and
@@ -4671,7 +4702,7 @@ mod tests {
         let c = &store.attachment_counts().unwrap()[0];
         assert_eq!((c.missing, c.kept), (0, 1));
 
-        assert_eq!(store.remove_attachments(acct.id).unwrap().0, 1);
+        assert_eq!(store.remove_attachments(acct.id).unwrap(), 1);
         let c = &store.attachment_counts().unwrap()[0];
         assert_eq!((c.missing, c.kept), (1, 0), "to be fetched again when opened");
         let body = store.body(id).unwrap().unwrap();
@@ -4681,7 +4712,7 @@ mod tests {
             serde_json::from_str(&store.rdb().query_row("SELECT omitted FROM messages WHERE id=?1", [id], |r| r.get::<_, String>(0)).unwrap()).unwrap();
         assert_eq!((omitted[0].name.as_str(), omitted[0].section.as_deref()), ("r.pdf", Some("2")));
         // Nothing left to remove.
-        assert_eq!(store.remove_attachments(acct.id).unwrap().0, 0);
+        assert_eq!(store.remove_attachments(acct.id).unwrap(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -5741,5 +5772,41 @@ mod tests {
         assert_eq!(store.list_messages(sent, 0, 10).unwrap().total, 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
-}
 
+    #[test]
+    fn deleted_mail_is_reclaimable_until_compacted() {
+        let dir = std::env::temp_dir().join(format!("mail-core-compact-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let lf = |name: &str, role| ListedFolder { raw_name: name.into(), path: vec![name.into()], role, selectable: true };
+        let acct = store.insert_account("x@example.com", "x", Provider::Gmail, "h", 993).unwrap();
+        store.sync_folder_list(acct.id, &[lf("[Gmail]/All Mail", Some(FolderRole::All))]).unwrap();
+        let all = store.folders(acct.id).unwrap()[0].id;
+        let recs: Vec<_> = (1..=200).map(|u| rec(u, 1000 + u as u64, &[])).collect();
+        store.upsert_headers(acct.id, all, &recs, &HashMap::new()).unwrap();
+        // Bodies that don't compress away: ~50 KB each, 10 MB in all.
+        let mut x = 7u64;
+        for id in store.message_ids_for_uids(all, &(1..=200).collect::<Vec<_>>()).unwrap() {
+            let text: String = (0..50_000)
+                .map(|_| {
+                    x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    (b'a' + (x >> 59) as u8 % 26) as char
+                })
+                .collect();
+            store.store_body(id, format!("Subject: s\r\n\r\n{text}").as_bytes(), None, false, None).unwrap();
+        }
+        store.compact().unwrap();
+        let full = store.disk_usage().unwrap();
+        assert!(full.bytes > 10_000_000, "{full:?}");
+        assert!(full.reclaimable_bytes < 1_000_000, "nothing deleted yet: {full:?}");
+        store.delete_account(acct.id).unwrap();
+        let freed = store.disk_usage().unwrap();
+        assert!(freed.reclaimable_bytes > 9_000_000, "the deleted bodies' pages: {freed:?}");
+        assert!(freed.needed_bytes < full.needed_bytes, "less to copy: {freed:?}");
+        store.compact().unwrap();
+        let after = store.disk_usage().unwrap();
+        assert!(after.bytes + 9_000_000 < freed.bytes, "given back: {after:?}");
+        assert!(after.reclaimable_bytes < 1_000_000, "{after:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

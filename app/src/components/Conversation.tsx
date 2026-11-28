@@ -1,4 +1,4 @@
-import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from 'solid-js';
+import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch, untrack } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import { api, errorMessage, events, type MessageSummary, type ThreadSummary } from '../api';
 import { createMessageBody } from '../lib/body';
@@ -8,6 +8,7 @@ import {
   conversationScope,
   folderById,
   includeTrash,
+  readChangeCount,
   readerThread,
   selectedThreadId,
   selectThread,
@@ -91,13 +92,14 @@ function ExpandedCard(props: { m: MessageSummary; me: Me; folderTag?: string; ac
   /** The header, for the strip that stands in for it once scrolled away. */
   let headEl: HTMLElement | undefined;
 
-  // Mark read once the body is actually on screen.
+  // Mark read once the body is actually on screen: once, and only if it wasn't marked read or
+  // unread meanwhile (a "Mark as unread" made while it loaded, or after, stands).
+  const readAt = readChangeCount();
   let marked = false;
   createEffect(() => {
-    if (!marked && body.phase() === 'ready' && props.m.unread) {
-      marked = true;
-      api.setRead(id, true).catch(() => {});
-    }
+    if (marked || body.phase() !== 'ready') return;
+    marked = true;
+    if (untrack(() => props.m.unread) && readChangeCount() === readAt) api.setRead(id, true).catch(() => {});
   });
 
   return (

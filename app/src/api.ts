@@ -3,6 +3,7 @@ import type {
   Action,
   AccountDetails,
   AccountStorage,
+  DiskUsage,
   AttachmentCounts,
   ActionResult,
   Addr,
@@ -343,9 +344,13 @@ export const api = {
   setRemoteSender: (addr: string, on: boolean): Promise<void> => call('set_remote_sender', { addr, on }),
   updatePassword: (accountId: number, password: string): Promise<void> =>
     call('update_password', { accountId, password }),
-  /** Remove an account's stored attachments (fetched again when opened); can take a minute. */
-  removeAttachments: (accountId: number): Promise<{ messages: number; freedBytes: number }> =>
-    call('remove_attachments', { accountId }),
+  /** Remove an account's stored attachments (fetched again when opened); can take a minute.
+   *  The messages changed; their space comes back on compacting. */
+  removeAttachments: (accountId: number): Promise<number> => call('remove_attachments', { accountId }),
+  /** Email's databases on disk and what compacting would give back. */
+  diskUsage: (): Promise<DiskUsage> => call('disk_usage', undefined),
+  /** Compact the databases: minutes for a large mailbox, every write waiting. Bytes freed. */
+  compactStorage: (): Promise<number> => call('compact_storage', undefined),
   /** A line for the app log (slow screen updates and the like). */
   uiLog: (message: string): Promise<void> => call('ui_log', { message }),
   /** Per account, messages with attachments still to download and already stored. */

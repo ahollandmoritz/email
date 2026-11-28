@@ -877,15 +877,29 @@ impl Core {
         self.secrets.delete(&google_contacts_client_key(account_id));
         self.store.delete_account(account_id)?;
         tracing::info!(account_id, "account removed");
-        let store = self.store.clone();
-        std::thread::spawn(move || {
-            let t = std::time::Instant::now();
-            match store.compact() {
-                Ok(()) => tracing::info!(ms = t.elapsed().as_millis() as u64, "space of the removed account given back"),
-                Err(e) => tracing::warn!("compacting after removing an account: {e:#}"),
-            }
-        });
+        // Its space is free inside the databases; the app offers to compact (`compact_storage`).
         Ok(())
+    }
+
+    /// Email's databases on disk and what compacting would give back.
+    pub fn disk_usage(&self) -> Result<DiskUsage> {
+        self.store.disk_usage()
+    }
+
+    /// Compact both databases, giving back the space deleted mail left: the bytes freed. Every
+    /// write waits until it's done (minutes for a large mailbox), so the app asks first and
+    /// waits with it. Refused when the disk hasn't the room it needs on the way.
+    pub fn compact_storage(&self) -> Result<u64> {
+        let before = self.store.disk_usage()?;
+        if before.available_bytes.is_some_and(|a| a < before.needed_bytes) {
+            let gb = before.needed_bytes as f64 / (1u64 << 30) as f64;
+            return Err(anyhow!("Compacting needs about {gb:.1} GB free on the disk on the way."));
+        }
+        let t = std::time::Instant::now();
+        self.store.compact()?;
+        let freed = before.bytes.saturating_sub(self.store.disk_usage()?.bytes);
+        tracing::info!(ms = t.elapsed().as_millis() as u64, freed, "databases compacted");
+        Ok(freed)
     }
 
     pub fn accounts(&self) -> Result<Vec<Account>> {
@@ -1576,14 +1590,14 @@ impl Core {
     }
 
     /// Remove the attachments stored for `account_id` (they're fetched again when opened) and
-    /// give the space back: (messages changed, bytes freed). Takes a while (compacts the body
-    /// database): call off the UI's path. Refused while the account keeps attachments.
-    pub fn remove_attachments(&self, account_id: i64) -> Result<(u64, u64)> {
+    /// say how many messages changed; the space goes back to the disk when the user compacts.
+    /// Takes a while: call off the UI's path. Refused while the account keeps attachments.
+    pub fn remove_attachments(&self, account_id: i64) -> Result<u64> {
         if self.store.keeps_attachments(account_id)? {
             return Err(anyhow!("Turn off keeping attachments first."));
         }
         let done = self.store.remove_attachments(account_id)?;
-        tracing::info!(account_id, messages = done.0, freed = done.1, "removed stored attachments");
+        tracing::info!(account_id, messages = done, "removed stored attachments");
         if let Some(folders) = self.store.folders(account_id).ok() {
             let _ = self.events.send(CoreEvent::MessagesChanged { folder_ids: folders.iter().map(|f| f.id).collect() });
         }

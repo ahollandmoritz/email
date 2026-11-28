@@ -199,7 +199,9 @@ not spam also teaches your provider's spam filter.
   account may need your administrator to allow it first.
 - **Export and remove:** Settings › Accounts › Export… saves an account's mail as mbox files
   (one per folder) that other mail apps import, downloading any attachments first. Remove
-  account… deletes what's on this computer; the mail on the server stays.
+  account… deletes what's on this computer; the mail on the server stays. Afterwards Email
+  offers to compact its data, giving the space back to the disk (also under Settings ›
+  Accounts); it says how much, and Email waits while it runs.
 - **Something not working?** Settings › Troubleshooting shows the app's log.
 
 ## For developers

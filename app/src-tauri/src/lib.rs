@@ -275,23 +275,26 @@ async fn attachment_counts(core: State<'_, Arc<Core>>) -> Res<Vec<AttachmentCoun
     core.attachment_counts().map_err(err)
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RemovedAttachments {
-    messages: u64,
-    freed_bytes: u64,
+/// Remove an account's stored attachments (every one rewritten: a while on a large store), so
+/// off the async runtime: the messages changed.
+#[tauri::command]
+async fn remove_attachments(core: State<'_, Arc<Core>>, account_id: i64) -> Res<u64> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || core.remove_attachments(account_id)).await.map_err(|e| e.to_string())?.map_err(err)
 }
 
-/// Remove an account's stored attachments: a minute or two on a large store (it's compacted),
-/// so off the async runtime.
+/// The databases' size and what compacting would give back.
 #[tauri::command]
-async fn remove_attachments(core: State<'_, Arc<Core>>, account_id: i64) -> Res<RemovedAttachments> {
+async fn disk_usage(core: State<'_, Arc<Core>>) -> Res<DiskUsage> {
     let core = core.inner().clone();
-    let (messages, freed_bytes) = tauri::async_runtime::spawn_blocking(move || core.remove_attachments(account_id))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(err)?;
-    Ok(RemovedAttachments { messages, freed_bytes })
+    tauri::async_runtime::spawn_blocking(move || core.disk_usage()).await.map_err(|e| e.to_string())?.map_err(err)
+}
+
+/// Compact the databases (minutes for a large mailbox; the window waits with it): bytes freed.
+#[tauri::command]
+async fn compact_storage(core: State<'_, Arc<Core>>) -> Res<u64> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || core.compact_storage()).await.map_err(|e| e.to_string())?.map_err(err)
 }
 
 #[tauri::command]
@@ -1854,6 +1857,8 @@ pub fn run() {
             attachment_counts,
             ui_log,
             remove_attachments,
+            disk_usage,
+            compact_storage,
             search_messages,
             search_index_of,
             message_in_folder,

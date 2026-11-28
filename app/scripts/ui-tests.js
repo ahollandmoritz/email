@@ -1453,11 +1453,65 @@ describe('accounts', () => {
       // remove: says what goes and what stays; then it's gone
       await card.getByRole('button', { name: 'Remove account…' }).click();
       await dialog.getByText('Nothing changes on the server.').waitFor();
+      const removeBtn = dialog.locator('.btn.danger');
+      await page.waitForTimeout(300); // the dialog's entrance done
+      const box = await removeBtn.boundingBox();
       await dialog.getByRole('button', { name: 'Remove account' }).click();
+      // While it's removed: says so, in place (the button keeps its size), and can't be closed.
+      await dialog.getByText(/^Deleting its [\d,]+ messages from this computer…$/).waitFor();
+      await dialog.getByRole('button', { name: 'Removing…' }).waitFor();
+      assert.deepEqual(await removeBtn.boundingBox(), box, 'the button neither grows nor moves');
+      assert.equal(await dialog.getByRole('button', { name: 'Cancel' }).isDisabled(), true);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('.acct-dialog').count(), 1, 'Escape leaves it open');
       await page.waitForSelector('.acct-dialog', { state: 'detached' });
+      // (then compacting is offered: see the next test)
+      await page.locator('.compact-dialog').getByRole('button', { name: 'Not now' }).click();
       await page.keyboard.press('Escape');
       await page.waitForFunction((w) => ![...document.querySelectorAll('.sidebar .account-name')].some((e) => e.textContent === w), who);
       assert.deepEqual(await names(), before.filter((n) => n !== who));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('after removing an account: compacting offered, later from Settings; Email waits while it runs', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.keyboard.press('Control+,');
+      const card = await accountCard(page, 1);
+      await card.getByRole('button', { name: 'Remove account…' }).click();
+      await page.locator('.acct-dialog .btn.danger').click();
+      // Offered, with what it gives back and that Email waits.
+      const ask = page.locator('.compact-dialog');
+      await ask.waitFor();
+      await hasText(ask.locator('strong').first(), '1.3 GB', 'what comes back');
+      await ask.getByText('Email can’t be used until it’s done,').waitFor();
+      await ask.getByRole('button', { name: 'Not now' }).click();
+      await ask.waitFor({ state: 'detached' });
+      // Settings › Accounts says so, and offers it.
+      await page.locator('.st-nav-item', { hasText: 'Accounts' }).first().click();
+      const line = page.locator('.st-disk');
+      await line.getByText(/about 1\.3 GB of it can be reclaimed/).waitFor();
+      await line.getByRole('button', { name: 'Compact…' }).click();
+      await ask.waitFor();
+      const go = ask.locator('.btn.primary');
+      await page.waitForTimeout(300); // the dialog's entrance done
+      const box = await go.boundingBox();
+      await ask.getByRole('button', { name: 'Compact now' }).click();
+      // Running: says so, counts the time; nothing closes it, nothing moves.
+      await ask.locator('.compact-progress').getByText(/Compacting… 0:0\d/).waitFor();
+      assert.deepEqual(await go.boundingBox(), box, 'the button neither grows nor moves');
+      assert.equal(await ask.getByRole('button', { name: 'Cancel' }).isDisabled(), true);
+      await page.keyboard.press('Escape');
+      await page.mouse.click(5, 5);
+      assert.equal(await ask.count(), 1, 'still open');
+      await page.locator('.toast', { hasText: 'Gave back 1.3 GB of disk space' }).waitFor({ timeout: 8000 });
+      assert.equal(await ask.count(), 0);
+      // Nothing worth compacting any more.
+      await line.getByText(/^Email’s data takes [\d.]+ GB on this computer\.$/).waitFor();
+      assert.equal(await line.getByRole('button').count(), 0);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -1825,6 +1879,37 @@ describe('size and filters', () => {
       const rows = await page.locator('.folder-layer .row').count();
       assert.ok(rows > 0, 'some conversations with attachments');
       assert.equal(await page.locator('.folder-layer .row').filter({ hasNot: page.locator('.clip') }).count(), 0, 'each shows a paperclip');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe('read state', () => {
+  for (const threaded of [false, true])
+  test(`Mark as unread while the opened message is still downloading stays unread (${threaded ? 'conversations' : 'messages'})`, async () => {
+    const { page, errors, close } = await open({ threaded });
+    try {
+      const rows = page.locator('.folder-layer .row');
+      // Its skeleton still up a moment later: the body is being downloaded (a local one is in
+      // within milliseconds).
+      const downloading = page.locator('.body-loading');
+      let found = -1;
+      const n = Math.min(await rows.count(), 30);
+      for (let i = 0; i < n && found < 0; i++) {
+        const row = rows.nth(i);
+        if (await row.evaluate((el) => el.classList.contains('unread') || el.classList.contains('selected'))) continue;
+        await row.click();
+        await page.waitForTimeout(150);
+        if ((await downloading.count()) > 0) found = i;
+      }
+      assert.ok(found >= 0, 'a read message whose body must be downloaded');
+      await page.locator('.act-btn[aria-label="Mark as unread"]').first().click();
+      await downloading.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(400);
+      assert.ok(await rows.nth(found).evaluate((el) => el.classList.contains('unread')), 'still unread once the body is in');
+      assert.equal(await page.locator('.act-btn[aria-label="Mark as read"]').count() > 0, true, 'the button offers Mark as read');
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -2592,8 +2677,20 @@ describe('attachments, many', () => {
       assert.equal(await chips.count(), n, 'all shown');
       await page.locator('.reader .att-fewer').click();
       await page.locator('.reader .att-more').waitFor();
-      const again = await page.locator('.reader .att-chip').evaluateAll((els) => [...new Set(els.map((e) => Math.round(e.getBoundingClientRect().top)))].length);
-      assert.ok(again <= 3 && (await chips.count()) < n, `folded again (${again} rows)`);
+      // Measured once settled: the body sizing itself meanwhile can bring in a scrollbar, and the
+      // row is refitted to its new width before the next paint, not before this looks.
+      const folded = () =>
+        page.evaluate((n) => {
+          const els = [...document.querySelectorAll('.reader .att-chip')];
+          const rows = new Set(els.map((e) => Math.round(e.getBoundingClientRect().top))).size;
+          return rows <= 3 && els.filter((e) => !e.classList.contains('att-more')).length < n ? null : rows;
+        }, n);
+      let again = await folded();
+      for (let i = 0; again != null && i < 20; i++) {
+        await page.waitForTimeout(50);
+        again = await folded();
+      }
+      assert.equal(again, null, `folded again (${again} rows)`);
       // No scrolling area of its own over the message: the page under the band scrolls.
       const head = await page.locator('.reader .reader-head').evaluate((el) => getComputedStyle(el).overflowY);
       assert.equal(head, 'visible');

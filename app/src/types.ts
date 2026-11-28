@@ -557,6 +557,18 @@ export interface AttachmentCounts {
 }
 
 /** How much of an account is stored here (Settings › Accounts). */
+/** Email's databases on disk, and what compacting them would give back. */
+export interface DiskUsage {
+  /** mail.db and bodies.db with their logs */
+  bytes: number;
+  /** about what compacting gives back (at least this much) */
+  reclaimableBytes: number;
+  /** free disk space compacting needs on the way */
+  neededBytes: number;
+  /** free on the data folder's disk; null where it can't be told */
+  availableBytes: number | null;
+}
+
 export interface AccountStorage {
   accountId: number;
   messages: number;
@@ -825,7 +837,9 @@ export interface CommandMap {
   account_storage: { args: undefined; ret: AccountStorage[] };
   attachment_counts: { args: undefined; ret: AttachmentCounts[] };
   ui_log: { args: { message: string }; ret: void };
-  remove_attachments: { args: { accountId: number }; ret: { messages: number; freedBytes: number } };
+  remove_attachments: { args: { accountId: number }; ret: number };
+  disk_usage: { args: undefined; ret: DiskUsage };
+  compact_storage: { args: undefined; ret: number };
 }
 
 export type CommandName = keyof CommandMap;

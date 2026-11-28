@@ -29,6 +29,7 @@ import { api, errorMessage, events, type Account, type AccountDetails, type Acco
 import { accountMark, accounts, notifyDetails, notifyInUse, notifyNewMail, reloadAccounts, setAddingAccount, setNotifyDetails, setNotifyInUse, setNotifyNewMail, folderById, selectedFolderId } from '../state';
 import { MARK_COLORS } from '../lib/accountMarks';
 import { AccountTools } from './AccountTools';
+import { askCompact, compacted, offerCompact, WORTH_COMPACTING } from './Compact';
 import { fmtNum, fmtSize, loadPref, savePref, smartDate } from '../lib/format';
 import { AccountDot } from './FolderSwitcher';
 import { SignaturesSection } from './SignatureSettings';
@@ -613,7 +614,8 @@ function AccountPage(props: { d: AccountDetails }) {
     api
       .removeAttachments(props.d.id)
       // Done shows in place: the note turns to "Enable to download…" and Storage recounts (no
-      // extra line under the card).
+      // extra line under the card). Their space comes back on compacting: offered now.
+      .then(() => offerCompact())
       .catch((err) => setMsg({ text: errorMessage(err), error: true }))
       .finally(() => {
         setRemoving(false);
@@ -824,6 +826,32 @@ function storedSummary(id: number): string {
   return st ? `${fmtNum(st.messages)} ${st.messages === 1 ? 'message' : 'messages'} · ${fmtSize(st.localBytes)} local` : '';
 }
 
+/** Under the accounts: what Email's data takes on disk, and Compact… when deleted mail's space
+ *  can come back. Read each time the list is shown, and after compacting. */
+function DiskSpace() {
+  const [usage] = createResource(
+    () => ({ n: compacted() }),
+    () => api.diskUsage().catch(() => null),
+  );
+  return (
+    <p class="st-muted st-disk">
+      <Show when={usage()} fallback={'\u00a0'}>
+        {(u) => (
+          <>
+            Email’s data takes {fmtSize(u().bytes)} on this computer
+            <Show when={u().reclaimableBytes >= WORTH_COMPACTING} fallback=".">
+              ; about {fmtSize(u().reclaimableBytes)} of it can be reclaimed.{' '}
+              <button class="link-btn" onClick={() => askCompact(u())}>
+                Compact…
+              </button>
+            </Show>
+          </>
+        )}
+      </Show>
+    </p>
+  );
+}
+
 function AccountsSection() {
   const [details] = createResource(() => api.accountDetails());
   if (storage() == null) countStorage();
@@ -867,6 +895,7 @@ function AccountsSection() {
                 }}
               </For>
             </div>
+            <DiskSpace />
             <GoogleClientNote />
           </>
         }

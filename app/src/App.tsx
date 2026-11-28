@@ -57,6 +57,7 @@ import { ConversationReader } from './components/Conversation';
 import { Resizer } from './components/Resizer';
 import { SenderPane } from './components/SenderPane';
 import { ContactsView } from './components/ContactsView';
+import { CompactHost } from './components/Compact';
 import { AddAccountModal, Onboarding } from './components/AddAccount';
 import { ContextMenuHost, markFolderRead } from './components/ContextMenu';
 import { MessageDragGhost } from './components/MessageDragGhost';
@@ -392,6 +393,7 @@ export function App() {
           <SourceHost />
           <ShortcutsHost />
           <SettingsHost />
+          <CompactHost />
           <FolderSwitcherHost />
           <Show when={addingAccount()}>
             <AddAccountModal onAdded={added} onClose={() => setAddingAccount(false)} />

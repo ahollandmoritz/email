@@ -2969,7 +2969,8 @@ body.resizing iframe {
 
 
 /* app version at the bottom of the sync popover (fixed height) */
-.acct-dialog {
+.acct-dialog,
+.compact-dialog {
   width: min(480px, 100%);
 }
 .acct-dialog-body p {
@@ -3211,6 +3212,32 @@ html.macos .sidebar-title {
 }
 .btn.danger:hover {
   filter: brightness(1.08);
+}
+/* Content that changes in place (a line, a button's label: "Removing…" while busy): the
+   versions share one cell, the others hidden, so it keeps the size of the largest and nothing
+   around it moves. */
+.swap {
+  display: grid;
+}
+.swap > * {
+  grid-area: 1 / 1;
+}
+.swap > [aria-hidden='true'] {
+  visibility: hidden;
+}
+.btn.swap {
+  display: inline-grid;
+}
+/* working, not unavailable: full color */
+.btn.busy:disabled {
+  opacity: 1;
+  cursor: progress;
+}
+.btn.swap > span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
 }
 
 .cm-head:hover .card-acts {
@@ -5083,6 +5110,16 @@ body.dragging-message * {
 
 /* Settings › Accounts / Troubleshooting */
 /* Settings › Accounts: a row per account, opening its page */
+.st-disk {
+  margin: 0 0 10px;
+  font-size: 13px;
+}
+.compact-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
 .st-acct-list {
   display: flex;
   flex-direction: column;
@@ -7165,4 +7202,8 @@ body.dragging-message iframe {
 .cmp-editor .ProseMirror mark {
   color: #1d1d1f !important;
   border-radius: 2px;
+}
+
+.nowrap {
+  white-space: nowrap;
 }

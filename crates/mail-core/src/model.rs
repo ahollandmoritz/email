@@ -426,6 +426,22 @@ pub struct AttachmentCounts {
     pub kept_bytes: u64,
 }
 
+/// Email's databases on disk, and what compacting them would give back (Settings › Accounts).
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskUsage {
+    /// mail.db and bodies.db with their write-ahead logs.
+    pub bytes: u64,
+    /// About what compacting gives back: the databases' free pages (left by deleted mail, and
+    /// reused by new mail meanwhile) and their write-ahead logs. At least this much.
+    pub reclaimable_bytes: u64,
+    /// Free space compacting needs on the way: the larger database is copied twice (a temporary
+    /// copy, then into its log) before the space comes back.
+    pub needed_bytes: u64,
+    /// Free space on the data folder's disk (None where it can't be told).
+    pub available_bytes: Option<u64>,
+}
+
 /// How much of an account is stored here (Settings › Accounts).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

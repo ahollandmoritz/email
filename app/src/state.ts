@@ -100,6 +100,16 @@ export function patchSelectedSummary(id: number, patch: Partial<MessageSummary>)
   if (cur && cur.id === id) setSelectedSummary({ ...cur, ...patch });
 }
 
+/** Bumped by every read/unread action, so that opening a message (which marks it read once
+ *  its body is shown) leaves alone a choice made while the body was loading. */
+let readChanges = 0;
+export function noteReadChange(): void {
+  readChanges++;
+}
+export function readChangeCount(): number {
+  return readChanges;
+}
+
 export function selectMessage(m: MessageSummary | null): void {
   if (m && searchActive()) pickedInSearch = true;
   batch(() => {
