@@ -1630,6 +1630,13 @@ impl Core {
 
     /// The letter and colour of an account's marker; None (or empty) for automatic. The letter
     /// is one character, the colour a name from the app's palette (lowercase letters).
+    /// The account's own name as the app shows it (Settings › the account › Identity); empty:
+    /// its address.
+    pub fn set_account_name(&self, account_id: i64, name: Option<&str>) -> Result<()> {
+        self.account(account_id)?;
+        self.store.set_account_name(account_id, name)
+    }
+
     pub fn set_account_mark(&self, account_id: i64, letter: Option<&str>, color: Option<&str>) -> Result<()> {
         self.account(account_id)?;
         let letter = letter.map(str::trim).filter(|l| !l.is_empty()).map(|l| l.to_uppercase());
@@ -2667,6 +2674,36 @@ mod send_as_tests {
         assert_eq!(core.identities().unwrap().len(), 1);
         core.store.delete_account(acct.id).unwrap();
         assert!(core.identities().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod account_name_tests {
+    use super::*;
+
+    /// An account's own name is kept apart from the name its mail is sent under; empty takes
+    /// it off; it goes with the account.
+    #[test]
+    fn account_names_are_apart_from_sender_names() {
+        let dir = std::env::temp_dir().join(format!("mail-core-account-name-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let core = Core::open(&dir, Secrets::memory()).unwrap();
+        let acct = core.store.insert_account("lpehrsson@gmail.com", "Lars Pehrsson", Provider::Imap, "imap.example.com", 993).unwrap();
+        assert_eq!(acct.name, None);
+        let get = || core.store.accounts().unwrap().into_iter().find(|a| a.id == acct.id).unwrap();
+        core.set_account_name(acct.id, Some("  Private Gmail ")).unwrap();
+        let a = get();
+        assert_eq!((a.name.as_deref(), a.display_name.as_str()), (Some("Private Gmail"), "Lars Pehrsson"), "the sender name as it was");
+        core.set_account_name(acct.id, Some("Gmail")).unwrap();
+        assert_eq!(get().name.as_deref(), Some("Gmail"));
+        core.set_account_name(acct.id, Some("   ")).unwrap();
+        assert_eq!(get().name, None, "empty: none (its address)");
+        core.set_account_name(acct.id, Some("Gmail")).unwrap();
+        assert!(core.set_account_name(9999, Some("x")).is_err(), "no such account");
+        core.store.delete_account(acct.id).unwrap();
+        let left: i64 = core.store.accounts().unwrap().len() as i64;
+        assert_eq!(left, 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

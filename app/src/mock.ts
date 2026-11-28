@@ -778,6 +778,7 @@ export function createMockBackend(): Backend {
       // Exchange doesn't keep keywords of our own (no tags or snooze there).
       keywords: provider !== 'outlook',
       markLetter: null,
+      name: null,
       markColor: null,
       graph: false,
     };
@@ -2708,6 +2709,11 @@ export function createMockBackend(): Backend {
       await sleep(3);
       const rank = (a: Account) => (ids.includes(a.id) ? ids.indexOf(a.id) : ids.length + a.id);
       accounts.sort((a, b) => rank(a) - rank(b));
+    },
+    async set_account_name({ accountId, name }) {
+      await sleep(3);
+      const acc = accounts.find((x) => x.id === accountId);
+      if (acc) acc.name = name?.trim() || null;
     },
     async set_account_mark({ accountId, letter, color }) {
       await sleep(3);

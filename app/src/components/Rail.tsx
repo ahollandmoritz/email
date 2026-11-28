@@ -6,7 +6,7 @@ import type { Account, Folder } from '../api';
 import { fmtNum } from '../lib/format';
 import { flyout, setFlyout, toggleSidebar } from '../lib/layout';
 import { DRAG } from '../lib/platform';
-import { accountMark, accounts, folderById, foldersByAccount, mainView, selectedFolderId, selectFolder, setMainView } from '../state';
+import { accountMark, accounts, folderById, foldersByAccount, mainView, selectedFolderId, selectFolder, setMainView, accountName } from '../state';
 import { FoldersIcon, PeopleIcon, RoleIcon, SidebarIcon } from './Icons';
 import { pinFavorites } from '../lib/favorites';
 import { badgeFor, favoriteFolders, isAccountCollapsed, isInboxPath, roleFolders, SyncFooter, toggleAccount } from './Sidebar';
@@ -52,14 +52,14 @@ function RailAccount(props: { account: Account }) {
   // the marker is selected if the open folder is in this account.
   const inboxUnread = () => roles().find((f) => f.role === 'inbox' || isInboxPath(f))?.unread ?? 0;
   const holdsSelection = () => folderById(selectedFolderId())?.accountId === props.account.id;
-  const tip = () => `${props.account.email}\n${collapsed() ? 'Show' : 'Hide'} its folders`;
+  const tip = () => `${accountName(props.account)}${props.account.name?.trim() ? ` (${props.account.email})` : ''}\n${collapsed() ? 'Show' : 'Hide'} its folders`;
   return (
     <div class="rail-acct">
       <button
         class="rail-marker"
         classList={{ selected: collapsed() && holdsSelection() }}
         title={tip()}
-        aria-label={`${props.account.email}: ${collapsed() ? 'show' : 'hide'} folders`}
+        aria-label={`${accountName(props.account)}: ${collapsed() ? 'show' : 'hide'} folders`}
         aria-expanded={!collapsed()}
         onClick={() => toggleAccount(props.account.id)}
       >
@@ -123,7 +123,7 @@ export function Rail() {
         <Show when={favoriteFolders().length > 0}>
           <div class="rail-favs" classList={{ pinned: pinFavorites() }} aria-label="Favorite folders">
             <For each={favoriteFolders()}>
-              {(f) => <RailFolder f={f} acct={(accounts() ?? []).find((a) => a.id === f.accountId)?.email} />}
+              {(f) => <RailFolder f={f} acct={(() => { const a = (accounts() ?? []).find((x) => x.id === f.accountId); return a ? accountName(a) : undefined; })()} />}
             </For>
           </div>
         </Show>

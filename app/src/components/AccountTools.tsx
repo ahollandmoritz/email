@@ -3,7 +3,7 @@ import { api, errorMessage } from '../api';
 import { cancelExport, exportNow, startExport } from '../lib/exports';
 import { fmtNum, fmtSize } from '../lib/format';
 import { pickFolder } from '../lib/windows';
-import { onAccountRemoved } from '../state';
+import { onAccountRemoved, accountName } from '../state';
 import { CloseIcon } from './Icons';
 import { showToast } from './Toast';
 import { Modal } from './Modal';
@@ -48,7 +48,7 @@ export function ExportDialog(props: { account: Acct; onClose: () => void }) {
     }
   };
   return (
-    <Dialog title={`Export ${props.account.email}`} onClose={props.onClose}>
+    <Dialog title={`Export ${accountName(props.account)}`} onClose={props.onClose}>
       <div class="acct-dialog-body">
         <Show when={plan()} fallback={<p class="st-muted">{plan.error ? errorMessage(plan.error) : 'Counting…'}</p>}>
           {(p) => (
@@ -105,7 +105,7 @@ export function RemoveDialog(props: { account: Acct; onClose: () => void; onExpo
       await api.removeAccount(props.account.id);
       await onAccountRemoved(props.account.id);
       props.onClose();
-      showToast({ kind: 'ok', text: `Removed ${props.account.email} from this computer` });
+      showToast({ kind: 'ok', text: `Removed ${accountName(props.account)} from this computer` });
       // Its space is free inside Email's data: offer to give it back to the disk.
       void offerCompact();
     } catch (e) {
@@ -118,7 +118,7 @@ export function RemoveDialog(props: { account: Acct; onClose: () => void; onExpo
     if (!busy()) props.onClose();
   };
   return (
-    <Dialog title={`Remove ${props.account.email}?`} onClose={close}>
+    <Dialog title={`Remove ${accountName(props.account)}?`} onClose={close}>
       <div class="acct-dialog-body">
         <p>
           Everything Email keeps for this account on this computer is deleted

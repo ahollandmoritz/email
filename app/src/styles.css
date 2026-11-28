@@ -7207,3 +7207,16 @@ body.dragging-message iframe {
 .nowrap {
   white-space: nowrap;
 }
+
+/* Settings › an account's page: its address beside its name, when it has one */
+.st-acct-addr {
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-3);
+}
+.st-field-note {
+  display: block;
+  margin-top: 4px;
+  font-size: 11.5px;
+}

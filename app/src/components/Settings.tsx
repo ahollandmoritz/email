@@ -26,7 +26,7 @@ import {
 } from '../lib/shortcuts';
 import { ChevronIcon, CloseIcon } from './Icons';
 import { api, errorMessage, events, type Account, type AccountDetails, type AccountStorage, type AttachmentCounts } from '../api';
-import { accountMark, accounts, notifyDetails, notifyInUse, notifyNewMail, reloadAccounts, setAddingAccount, setNotifyDetails, setNotifyInUse, setNotifyNewMail, folderById, selectedFolderId } from '../state';
+import { accountMark, accounts, notifyDetails, notifyInUse, notifyNewMail, reloadAccounts, setAddingAccount, setNotifyDetails, setNotifyInUse, setNotifyNewMail, folderById, selectedFolderId, accountName } from '../state';
 import { MARK_COLORS } from '../lib/accountMarks';
 import { AccountTools } from './AccountTools';
 import { askCompact, compacted, offerCompact, WORTH_COMPACTING } from './Compact';
@@ -416,6 +416,30 @@ function MarkColor(props: { account: Account; onPick: (color: string | null) => 
   );
 }
 
+/** The account's own name, as the app shows it (the sidebar, favourites, Settings); empty: its
+ *  address. Not the name its mail goes out under: that's in Send as. Saved when changed. */
+function AccountNameField(props: { account: Account; onError: (text: string) => void }) {
+  return (
+    <Field label="Account name">
+      <input
+        class="st-input"
+        type="text"
+        placeholder={props.account.email}
+        value={props.account.name ?? ''}
+        aria-label="Account name"
+        onChange={(e) => {
+          const name = e.currentTarget.value.trim();
+          void api.setAccountName(props.account.id, name || null).then(
+            () => reloadAccounts(),
+            (err) => props.onError(errorMessage(err)),
+          );
+        }}
+      />
+      <span class="st-muted st-field-note">How the app names this account (the sidebar, favourites). The name people see your mail is from is beside your address below.</span>
+    </Field>
+  );
+}
+
 function MarkField(props: { account: Account; onError: (text: string) => void }) {
   const mark = () => accountMark(props.account);
   const save = async (letter: string | null, color: string | null) => {
@@ -684,6 +708,7 @@ function AccountPage(props: { d: AccountDetails }) {
       <div class="st-tab-panel" role="tabpanel" aria-label={tabs().find((t) => t.id === tab())?.title}>
         <Switch>
           <Match when={tab() === 'identity'}>
+            <Show when={account()}>{(a) => <AccountNameField account={a()} onError={(text) => setMsg({ text, error: true })} />}</Show>
             <Show when={account()}>{(a) => <MarkField account={a()} onError={(text) => setMsg({ text, error: true })} />}</Show>
             <SendAsGroup accountId={props.d.id} email={props.d.email} name={name()} onRename={setName} />
           </Match>
@@ -1337,7 +1362,7 @@ function Panel() {
                         }}
                       >
                         <AccountDot account={a} size={14} />
-                        <span class="st-nav-acct-email">{a.email}</span>
+                        <span class="st-nav-acct-email">{accountName(a)}</span>
                       </button>
                     );
                   }}
@@ -1352,7 +1377,10 @@ function Panel() {
           <Show when={section() === 'accounts' ? accountShown() : undefined} fallback={<h3>{title()}</h3>}>
             {(a) => (
               <h3 class="st-acct-title">
-                {a().email}
+                {accountName(a())}
+                <Show when={a().name?.trim()}>
+                  <span class="st-acct-addr">{a().email}</span>
+                </Show>
                 <span class="st-acct-type">{PROVIDER[a().provider] ?? a().provider}</span>
               </h3>
             )}
