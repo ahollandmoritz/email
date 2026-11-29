@@ -396,7 +396,7 @@ describe('compose', () => {
     }
   });
 
-  test('text pasted from elsewhere comes without its colors; copied within the message, with them', async () => {
+  test('pasted text keeps its formatting and colors, but none too light to read on white; code from an editor stays code', async () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {
       const popup = context.waitForEvent('page');
@@ -413,12 +413,35 @@ describe('compose', () => {
           data.setData('text/plain', 'x');
           document.querySelector('.cmp-editor .ProseMirror').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
         }, html);
-      // From a dark page: light text, a background, a <font>, a <mark>; bold stays.
-      await paste('<p><span style="color:#eeeeee;background-color:#111;font-weight:bold">Light text</span> <font color="#ffffff">and font</font> <mark>marked</mark></p>');
+      const colorOf = (text) => editor.locator('span[style*="color"]', { hasText: text }).evaluateAll((els) => els.map((e) => e.style.color));
+      // From a page: a readable color stays, one too light for white goes; bold stays; the page's
+      // own font doesn't come along.
+      await paste('<p><span style="color:#d1242f;font-family:Georgia">Red text</span> <span style="color:#eeeeee;font-weight:bold">Light text</span> <font color="#ffffff">and font</font></p>');
       await editor.getByText('Light text').waitFor();
-      assert.equal(await editor.locator('span[style*="color"], mark').count(), 0, await editor.innerHTML());
+      assert.deepEqual(await colorOf('Red text'), ['rgb(209, 36, 47)'], await editor.innerHTML());
+      assert.deepEqual(await colorOf('Light text'), [], 'too light to read on white');
       assert.equal(await editor.locator('strong', { hasText: 'Light text' }).count(), 1, 'other formatting is kept');
-      // Copied in the editor itself (ProseMirror marks it): the color stays.
+      assert.equal(await editor.locator('[style*="Georgia"]').count(), 0, "the page's font stays behind");
+      await w.keyboard.press('Enter');
+      // From VS Code (a dark theme), as it puts code on the clipboard.
+      await paste(
+        '<meta charset="utf-8"><div style="color: #cccccc;background-color: #1f1f1f;font-family: Menlo, Monaco, \'Courier New\', monospace;font-weight: normal;font-size: 12px;line-height: 18px;white-space: pre;">' +
+          '<div><span style="color: #569cd6;">function</span><span style="color: #cccccc;"> </span><span style="color: #dcdcaa;">age</span><span style="color: #cccccc;">() {</span></div>' +
+          '<div><span style="color: #cccccc;">    </span><span style="color: #569cd6;">return</span><span style="color: #cccccc;"> </span><span style="color: #b5cea8;">42</span><span style="color: #cccccc;">;</span></div>' +
+          '<br>' +
+          '<div><span style="color: #cccccc;">}</span></div></div>',
+      );
+      const code = editor.locator('p', { hasText: 'function' });
+      await code.waitFor();
+      // One paragraph, a line each (the empty one too), its indentation, in its font.
+      // (Spaces kept as non-breaking ones: the editor would fold a run of them into one.)
+      assert.equal((await code.evaluate((p) => p.innerText)).replace(/\u00a0/g, ' '), 'function age() {\n    return 42;\n\n}');
+      assert.equal(await editor.locator('p', { hasText: 'return' }).count(), 1, 'not a paragraph per line');
+      assert.match(await code.locator('span[style*="font-family"]').first().getAttribute('style'), /Menlo/);
+      // Its colors where they read on white: the keywords' blue; not the pale grey or yellow.
+      assert.deepEqual(await colorOf('function'), ['rgb(86, 156, 214)']);
+      assert.deepEqual(await colorOf('age'), [], "VS Code's pale yellow: too light for white");
+      // Copied in the editor itself (ProseMirror marks it): as it was.
       await paste('<p data-pm-slice="1 1 []"><span style="color: #d1242f">Our red</span></p>');
       await editor.locator('span[style*="color"]', { hasText: 'Our red' }).waitFor();
       assert.deepEqual(errors, []);
