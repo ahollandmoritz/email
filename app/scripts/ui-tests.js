@@ -4105,7 +4105,8 @@ describe('answering inline', () => {
         return { q };
       });
       assert.equal(out.q.attribution, 'On Thu, Jane wrote:');
-      assert.deepEqual(out.q.blocks, ['<div>Hi,</div>', '<div>First line<br>\nsecond line</div>', '<div>Bye</div>']);
+      // Each paragraph a block, the blank line after it kept with it (the space between them).
+      assert.deepEqual(out.q.blocks, ['<div>Hi,<br>\n<br></div>', '<div>First line<br>\nsecond line<br>\n<br></div>', '<div>Bye</div>']);
       assert.deepEqual(errors, []);
     } finally {
       await close();

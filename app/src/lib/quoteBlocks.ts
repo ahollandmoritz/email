@@ -64,11 +64,12 @@ function parts(el: Element, fine: boolean): Node[][] {
   }
   const out: Node[][] = [];
   let run: Node[] = [];
-  const end = () => {
-    // No line breaks at either end of a run.
+  /** The run so far is a part: without line breaks at either end, except a blank line after
+   *  it (`gap`), which stays with it: the space between two paragraphs. */
+  const end = (gap: Node[] = []) => {
     while (run.length && (isBr(run[0]!) || blank(run[0]!))) run.shift();
     while (run.length && (isBr(run[run.length - 1]!) || blank(run[run.length - 1]!))) run.pop();
-    if (run.length) out.push(run);
+    if (run.length) out.push([...run, ...gap]);
     run = [];
   };
   const kids = [...el.childNodes];
@@ -90,7 +91,7 @@ function parts(el: Element, fine: boolean): Node[][] {
       let j = i + 1;
       while (j < kids.length && blank(kids[j]!)) j++;
       if (j < kids.length && isBr(kids[j]!)) {
-        end();
+        end(kids.slice(i, j + 1));
         i = j;
         continue;
       }
