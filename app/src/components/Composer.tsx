@@ -6,7 +6,7 @@ import Placeholder from '@tiptap/extension-placeholder';
 import Image from '@tiptap/extension-image';
 import CodeBlock from '@tiptap/extension-code-block';
 import Heading from '@tiptap/extension-heading';
-import { Color, TextStyle } from '@tiptap/extension-text-style';
+import { Color, FontFamily, TextStyle } from '@tiptap/extension-text-style';
 import Highlight from '@tiptap/extension-highlight';
 import { mergeAttributes } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
@@ -620,19 +620,129 @@ function isPastePlain(e: KeyboardEvent): boolean {
   return platform === 'macos' ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey && !e.altKey;
 }
 
-/** Pasted HTML without its text and background colors, unless it was copied in the editor
- *  itself (ProseMirror marks its own with `data-pm-slice`). */
-function withoutPastedColors(html: string): string {
+/** Pasted HTML, kept with its formatting (colors too: code from an editor stays highlighted)
+ *  but made to read well on the white mail is read on, unless it was copied in the editor itself
+ *  (ProseMirror marks its own with `data-pm-slice`). ⇧⌘V pastes plain text instead.
+ *  - A color too light to read on white (a dark theme's pale text, whose dark background the
+ *    message can't keep) is taken off; darker ones stay.
+ *  - Code (a block in a monospace font with its spacing kept, as VS Code and other editors copy
+ *    it, or a `<pre>` with colors): one paragraph, a line each, in its font, with its
+ *    indentation, keeping its colors (a code block would lose them). */
+function pastedHtml(html: string): string {
   if (html.includes('data-pm-slice')) return html;
   const doc = new DOMParser().parseFromString(html, 'text/html');
-  for (const el of doc.body.querySelectorAll<HTMLElement>('[style]')) {
-    el.style.removeProperty('color');
-    el.style.removeProperty('background-color');
-    el.style.removeProperty('background');
+  for (const block of [...doc.body.querySelectorAll<HTMLElement>('div, pre, p, td')]) {
+    if (!block.isConnected || !isCodeBlock(block) || (block.parentElement && block.parentElement.closest('[data-code-done]'))) continue;
+    block.replaceWith(codeParagraph(doc, block));
   }
-  for (const el of doc.body.querySelectorAll('font[color]')) el.removeAttribute('color');
-  for (const el of doc.body.querySelectorAll('mark')) el.replaceWith(...el.childNodes);
+  for (const el of doc.body.querySelectorAll<HTMLElement>('[style]')) {
+    if (el.style.color && !readableOnWhite(el.style.color)) el.style.removeProperty('color');
+    // A font the message can show: only code's (monospace); other fonts are the page's.
+    if (el.style.fontFamily && !isMonospace(el.style.fontFamily)) el.style.removeProperty('font-family');
+  }
+  for (const el of doc.body.querySelectorAll('font[color]')) if (!readableOnWhite(el.getAttribute('color') ?? '')) el.removeAttribute('color');
   return doc.body.innerHTML;
+}
+
+const MONO_FONT = /mono|courier|consolas|menlo|monaco|sf ?mono|fira|jetbrains|cascadia|source code|hack\b|inconsolata|ubuntu mono|liberation mono/i;
+const isMonospace = (family: string) => MONO_FONT.test(family);
+
+/** Code as editors copy it: spacing kept and a monospace font, or a `<pre>` with colors. */
+function isCodeBlock(el: HTMLElement): boolean {
+  const ws = el.style.whiteSpace;
+  const pre = el.tagName === 'PRE' || ws === 'pre' || ws === 'pre-wrap' || ws === 'break-spaces';
+  if (!pre) return false;
+  if (el.tagName === 'PRE') return !!el.querySelector('[style*="color"], font[color]');
+  return isMonospace(el.style.fontFamily) || !!el.querySelector('[style*="color"]');
+}
+
+/** A code block as one paragraph: its lines (child blocks, `<br>`, line breaks in the text)
+ *  separated by `<br>`, every run of spaces and tab kept, in its font. */
+function codeParagraph(doc: Document, block: HTMLElement): HTMLElement {
+  const font = block.style.fontFamily || 'ui-monospace, Menlo, Consolas, monospace';
+  const out = doc.createElement('p');
+  out.setAttribute('data-code-done', '');
+  const wrap = doc.createElement('span');
+  wrap.style.fontFamily = font;
+  // The block's own color, where readable (the token spans carry theirs).
+  if (block.style.color && readableOnWhite(block.style.color)) wrap.style.color = block.style.color;
+  out.append(wrap);
+  let lineOpen = false;
+  const newline = () => {
+    wrap.append(doc.createElement('br'));
+    lineOpen = false;
+  };
+  const keepSpaces = (t: string) => t.replace(/\t/g, '    ').replace(/ {2,}|^ | $/g, (m) => '\u00a0'.repeat(m.length));
+  const copy = (node: Node, into: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const parts = (node.textContent ?? '').split('\n');
+      parts.forEach((part, i) => {
+        if (i > 0) {
+          if (into === wrap) newline();
+          else into.appendChild(doc.createElement('br'));
+        }
+        if (part) {
+          into.appendChild(doc.createTextNode(keepSpaces(part)));
+          lineOpen = true;
+        }
+      });
+      return;
+    }
+    // (A parsed document has no window of its own: by node type, not instanceof.)
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const el = node as HTMLElement;
+    if (el.tagName === 'BR') {
+      if (into === wrap) newline();
+      else into.appendChild(doc.createElement('br'));
+      return;
+    }
+    // A line of its own (a child block): on a new line, its content inline.
+    if (into === wrap && /^(DIV|P|PRE)$/.test(el.tagName)) {
+      if (lineOpen) newline();
+      for (const c of [...el.childNodes]) copy(c, wrap);
+      if (lineOpen) newline();
+      return;
+    }
+    const clone = el.cloneNode(false) as HTMLElement;
+    into.appendChild(clone);
+    for (const c of [...el.childNodes]) copy(c, clone);
+    lineOpen = true;
+  };
+  for (const c of [...block.childNodes]) copy(c, wrap);
+  // No line break left dangling at the end.
+  while (wrap.lastChild && (wrap.lastChild as Element).tagName === 'BR') wrap.lastChild.remove();
+  return out;
+}
+
+/** Whether a CSS color reads on white: at least 2.5:1 against it (a dark theme's pale grey and
+ *  light blue don't; its blues, greens and purples do). Unknown colors are kept. */
+function readableOnWhite(color: string): boolean {
+  const rgb = cssRgb(color);
+  if (!rgb) return true;
+  const lin = (c: number) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const l = 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+  return 1.05 / (l + 0.05) >= 2.5;
+}
+
+let colorCtx: CanvasRenderingContext2D | null = null;
+/** A CSS color as [r, g, b], through the canvas's own parser (names, hex, rgb()…). */
+function cssRgb(color: string): [number, number, number] | null {
+  colorCtx ??= document.createElement('canvas').getContext('2d');
+  if (!colorCtx) return null;
+  colorCtx.fillStyle = '#010203';
+  colorCtx.fillStyle = color;
+  const v = String(colorCtx.fillStyle);
+  if (v === '#010203' && color.trim().toLowerCase() !== '#010203') return null;
+  const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(v);
+  if (hex) return [parseInt(hex[1]!, 16), parseInt(hex[2]!, 16), parseInt(hex[3]!, 16)];
+  const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/.exec(v);
+  if (!m) return null;
+  // Almost see-through: as good as none.
+  if (m[4] !== undefined && Number(m[4]) < 0.1) return null;
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
 }
 
 /** A shortcut as the platform writes it: ⌥⇧⌘8 on a Mac, Ctrl+Shift+8 elsewhere. */
@@ -702,6 +812,8 @@ export function Composer() {
         // and ⇧⌘H highlight in yellow.
         TextStyle,
         Color,
+        // A font on pasted code (monospace only: `pastedHtml` drops others).
+        FontFamily,
         PaletteHighlight.configure({ multicolor: true }),
         // `# `, `## `, `### ` (⌥⌘1–3): headings, sized for a message, not a page.
         SizedHeading.configure({ levels: [1, 2, 3] }),
@@ -714,10 +826,9 @@ export function Composer() {
         }),
       ],
       editorProps: {
-        // Text pasted from elsewhere comes without its colors: a dark page's or editor's light
-        // text would be unreadable on the white mail is read on. What's copied within the
-        // message keeps them.
-        transformPastedHTML: withoutPastedColors,
+        // Pasted with its formatting, colors too (code from an editor stays highlighted), made
+        // to read on white; ⇧⌘V pastes plain text (`pastedHtml`).
+        transformPastedHTML: pastedHtml,
         // Paste as plain text: ⇧⌘V (or the Mac's ⌥⇧⌘V), Ctrl+Shift+V elsewhere. Webviews differ
         // on that key (some paste with formatting, some not at all), so the app reads the text.
         handleKeyDown: (view, event) => {
