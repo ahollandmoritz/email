@@ -23,6 +23,21 @@ export interface QuoteBlockOptions {
   add: (blocks: Record<string, string>) => void;
 }
 
+/** A split block's height in the whole it came from, by id: where its frame starts. */
+const sizeHint = new Map<string, number>();
+
+/** The cursor's line in view, now and again once the frames around it have their heights. */
+function reveal(view: import('@tiptap/pm/view').EditorView): void {
+  const go = () => {
+    if (view.isDestroyed) return;
+    const { node } = view.domAtPos(view.state.selection.from);
+    const el = node instanceof Element ? node : node.parentElement;
+    el?.scrollIntoView({ block: 'nearest' });
+  };
+  requestAnimationFrame(go);
+  setTimeout(go, 400);
+}
+
 let seq = 0;
 /** A block id, unique in its draft. */
 export const blockId = () => `q${Date.now().toString(36)}${(seq++).toString(36)}`;
@@ -112,13 +127,19 @@ export const QuoteBlock = Node.create<QuoteBlockOptions>({
       cut.innerHTML = '<span>Answer here</span>';
       dom.append(frame, cut, tools);
 
-      /** Split the block at `at` and answer between the halves; null: answer under it. */
-      const answerAt = (at: CutPoint | null) => {
+      /** Split the block at `at` (`y` down its frame) and answer between the halves; null:
+       *  answer under it. */
+      const answerAt = (at: CutPoint | null, y: number) => {
         const p = pos();
         if (p == null) return;
         const halves = at ? splitAt(html, at) : null;
         if (!halves) return answerAfter(editor.view, p + node.nodeSize);
         const ids = halves.map(() => blockId());
+        // The halves start at the heights they had in the whole, so nothing moves while their
+        // frames load (and the line to write in stays where it was scrolled to).
+        const whole = frame.getBoundingClientRect().height;
+        sizeHint.set(ids[0]!, y);
+        sizeHint.set(ids[1]!, Math.max(24, whole - y));
         opts.add({ [ids[0]!]: halves[0], [ids[1]!]: halves[1] });
         const { schema } = editor.state;
         const type = schema.nodes[QuoteBlock.name]!;
@@ -127,6 +148,7 @@ export const QuoteBlock = Node.create<QuoteBlockOptions>({
         tr = tr.setSelection(TextSelection.create(tr.doc, p + first.nodeSize + 1)).scrollIntoView();
         editor.view.dispatch(tr);
         editor.view.focus();
+        reveal(editor.view);
       };
 
       let points: { y: number; at: CutPoint | null }[] | null = null;
@@ -142,9 +164,7 @@ export const QuoteBlock = Node.create<QuoteBlockOptions>({
           cut.style.top = `${f.offsetTop + nearest.y}px`;
           cut.hidden = false;
         };
-        doc.addEventListener('mouseenter', () => (points = null));
         doc.addEventListener('mousemove', show);
-        doc.addEventListener('mouseleave', () => (cut.hidden = true));
         // A click answers there (not following a link: the quote is to answer, here).
         doc.addEventListener(
           'click',
@@ -153,7 +173,7 @@ export const QuoteBlock = Node.create<QuoteBlockOptions>({
             e.stopPropagation();
             show(e);
             cut.hidden = true;
-            answerAt(nearest?.at ?? null);
+            if (nearest) answerAt(nearest.at, nearest.y);
           },
           true,
         );
@@ -161,7 +181,13 @@ export const QuoteBlock = Node.create<QuoteBlockOptions>({
       // Made once: the block never changes (a split makes new ones), so the frame never reloads.
       const doc = buildSrcdoc(`<style>${opts.css()}</style>${stamp(html)}`, opts.remote(), BLOCK_FRAME_CSS);
       const remote = opts.remote();
-      const dispose = render(() => <AutoHeightFrame doc={doc} remote={remote} floor={24} onLoad={watch} />, frame);
+      const floor = sizeHint.get(id) ?? 24;
+      sizeHint.delete(id);
+      const dispose = render(() => <AutoHeightFrame doc={doc} remote={remote} floor={floor} onLoad={watch} />, frame);
+      // The line shows only while the pointer is over this block (the frame's own document
+      // never gets a leave event), and where to cut is worked out again each time it comes in.
+      dom.addEventListener('mouseenter', () => (points = null));
+      dom.addEventListener('mouseleave', () => (cut.hidden = true));
       return {
         dom,
         destroy: dispose,
@@ -185,5 +211,6 @@ function answerAfter(view: import('@tiptap/pm/view').EditorView, at: number): bo
   tr = tr.setSelection(TextSelection.create(tr.doc, at + 1)).scrollIntoView();
   view.dispatch(tr);
   view.focus();
+  reveal(view);
   return true;
 }

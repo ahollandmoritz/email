@@ -4031,9 +4031,25 @@ describe('answering inline', () => {
       });
       await at(story, gap, false);
       await story.locator('.qb-cut').waitFor();
+      // One line at a time, only over a block: over another, it's that one's; off them, none.
+      const lines = () => w.locator('.qb-cut:visible').count();
+      await at(greeting, 10, false);
+      await greeting.locator('.qb-cut').waitFor();
+      assert.equal(await lines(), 1);
+      await w.mouse.move(5, 5);
+      await w.waitForFunction(() => ![...document.querySelectorAll('.qb-cut')].some((c) => !c.hidden));
+      await at(story, gap, false);
       await at(story, gap);
       await w.waitForFunction(() => document.querySelectorAll('.cmp-editor .qb').length === 8);
       await w.keyboard.type('On the markets: agreed.');
+      // The line to write in is in view (the halves start at their heights: nothing moves).
+      await w.waitForTimeout(500);
+      const inView = await w.locator('.cmp-editor p', { hasText: 'On the markets' }).evaluate((p) => {
+        const r = p.getBoundingClientRect();
+        const s = p.closest('.cmp-scroll').getBoundingClientRect();
+        return r.top >= s.top && r.bottom <= s.bottom;
+      });
+      assert.equal(inView, true, 'the answer is in view');
       assert.equal(await shape(), 'TQQTQTQQQQQ');
       let t = await texts();
       assert.match(t[2], /Stocks drift higher as rate fears ease$/);
