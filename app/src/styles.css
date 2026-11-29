@@ -7312,17 +7312,21 @@ body.dragging-message iframe {
   color: var(--on-accent);
   font: 600 10.5px/18px var(--font);
 }
-.qb-btn {
-  padding: 2px 9px;
-  border-radius: 6px;
+.qb-close {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
   border: 1px solid var(--sep-strong);
   background: var(--bg-elev);
   color: var(--text-2);
-  font: 500 11.5px/16px var(--font);
   box-shadow: var(--shadow-card);
   cursor: pointer;
 }
-.qb-btn:hover {
-  color: var(--text);
-  background: var(--bg-hover);
+.qb-close:hover {
+  color: var(--on-accent);
+  background: var(--danger);
+  border-color: var(--danger);
 }

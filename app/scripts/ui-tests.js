@@ -4072,7 +4072,7 @@ describe('answering inline', () => {
       assert.equal(`${t[3]} ${t[4]}`, whole);
       // The footer goes.
       await blocks.last().hover();
-      await blocks.last().getByRole('button', { name: 'Remove' }).click();
+      await blocks.last().getByRole('button', { name: 'Remove this part' }).click();
       assert.equal(await blocks.count(), 8);
       // Out: the attribution, Gmail's quotes with the answers between, the CSS once; the empty
       // line left by the last cut and the editor's own placeholders gone.

@@ -2,6 +2,7 @@ import { Node } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import { render } from 'solid-js/web';
 import { AutoHeightFrame } from './AutoHeightFrame';
+import { CloseIcon } from './Icons';
 import { buildSrcdoc } from './Reader';
 import { cutPoints, splitAt, stamp, type CutPoint } from '../lib/quoteBlocks';
 
@@ -99,26 +100,22 @@ export const QuoteBlock = Node.create<QuoteBlockOptions>({
       frame.className = 'qb-frame';
       const tools = document.createElement('div');
       tools.className = 'qb-tools';
-      const button = (label: string, title: string, run: () => void) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'qb-btn';
-        b.textContent = label;
-        b.title = title;
-        b.addEventListener('mousedown', (e) => e.preventDefault());
-        b.addEventListener('click', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          run();
-        });
-        tools.append(b);
-        return b;
-      };
       const pos = () => (typeof getPos === 'function' ? getPos() : undefined);
-      button('Remove', 'Leave this part out of the reply', () => {
+      // × at its top right (on hover): leave this part out.
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'qb-close';
+      close.title = 'Leave this part out of the reply';
+      close.setAttribute('aria-label', 'Remove this part');
+      close.addEventListener('mousedown', (e) => e.preventDefault());
+      close.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
         const p = pos();
         if (p != null) editor.view.dispatch(editor.state.tr.delete(p, p + node.nodeSize));
       });
+      const disposeIcon = render(() => <CloseIcon size={10} />, close);
+      tools.append(close);
       // Where a click would answer: a line at the nearest place the block can be split, as the
       // pointer moves over it (`cutPoints`), and under it after its last line.
       const cut = document.createElement('div');
@@ -190,7 +187,10 @@ export const QuoteBlock = Node.create<QuoteBlockOptions>({
       dom.addEventListener('mouseleave', () => (cut.hidden = true));
       return {
         dom,
-        destroy: dispose,
+        destroy: () => {
+          dispose();
+          disposeIcon();
+        },
         // The buttons are the block's own; the frame's events aren't the editor's.
         stopEvent: (e) => (e.target as Element | null)?.closest?.('.qb-tools') != null,
         ignoreMutation: () => true,
