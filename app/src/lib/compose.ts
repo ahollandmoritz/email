@@ -92,7 +92,8 @@ const QUOTE_STYLE = 'margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,
 export function inlineHtml(html: string, signatureHtml: string | null | undefined, q: NonNullable<ComposeState['inlineQuote']>): string {
   const PH = String.raw`<blockquote data-quote-block="[^"]*"><\/blockquote>`;
   // Empty paragraphs next to a block: an answer started and left.
-  let body = html.replace(new RegExp(String.raw`(?:<p></p>)+(?=${PH})|(?<=${PH})(?:<p></p>)+`, 'g'), '');
+  // (And at the top: nothing written above the quote.)
+  let body = html.replace(new RegExp(String.raw`(?:<p></p>)+(?=${PH})|(?<=${PH})(?:<p></p>)+|^(?:<p></p>)+`, 'g'), '');
   // The signature: before the blocks the message ends with (and their "On … wrote:").
   const attr = q.attribution ? `(?:<p>${q.attribution.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</p>)?` : '';
   const tail = new RegExp(String.raw`${attr}(?:${PH})+(?:<p></p>)*$`).exec(body);

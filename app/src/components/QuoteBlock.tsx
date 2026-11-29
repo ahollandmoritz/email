@@ -3,10 +3,11 @@ import { TextSelection } from '@tiptap/pm/state';
 import { render } from 'solid-js/web';
 import { AutoHeightFrame } from './AutoHeightFrame';
 import { buildSrcdoc } from './Reader';
-import { splitBlock } from '../lib/quoteBlocks';
+import { cutPoints, splitAt, stamp, type CutPoint } from '../lib/quoteBlocks';
 
 // A block of the original in an inline answer (lib/quoteBlocks.ts): shown as the reader shows
-// it, in its own frame, and never edited. In the editor's HTML it's only a placeholder,
+// it, in its own frame, and never edited. Moving over it shows where a click answers (a line at
+// the nearest place it can be split); clicking splits it there, with a line to write in between. In the editor's HTML it's only a placeholder,
 // `<blockquote data-quote-block="id"></blockquote>`; its HTML is kept with the draft
 // (`ComposeState.inlineQuote`) and put in when the message is built (`inlineHtml`). So the
 // original's markup never goes through the editor, nor into the app's own page.
@@ -99,36 +100,68 @@ export const QuoteBlock = Node.create<QuoteBlockOptions>({
         return b;
       };
       const pos = () => (typeof getPos === 'function' ? getPos() : undefined);
-      button('Answer here', 'Write under this part (or pick it and press Enter)', () => {
-        const p = pos();
-        if (p != null) answerAfter(editor.view, p + node.nodeSize);
-      });
-      // Only where it can be split: several parts stacked inside.
-      const parts = splitBlock(html);
-      if (parts) {
-        button('Split', `Split into ${parts.length} parts, to answer between them`, () => {
-          const p = pos();
-          if (p == null) return;
-          const ids = parts.map(() => blockId());
-          opts.add(Object.fromEntries(ids.map((x, i) => [x, parts[i]!])));
-          const type = editor.state.schema.nodes[QuoteBlock.name]!;
-          const tr = editor.state.tr.replaceWith(
-            p,
-            p + node.nodeSize,
-            ids.map((x) => type.create({ id: x })),
-          );
-          editor.view.dispatch(tr);
-        });
-      }
       button('Remove', 'Leave this part out of the reply', () => {
         const p = pos();
         if (p != null) editor.view.dispatch(editor.state.tr.delete(p, p + node.nodeSize));
       });
-      dom.append(frame, tools);
-      const dispose = render(
-        () => <AutoHeightFrame doc={buildSrcdoc(`<style>${opts.css()}</style>${html}`, opts.remote(), BLOCK_FRAME_CSS)} remote={opts.remote()} floor={24} />,
-        frame,
-      );
+      // Where a click would answer: a line at the nearest place the block can be split, as the
+      // pointer moves over it (`cutPoints`), and under it after its last line.
+      const cut = document.createElement('div');
+      cut.className = 'qb-cut';
+      cut.hidden = true;
+      cut.innerHTML = '<span>Answer here</span>';
+      dom.append(frame, cut, tools);
+
+      /** Split the block at `at` and answer between the halves; null: answer under it. */
+      const answerAt = (at: CutPoint | null) => {
+        const p = pos();
+        if (p == null) return;
+        const halves = at ? splitAt(html, at) : null;
+        if (!halves) return answerAfter(editor.view, p + node.nodeSize);
+        const ids = halves.map(() => blockId());
+        opts.add({ [ids[0]!]: halves[0], [ids[1]!]: halves[1] });
+        const { schema } = editor.state;
+        const type = schema.nodes[QuoteBlock.name]!;
+        const first = type.create({ id: ids[0] });
+        let tr = editor.state.tr.replaceWith(p, p + node.nodeSize, [first, schema.nodes.paragraph!.create(), type.create({ id: ids[1] })]);
+        tr = tr.setSelection(TextSelection.create(tr.doc, p + first.nodeSize + 1)).scrollIntoView();
+        editor.view.dispatch(tr);
+        editor.view.focus();
+      };
+
+      let points: { y: number; at: CutPoint | null }[] | null = null;
+      let nearest: { y: number; at: CutPoint | null } | null = null;
+      const watch = (f: HTMLIFrameElement) => {
+        const doc = f.contentDocument;
+        if (!doc) return;
+        doc.documentElement.style.cursor = 'pointer';
+        const show = (e: MouseEvent) => {
+          // (Worked out when the pointer comes in: the frame's layout is settled by then.)
+          points ??= [...cutPoints(doc), { y: doc.documentElement.getBoundingClientRect().height, at: null }];
+          nearest = points.reduce((a, b) => (Math.abs(b.y - e.clientY) < Math.abs(a.y - e.clientY) ? b : a));
+          cut.style.top = `${f.offsetTop + nearest.y}px`;
+          cut.hidden = false;
+        };
+        doc.addEventListener('mouseenter', () => (points = null));
+        doc.addEventListener('mousemove', show);
+        doc.addEventListener('mouseleave', () => (cut.hidden = true));
+        // A click answers there (not following a link: the quote is to answer, here).
+        doc.addEventListener(
+          'click',
+          (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            show(e);
+            cut.hidden = true;
+            answerAt(nearest?.at ?? null);
+          },
+          true,
+        );
+      };
+      // Made once: the block never changes (a split makes new ones), so the frame never reloads.
+      const doc = buildSrcdoc(`<style>${opts.css()}</style>${stamp(html)}`, opts.remote(), BLOCK_FRAME_CSS);
+      const remote = opts.remote();
+      const dispose = render(() => <AutoHeightFrame doc={doc} remote={remote} floor={24} onLoad={watch} />, frame);
       return {
         dom,
         destroy: dispose,

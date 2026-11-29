@@ -205,13 +205,154 @@ export function splitQuote(quoteHtml: string, parse: Parse = domParse): SplitQuo
   return { attribution, css, blocks: splitRoot(doc, root, false) };
 }
 
-/** A block split one level further; null if it can't be (side-by-side columns, one line). */
-export function splitBlock(html: string, parse: Parse = domParse): string[] | null {
+// ------------------------------------------------------------- splitting where clicked
+
+/** A place in a block where it can be split: `n` is the element (numbered in document order,
+ *  `stamp`), `child` the index among its child nodes, `offset` a place in that child's text
+ *  (null: before the child). */
+export interface CutPoint {
+  n: number;
+  child: number;
+  offset: number | null;
+}
+
+/** A block's HTML with each element numbered (`data-qb`), to find a place in what its frame
+ *  shows back in the block. Only for showing it: what's kept and sent is never numbered. */
+export function stamp(html: string, parse: Parse = domParse): string {
   const doc = parse(`<div>${html}</div>`);
-  const root = doc.body.firstElementChild;
-  if (!root) return null;
-  let out = splitRoot(doc, root, false);
-  // Text with no blank lines: at each line break.
-  if (out.length < 2) out = splitRoot(doc, root, true);
-  return out.length >= 2 ? out : null;
+  const root = doc.body.firstElementChild!;
+  root.querySelectorAll('*').forEach((el, i) => el.setAttribute('data-qb', String(i)));
+  return root.innerHTML;
+}
+
+/** Where a block (as its frame shows it, numbered with `stamp`) can be split, top to bottom:
+ *  between its parts at every level (a table's rows, a cell's paragraphs) and between a
+ *  paragraph's lines. Not inside side-by-side cells. `y`: in the frame's coordinates. */
+export function cutPoints(doc: Document): { y: number; at: CutPoint }[] {
+  const out: { y: number; at: CutPoint }[] = [];
+  const num = (el: Node | null) => (el && isElement(el) ? Number(el.getAttribute('data-qb') ?? NaN) : NaN);
+  const point = (container: Node, child: number, offset: number | null): CutPoint | null => {
+    const n = num(container);
+    return Number.isNaN(n) ? null : { n, child, offset };
+  };
+  const before = (node: Node) => (node.parentNode ? point(node.parentNode, [...node.parentNode.childNodes].indexOf(node as ChildNode), null) : null);
+  const rectOf = (nodes: Node[]) => {
+    const r = doc.createRange();
+    r.setStartBefore(nodes[0]!);
+    r.setEndAfter(nodes[nodes.length - 1]!);
+    return r.getBoundingClientRect();
+  };
+  const add = (y: number, at: CutPoint | null) => {
+    if (at && !out.some((c) => Math.abs(c.y - y) < 3)) out.push({ y, at });
+  };
+  /** Between a run of text's lines: where each line after the first starts. */
+  const lines = (run: Node[]) => {
+    const r = doc.createRange();
+    r.setStartBefore(run[0]!);
+    r.setEndAfter(run[run.length - 1]!);
+    const ls: { top: number; bottom: number; left: number }[] = [];
+    for (const b of [...r.getClientRects()].sort((a, b) => a.top - b.top)) {
+      if (b.width === 0 && b.height === 0) continue;
+      const last = ls[ls.length - 1];
+      if (last && b.top < last.bottom - 2) {
+        last.bottom = Math.max(last.bottom, b.bottom);
+        last.left = Math.min(last.left, b.left);
+      } else ls.push({ top: b.top, bottom: b.bottom, left: b.left });
+    }
+    for (let i = 1; i < ls.length; i++) {
+      const l = ls[i]!;
+      const c = doc.caretRangeFromPoint?.(l.left + 1, (l.top + l.bottom) / 2);
+      if (!c) continue;
+      const node = c.startContainer;
+      const at =
+        node.nodeType === TEXT && node.parentNode
+          ? point(node.parentNode, [...node.parentNode.childNodes].indexOf(node as ChildNode), c.startOffset)
+          : point(node, c.startOffset, null);
+      add((ls[i - 1]!.bottom + l.top) / 2, at);
+    }
+  };
+  const walk = (el: Element) => {
+    if (SKIP.has(el.tagName) || hidden(el)) return;
+    const ps = parts(el, false);
+    // Side by side (a row's several cells): not split inside.
+    if (el.tagName === 'TR' && (ps[0]?.length ?? 0) > 1) return;
+    for (let i = 1; i < ps.length; i++) {
+      const prev = rectOf(ps[i - 1]!);
+      const next = rectOf(ps[i]!);
+      add((prev.bottom + next.top) / 2, before(ps[i]![0]!));
+    }
+    for (const part of ps) {
+      if (part.some((n) => n.nodeType === TEXT || (isElement(n) && INLINE.has(n.tagName)))) lines(part);
+      for (const n of part) if (isElement(n) && !INLINE.has(n.tagName)) walk(n);
+    }
+  };
+  walk(doc.body);
+  return out.sort((a, b) => a.y - b.y);
+}
+
+/** A block split in two at `at` (from `cutPoints`): each half with its own copies of the
+ *  elements the place is in, their edges at the cut taken off (the space between stays one
+ *  margin; a list after the cut keeps counting). Null when either half would be empty. */
+export function splitAt(html: string, at: CutPoint, parse: Parse = domParse): [string, string] | null {
+  const doc = parse(`<div>${html}</div>`);
+  const root = doc.body.firstElementChild!;
+  const els = [...root.querySelectorAll('*')];
+  const container = els[at.n];
+  if (!container) return null;
+  const child = container.childNodes[at.child];
+  const r1 = doc.createRange();
+  const r2 = doc.createRange();
+  r1.setStart(root, 0);
+  r2.setEnd(root, root.childNodes.length);
+  if (at.offset != null && child?.nodeType === TEXT) {
+    r1.setEnd(child, Math.min(at.offset, child.textContent?.length ?? 0));
+    r2.setStart(child, Math.min(at.offset, child.textContent?.length ?? 0));
+  } else {
+    r1.setEnd(container, Math.min(at.child, container.childNodes.length));
+    r2.setStart(container, Math.min(at.child, container.childNodes.length));
+  }
+  // The elements the cut goes through, from the top: copied into both halves.
+  const depth: Element[] = [];
+  for (let e: Element | null = container; e && e !== root; e = e.parentElement) depth.unshift(e);
+  const halves = [r1.cloneContents(), r2.cloneContents()] as const;
+  const hold = (f: DocumentFragment) => {
+    const d = doc.createElement('div');
+    d.append(f);
+    return d;
+  };
+  const left = hold(halves[0]);
+  const right = hold(halves[1]);
+  // Down the cut in each half: the last child in the left, the first in the right.
+  const chain = (h: Element, last: boolean) => {
+    const out: Element[] = [];
+    let e: Element = h;
+    for (let i = 0; i < depth.length; i++) {
+      const next = last ? e.lastElementChild : e.firstElementChild;
+      if (!next) break;
+      out.push(next);
+      e = next;
+    }
+    return out;
+  };
+  const lc = chain(left, true);
+  const rc = chain(right, false);
+  lc.forEach((e) => trimEdges(e, true, false));
+  rc.forEach((e) => trimEdges(e, false, true));
+  // Between two elements: one margin, as before (see `wrapParts`).
+  const lastL = (lc[lc.length - 1] ?? left).lastElementChild;
+  const firstR = (rc[rc.length - 1] ?? right).firstElementChild;
+  if (at.offset == null && lastL && firstR && MARGINED.test(lastL.tagName)) (firstR as HTMLElement).style?.setProperty('margin-top', '0', 'important');
+  // A numbered list goes on counting after the cut.
+  rc.forEach((e, i) => {
+    if (e.tagName !== 'OL') return;
+    const was = Number(e.getAttribute('start') ?? 1);
+    const before = lc[i]?.tagName === 'OL' ? lc[i]!.querySelectorAll(':scope > li').length : 0;
+    // (A list item cut through counts in both: it goes on in the right half.)
+    const cutItem = rc[i + 1]?.tagName === 'LI' ? 1 : 0;
+    e.setAttribute('start', String(was + before - cutItem));
+  });
+  const shows = (h: Element) => (h.textContent ?? '').trim().length > 0 || !!h.querySelector('img, hr, table');
+  if (!shows(left) || !shows(right)) return null;
+  for (const h of [left, right]) h.querySelectorAll('[data-qb]').forEach((e) => e.removeAttribute('data-qb'));
+  return [left.innerHTML, right.innerHTML];
 }

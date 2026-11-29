@@ -13,7 +13,7 @@ import { watchFrameMenu } from './BodyMenu';
  * email can't run code: it's sanitised and the document's CSP has script-src 'none' (see
  * `buildSrcdoc`). Built imperatively so sandbox + srcdoc are set before attachment.
  */
-export function AutoHeightFrame(props: { doc: string; sender?: string; messageId?: number; remote?: boolean; floor?: number }) {
+export function AutoHeightFrame(props: { doc: string; sender?: string; messageId?: number; remote?: boolean; floor?: number; onLoad?: (f: HTMLIFrameElement) => void }) {
   let host!: HTMLDivElement;
   createEffect(() => {
     const f = document.createElement('iframe');
@@ -72,6 +72,7 @@ export function AutoHeightFrame(props: { doc: string; sender?: string; messageId
       watchFrameMenu(f, props.messageId ?? null);
       zoomableImages(doc, () => measure());
       if (props.remote && httpPictures()) rescueHttpImages(doc, mailImageUrl);
+      props.onLoad?.(f);
       last = -1;
       measure();
       ro?.disconnect();
