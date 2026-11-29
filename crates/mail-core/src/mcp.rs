@@ -599,6 +599,7 @@ async fn compose<H: Host>(core: &Core, _host: &H, s: &Settings, a: &Args<'_>) ->
         "replyingTo": ctx.as_ref().and_then(|c| c.replying_to),
         "forwarding": ctx.as_ref().and_then(|c| c.forwarding),
         "quoteHtml": quote,
+        "quoteRemote": ctx.as_ref().is_some_and(|c| c.remote_allowed),
         "fwdAttachments": ctx.as_ref().map(|c| serde_json::to_value(&c.attachments).unwrap_or(json!([]))).unwrap_or(json!([])),
         "edited": true,
         "signatureId": signature.map(|x| x.id),

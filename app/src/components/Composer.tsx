@@ -1135,7 +1135,9 @@ export function Composer() {
               }
             >
               <div class="cmp-quote" aria-label={c().mode === 'forward' ? 'Forwarded message' : 'Quoted message'}>
-                <AutoHeightFrame doc={buildSrcdoc(q(), false, QUOTE_FRAME_CSS)} />
+                {/* The original's remote pictures as the reader shows them: where they're allowed
+                    (that message, its sender or domain), here too. */}
+                <AutoHeightFrame doc={buildSrcdoc(q(), !!c().quoteRemote, QUOTE_FRAME_CSS)} remote={!!c().quoteRemote} />
               </div>
             </Show>
           )}

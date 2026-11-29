@@ -1265,6 +1265,7 @@ impl Core {
                 forwarding: Some(id),
                 attachments: d.attachments,
                 from_identity,
+                remote_allowed: d.remote_allowed,
             });
         }
         let orig = compose::Original {
@@ -1287,6 +1288,7 @@ impl Core {
             forwarding: None,
             attachments: vec![],
             from_identity,
+            remote_allowed: d.remote_allowed,
         })
     }
 

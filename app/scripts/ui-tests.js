@@ -2509,6 +2509,40 @@ describe('conversation actions', () => {
 });
 
 describe('images', () => {
+  test("a reply's or forward's quote shows the original's remote pictures where the reader may: blocked, then allowed", async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      await page.fill('.search-field input', 'from:lumengoods');
+      await page.waitForSelector('.search-layer .row');
+      await page.waitForTimeout(400);
+      await page.locator('.search-layer .row').first().click();
+      await page.locator('.reader .remote-banner').waitFor();
+      // The quote frame's own rules: whether pictures from the web may load in it.
+      const quoteAllows = async (key) => {
+        const popup = context.waitForEvent('page');
+        await page.keyboard.press(key);
+        const w = await popup;
+        w.on('pageerror', (e) => errors.push(e.message));
+        // (A reply's quote is folded; a forward's shows.)
+        if (key === 'r') await w.locator('.cmp-quote-pill').click();
+        const frame = w.locator('.cmp-quote iframe');
+        await frame.waitFor();
+        const csp = await frame.evaluate((f) => /img-src [^;]*/.exec(f.srcdoc)?.[0] ?? '');
+        await w.close();
+        return csp.includes('https:');
+      };
+      assert.equal(await quoteAllows('r'), false, 'not allowed in the reader: blocked in the quote too');
+      // Allowed (always from this sender): the reply's and the forward's quotes load them.
+      await choose(page.locator('.reader .remote-banner .sel.remote-always'), 'From news@lumengoods.com');
+      await page.locator('.reader .remote-banner').waitFor({ state: 'detached' });
+      assert.equal(await quoteAllows('r'), true, 'reply');
+      assert.equal(await quoteAllows('f'), true, 'forward');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('always from this sender: its other mail loads images too; Settings lists it', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
