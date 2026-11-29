@@ -35,6 +35,10 @@ export interface ComposeState {
   quoteHtml: string | null;
   /** the original's remote pictures may load (allowed in the reader): shown in the quote here */
   quoteRemote?: boolean;
+  /** answering inline (lib/quoteBlocks.ts): the original's blocks are in the editor, as
+   *  placeholders; their HTML is here, by id, with the original's CSS. `source`: the quote as it
+   *  was (for the writing help). quoteHtml is null then. */
+  inlineQuote?: { blocks: Record<string, string>; css: string; source: string; attribution: string | null } | null;
   /** forward: the original's attachments still to send along */
   fwdAttachments: Attachment[];
   /** files attached from disk */
@@ -62,8 +66,9 @@ function request(c: ComposeState, draftId: number | null): SendRequest {
     cc: c.cc,
     bcc: c.bcc,
     subject: c.subject,
-    // Top-posting: the new text and the signature, then the original.
-    html: withSignature(c.html, c.signatureHtml) + (c.quoteHtml ?? ''),
+    // Top-posting: the new text and the signature, then the original. Answered inline: the
+    // text with the original's blocks put in, the signature under the last answer.
+    html: c.inlineQuote ? inlineHtml(c.html, c.signatureHtml, c.inlineQuote) : withSignature(c.html, c.signatureHtml) + (c.quoteHtml ?? ''),
     attachments: (c.files ?? []).map((f) => f.path),
     replyingTo: c.replyingTo,
     forwarding: c.forwarding,
@@ -74,6 +79,31 @@ function request(c: ComposeState, draftId: number | null): SendRequest {
     listed: !!c.edited,
     replaces: c.replaces ?? null,
   };
+}
+
+const BLOCK_RE = /<blockquote data-quote-block="([^"]*)"><\/blockquote>/g;
+/** Gmail's quote, as `compose::reply_quote` makes it. */
+const QUOTE_STYLE = 'margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex';
+
+/** An inline answer as sent: the editor's HTML with each block's placeholder replaced by the
+ *  block in Gmail's quote markup (the original's CSS once, ahead of the first), the empty
+ *  lines around blocks left out, and the signature under the last answer, before the quote
+ *  that follows it. */
+export function inlineHtml(html: string, signatureHtml: string | null | undefined, q: NonNullable<ComposeState['inlineQuote']>): string {
+  const PH = String.raw`<blockquote data-quote-block="[^"]*"><\/blockquote>`;
+  // Empty paragraphs next to a block: an answer started and left.
+  let body = html.replace(new RegExp(String.raw`(?:<p></p>)+(?=${PH})|(?<=${PH})(?:<p></p>)+`, 'g'), '');
+  // The signature: before the blocks the message ends with (and their "On … wrote:").
+  const attr = q.attribution ? `(?:<p>${q.attribution.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</p>)?` : '';
+  const tail = new RegExp(String.raw`${attr}(?:${PH})+(?:<p></p>)*$`).exec(body);
+  const at = tail ? tail.index : body.length;
+  body = withSignature(body.slice(0, at), signatureHtml) + body.slice(at);
+  let css = q.css.trim() ? `<style>${q.css}</style>` : '';
+  return body.replace(BLOCK_RE, (_, id: string) => {
+    const out = `<blockquote class="gmail_quote" style="${QUOTE_STYLE}">${css}${q.blocks[id] ?? ''}</blockquote>`;
+    css = '';
+    return out;
+  });
 }
 
 /** Has the user written anything worth keeping? (A reply opened and closed again hasn't.) */

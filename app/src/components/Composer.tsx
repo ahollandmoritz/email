@@ -43,6 +43,8 @@ import { defaultSignature, loadSignatures, signatureById, sigs } from '../lib/si
 import { identities, identityById, loadIdentities } from '../lib/identities';
 import { AiPanel } from './AiPanel';
 import { Modal } from './Modal';
+import { QuoteBlock, blockId } from './QuoteBlock';
+import { splitQuote } from '../lib/quoteBlocks';
 
 /** The quoted original under the text: read-only, at the composer's margins. */
 const QUOTE_FRAME_CSS = 'html{overflow-y:hidden}body{padding:0 0 12px}';
@@ -836,6 +838,16 @@ export function Composer() {
         // A font on pasted code (monospace only: `pastedHtml` drops others).
         FontFamily,
         PaletteHighlight.configure({ multicolor: true }),
+        // Answering inline: the original's blocks (lib/quoteBlocks.ts), kept with the draft.
+        QuoteBlock.configure({
+          html: (id) => c().inlineQuote?.blocks[id],
+          css: () => c().inlineQuote?.css ?? '',
+          remote: () => !!c().quoteRemote,
+          add: (blocks) => {
+            const q = c().inlineQuote;
+            if (q) updateCompose({ inlineQuote: { ...q, blocks: { ...q.blocks, ...blocks } } });
+          },
+        }),
         // `# `, `## `, `### ` (⌥⌘1–3): headings, sized for a message, not a page.
         SizedHeading.configure({ levels: [1, 2, 3] }),
         Placeholder.configure({ placeholder: 'Write your message…' }),
@@ -994,6 +1006,28 @@ export function Composer() {
     if ((cur.signatureId ?? null) !== (was?.id ?? null)) return updateCompose({ accountId, fromIdentity });
     const next = defaultSignature(sigs(), accountId, reply, identityById(fromIdentity));
     updateCompose({ accountId, fromIdentity, signatureId: next?.id ?? null, signatureHtml: next?.html ?? null });
+  };
+
+  /** Answer inline: the original moves into the editor, under what's written, as blocks to
+   *  answer between (lib/quoteBlocks.ts). For this draft, for good (not undone with ⌘Z). */
+  const answerInline = () => {
+    const ed = editor();
+    const cur = c();
+    if (!ed || !cur.quoteHtml) return;
+    const q = splitQuote(cur.quoteHtml);
+    if (!q || q.blocks.length === 0) {
+      showToast({ kind: 'error', text: 'This message can’t be answered inline.' });
+      return;
+    }
+    const ids = q.blocks.map(() => blockId());
+    updateCompose({
+      quoteHtml: null,
+      inlineQuote: { blocks: Object.fromEntries(ids.map((id, i) => [id, q.blocks[i]!])), css: q.css, source: cur.quoteHtml, attribution: q.attribution },
+    });
+    const html = (q.attribution ? `<p>${q.attribution}</p>` : '') + ids.map((id) => `<blockquote data-quote-block="${id}"></blockquote>`).join('');
+    ed.chain().setMeta('addToHistory', false).insertContentAt(ed.state.doc.content.size, html).run();
+    // Back to the top, to write there or go down to a part to answer.
+    ed.commands.focus('start');
   };
 
   // Reply ⇄ Reply all: the recipients each would fill in, to switch between them.
@@ -1162,7 +1196,7 @@ export function Composer() {
               subject: cur.subject,
               to: [...cur.to, ...cur.cc].map((x) => (x.name ? `${x.name} <${x.addr}>` : x.addr)),
               html: cur.html,
-              quoteHtml: cur.quoteHtml,
+              quoteHtml: cur.quoteHtml ?? cur.inlineQuote?.source ?? null,
             };
           }}
           onUse={(html) => {
@@ -1263,21 +1297,29 @@ export function Composer() {
         </Show>
         <Show when={c().quoteHtml}>
           {(q) => (
-            // A reply's quote is folded (it can be a whole conversation); a forward's is the content.
-            <Show
-              when={c().mode === 'forward' || showQuote()}
-              fallback={
-                <button class="quote-pill cmp-quote-pill" title="Show quoted text" aria-label="Show quoted text" onClick={() => setShowQuote(true)}>
-                  •••
-                </button>
-              }
-            >
-              <div class="cmp-quote" aria-label={c().mode === 'forward' ? 'Forwarded message' : 'Quoted message'}>
-                {/* The original's remote pictures as the reader shows them: where they're allowed
-                    (that message, its sender or domain), here too. */}
-                <AutoHeightFrame doc={buildSrcdoc(q(), !!c().quoteRemote, QUOTE_FRAME_CSS)} remote={!!c().quoteRemote} />
-              </div>
-            </Show>
+            <>
+              {/* A reply's quote is folded (it can be a whole conversation); a forward's is the
+                  content. A reply's can be answered inline. */}
+              <Show when={c().mode !== 'forward'}>
+                <div class="cmp-quote-bar">
+                  <button class="cmp-inline-btn" title="Move the original into the message, to answer between its parts" onClick={answerInline}>
+                    Answer inline
+                  </button>
+                  <Show when={!showQuote()}>
+                    <button class="quote-pill cmp-quote-pill" title="Show quoted text" aria-label="Show quoted text" onClick={() => setShowQuote(true)}>
+                      •••
+                    </button>
+                  </Show>
+                </div>
+              </Show>
+              <Show when={c().mode === 'forward' || showQuote()}>
+                <div class="cmp-quote" aria-label={c().mode === 'forward' ? 'Forwarded message' : 'Quoted message'}>
+                  {/* The original's remote pictures as the reader shows them: where they're allowed
+                      (that message, its sender or domain), here too. */}
+                  <AutoHeightFrame doc={buildSrcdoc(q(), !!c().quoteRemote, QUOTE_FRAME_CSS)} remote={!!c().quoteRemote} />
+                </div>
+              </Show>
+            </>
           )}
         </Show>
       </div>

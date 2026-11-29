@@ -7233,3 +7233,76 @@ body.dragging-message iframe {
   font-size: 12px;
   color: var(--text-3);
 }
+
+/* Answering inline: the quote's bar (Answer inline, •••), and the original's blocks in the
+   editor (components/QuoteBlock.tsx): each in its own frame, behind a quote line; its buttons
+   show on hover or when it's picked. */
+.cmp-quote-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 8px;
+}
+.cmp-quote-bar .cmp-quote-pill {
+  margin: 0;
+}
+.cmp-inline-btn {
+  padding: 1px 10px;
+  border-radius: 9px;
+  background: transparent;
+  border: 1px solid var(--sep-strong);
+  color: var(--text-2);
+  font: 500 11.5px/18px var(--font);
+  cursor: pointer;
+}
+.cmp-inline-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.qb {
+  position: relative;
+  margin: 0;
+  padding-left: 10px;
+  border-left: 2px solid #c3c8d1;
+}
+/* an answer between two parts: a little room above and below */
+.cmp-editor p + .qb,
+.cmp-editor .qb + p {
+  margin-top: 8px;
+}
+.qb .card-frame-wrap {
+  margin: 0;
+  border-radius: 0;
+}
+.qb.ProseMirror-selectednode {
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.qb-tools {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.12s var(--ease);
+}
+.qb:hover .qb-tools,
+.qb.ProseMirror-selectednode .qb-tools {
+  opacity: 1;
+}
+.qb-btn {
+  padding: 2px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--sep-strong);
+  background: var(--bg-elev);
+  color: var(--text-2);
+  font: 500 11.5px/16px var(--font);
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+}
+.qb-btn:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
