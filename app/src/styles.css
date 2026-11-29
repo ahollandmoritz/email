@@ -4441,6 +4441,14 @@ html.macos .app.rail-mode .search-bar {
   text-overflow: ellipsis;
   cursor: default;
 }
+.addr-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.addr-chip-addr {
+  color: var(--text-3);
+}
 .addr-chip.bad {
   color: var(--danger);
   background: color-mix(in srgb, var(--danger) 12%, transparent);

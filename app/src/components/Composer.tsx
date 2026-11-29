@@ -165,7 +165,13 @@ function AddressField(props: {
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => edit(i())}
             >
-              {a.name || a.addr}
+              {/* The name and the address, as it goes out: which of someone's addresses it is shows. */}
+              <span class="addr-chip-text">
+                <Show when={a.name && a.name.trim() !== a.addr} fallback={a.addr}>
+                  {a.name}
+                  <span class="addr-chip-addr"> &lt;{a.addr}&gt;</span>
+                </Show>
+              </span>
               <button
                 class="addr-x"
                 aria-label={`Remove ${a.addr}`}
