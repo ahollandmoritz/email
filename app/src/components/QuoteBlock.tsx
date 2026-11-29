@@ -27,16 +27,25 @@ export interface QuoteBlockOptions {
 /** A split block's height in the whole it came from, by id: where its frame starts. */
 const sizeHint = new Map<string, number>();
 
-/** The cursor's line in view, now and again once the frames around it have their heights. */
-function reveal(view: import('@tiptap/pm/view').EditorView): void {
+/** The cursor's line kept where the click was (`anchor`, in the window), while the frames
+ *  around it settle to their heights: what's under the pointer doesn't move. Scrolled only as
+ *  far as needed to show it, without an anchor (Enter on a picked block) or if it'd be out of
+ *  view. */
+function reveal(view: import('@tiptap/pm/view').EditorView, anchor: number | null = null): void {
   const go = () => {
     if (view.isDestroyed) return;
     const { node } = view.domAtPos(view.state.selection.from);
     const el = node instanceof Element ? node : node.parentElement;
-    el?.scrollIntoView({ block: 'nearest' });
+    const pane = el?.closest<HTMLElement>('.cmp-scroll');
+    if (!el || !pane) return;
+    const r = el.getBoundingClientRect();
+    const p = pane.getBoundingClientRect();
+    if (anchor != null && anchor >= p.top && anchor + r.height <= p.bottom) pane.scrollTop += r.top - anchor;
+    else el.scrollIntoView({ block: 'nearest' });
   };
+  go();
   requestAnimationFrame(go);
-  setTimeout(go, 400);
+  for (const ms of [150, 400, 1000]) setTimeout(go, ms);
 }
 
 let seq = 0;
@@ -121,16 +130,16 @@ export const QuoteBlock = Node.create<QuoteBlockOptions>({
       const cut = document.createElement('div');
       cut.className = 'qb-cut';
       cut.hidden = true;
-      cut.innerHTML = '<span>Answer here</span>';
+      cut.innerHTML = '<span>Insert reply</span>';
       dom.append(frame, cut, tools);
 
       /** Split the block at `at` (`y` down its frame) and answer between the halves; null:
        *  answer under it. */
-      const answerAt = (at: CutPoint | null, y: number) => {
+      const answerAt = (at: CutPoint | null, y: number, anchor: number) => {
         const p = pos();
         if (p == null) return;
         const halves = at ? splitAt(html, at) : null;
-        if (!halves) return answerAfter(editor.view, p + node.nodeSize);
+        if (!halves) return answerAfter(editor.view, p + node.nodeSize, anchor);
         const ids = halves.map(() => blockId());
         // The halves start at the heights they had in the whole, so nothing moves while their
         // frames load (and the line to write in stays where it was scrolled to).
@@ -142,10 +151,10 @@ export const QuoteBlock = Node.create<QuoteBlockOptions>({
         const type = schema.nodes[QuoteBlock.name]!;
         const first = type.create({ id: ids[0] });
         let tr = editor.state.tr.replaceWith(p, p + node.nodeSize, [first, schema.nodes.paragraph!.create(), type.create({ id: ids[1] })]);
-        tr = tr.setSelection(TextSelection.create(tr.doc, p + first.nodeSize + 1)).scrollIntoView();
+        tr = tr.setSelection(TextSelection.create(tr.doc, p + first.nodeSize + 1));
         editor.view.dispatch(tr);
         editor.view.focus();
-        reveal(editor.view);
+        reveal(editor.view, anchor);
       };
 
       let points: { y: number; at: CutPoint | null }[] | null = null;
@@ -170,7 +179,8 @@ export const QuoteBlock = Node.create<QuoteBlockOptions>({
             e.stopPropagation();
             show(e);
             cut.hidden = true;
-            if (nearest) answerAt(nearest.at, nearest.y);
+            // (Where the line was on screen: the reply opens there.)
+            if (nearest) answerAt(nearest.at, nearest.y, f.getBoundingClientRect().top + nearest.y);
           },
           true,
         );
@@ -201,16 +211,16 @@ export const QuoteBlock = Node.create<QuoteBlockOptions>({
 
 /** An empty paragraph at `at` (just under a block, unless one is there already), with the
  *  cursor in it. */
-function answerAfter(view: import('@tiptap/pm/view').EditorView, at: number): boolean {
+function answerAfter(view: import('@tiptap/pm/view').EditorView, at: number, anchor: number | null = null): boolean {
   const { state } = view;
   const next = state.doc.resolve(at).nodeAfter;
   let tr = state.tr;
   if (!(next?.type.name === 'paragraph' && next.content.size === 0)) {
     tr = tr.insert(at, state.schema.nodes.paragraph!.create());
   }
-  tr = tr.setSelection(TextSelection.create(tr.doc, at + 1)).scrollIntoView();
+  tr = tr.setSelection(TextSelection.create(tr.doc, at + 1));
   view.dispatch(tr);
   view.focus();
-  reveal(view);
+  reveal(view, anchor);
   return true;
 }
