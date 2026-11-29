@@ -3965,3 +3965,151 @@ describe('contact pictures', () => {
     }
   });
 });
+
+describe('answering inline', () => {
+  /** A reply to the first message from `who`, its quote moved into the editor as blocks. */
+  async function replyInline(who) {
+    const opened = await open({ threaded: false });
+    const { page, context, errors } = opened;
+    await page.fill('.search-field input', `from:${who}`);
+    await page.waitForSelector('.search-layer .row');
+    await page.waitForTimeout(400);
+    await page.locator('.search-layer .row').first().click();
+    await page.locator('.reader h1').waitFor();
+    const popup = context.waitForEvent('page');
+    await page.keyboard.press('r');
+    const w = await popup;
+    w.on('pageerror', (e) => errors.push(e.message));
+    await w.locator('.cmp-inline-btn').click();
+    await w.locator('.qb iframe').first().waitFor();
+    return { ...opened, w };
+  }
+  /** The message as it would go out (lib/compose.ts's own module, in the window). */
+  const sent = (w) =>
+    w.evaluate(async () => {
+      const m = await import('/src/lib/compose.ts');
+      const c = m.compose();
+      return m.inlineHtml(c.html, c.signatureHtml, c.inlineQuote);
+    });
+
+  test("a newsletter: answered where clicked (between its parts, between a paragraph's lines), parts removed, sent as quotes around the answers", async () => {
+    const { w, errors, close } = await replyInline('morningbrief');
+    try {
+      const blocks = w.locator('.cmp-editor .qb');
+      // Its rows: the header, the greeting, two stories, quick hits, the button, the footer.
+      assert.equal(await blocks.count(), 7);
+      assert.equal(await w.locator('.cmp-quote, .cmp-inline-btn').count(), 0, 'the quote is in the editor now');
+      assert.match(await w.locator('.cmp-editor p', { hasText: 'wrote:' }).textContent(), /The Morning Brief <hello@morningbrief\.news> wrote:/);
+      // Each shows as in the reader, in the original's styles: the card's background.
+      const frame = blocks.nth(2).locator('iframe');
+      assert.match(await frame.evaluate((f) => f.contentDocument.body.innerHTML), /Stocks drift higher/);
+      // ⌘Z doesn't take the quote back out.
+      for (let i = 0; i < 3; i++) await w.keyboard.press('ControlOrMeta+z');
+      assert.equal(await blocks.count(), 7, 'still in after ⌘Z');
+      /** The pointer over a block's frame at `y` (in the frame), then a click there. */
+      const at = async (block, y, click = true) => {
+        const box = await block.locator('iframe').boundingBox();
+        await w.mouse.move(box.x + 120, box.y + y);
+        if (click) await w.mouse.click(box.x + 120, box.y + y);
+      };
+      const frameY = (block, fn) => block.locator('iframe').evaluate(fn);
+      const texts = () => blocks.evaluateAll((els) => els.map((e) => e.querySelector('iframe').contentDocument.body.innerText.replace(/\s+/g, ' ').trim()));
+      // A click under a block's last line answers under it.
+      const greeting = blocks.nth(1);
+      await at(greeting, (await greeting.boundingBox()).height - 3);
+      // Typing leaves the frames alone (they never reload).
+      await w.evaluate(() => document.querySelectorAll('.qb iframe').forEach((f) => (f.contentWindow.kept = true)));
+      await w.keyboard.type('Thanks, good morning to you.');
+      assert.equal(await w.evaluate(() => [...document.querySelectorAll('.qb iframe')].every((f) => f.contentWindow.kept)), true, 'no frame reloaded');
+      const shape = async () => (await w.locator('.cmp-editor .ProseMirror > *').evaluateAll((els) => els.map((e) => (e.classList.contains('qb') ? 'Q' : e.textContent.trim() ? 'T' : '_')))).filter((k) => k !== '_').join('');
+      assert.equal(await shape(), 'TQQTQQQQQ');
+      // Over a story, between its title and its text: the line shows where a click answers.
+      const story = blocks.nth(2);
+      const gap = await frameY(story, (f) => {
+        const d = f.contentDocument;
+        return (d.querySelector('h2').getBoundingClientRect().bottom + d.querySelector('h2 + p').getBoundingClientRect().top) / 2;
+      });
+      await at(story, gap, false);
+      await story.locator('.qb-cut').waitFor();
+      // One line at a time, only over a block: over another, it's that one's; off them, none.
+      const lines = () => w.locator('.qb-cut:visible').count();
+      await at(greeting, 10, false);
+      await greeting.locator('.qb-cut').waitFor();
+      assert.equal(await lines(), 1);
+      await w.mouse.move(5, 5);
+      await w.waitForFunction(() => ![...document.querySelectorAll('.qb-cut')].some((c) => !c.hidden));
+      await at(story, gap, false);
+      const clickedAt = (await story.locator('iframe').boundingBox()).y + gap;
+      await at(story, gap);
+      await w.waitForFunction(() => document.querySelectorAll('.cmp-editor .qb').length === 8);
+      await w.keyboard.type('On the markets: agreed.');
+      // The line to write in opens where the click was, and stays there as the halves settle.
+      await w.waitForTimeout(1200);
+      const lineTop = (await w.locator('.cmp-editor p', { hasText: 'On the markets' }).boundingBox()).y;
+      assert.ok(Math.abs(lineTop - clickedAt) < 12, `opened at ${lineTop}, clicked at ${clickedAt}`);
+      assert.equal(await shape(), 'TQQTQTQQQQQ');
+      let t = await texts();
+      assert.match(t[2], /Stocks drift higher as rate fears ease$/);
+      assert.match(t[3], /^Investors shrugged/);
+      // Between two lines of a paragraph: cut there, each half its lines.
+      const text = blocks.nth(3);
+      const lineGap = await frameY(text, (f) => {
+        const r = f.contentDocument.createRange();
+        r.selectNodeContents(f.contentDocument.querySelector('p'));
+        const lines = [...new Set([...r.getClientRects()].map((x) => Math.round(x.top)))].sort((a, b) => a - b);
+        const rects = [...r.getClientRects()];
+        const first = rects.filter((x) => Math.round(x.top) === lines[0]);
+        return (Math.max(...first.map((x) => x.bottom)) + lines[1]) / 2;
+      });
+      const whole = t[3];
+      await at(text, lineGap);
+      await w.waitForFunction(() => document.querySelectorAll('.cmp-editor .qb').length === 9);
+      t = await texts();
+      assert.ok(t[3].length > 10 && t[4].length > 10, t.join(' | '));
+      assert.equal(`${t[3]} ${t[4]}`, whole);
+      // The footer goes.
+      await blocks.last().hover();
+      await blocks.last().getByRole('button', { name: 'Remove this part' }).click();
+      assert.equal(await blocks.count(), 8);
+      // Out: the attribution, Gmail's quotes with the answers between, the CSS once; the empty
+      // line left by the last cut and the editor's own placeholders gone.
+      const html = await sent(w);
+      assert.doesNotMatch(html, /data-quote-block|data-qb/);
+      assert.equal((html.match(/<blockquote class="gmail_quote"/g) ?? []).length, 8);
+      assert.equal((html.match(/<style>/g) ?? []).length, 1);
+      assert.match(html, /wrote:<\/p><blockquote[^>]*><style>[\s\S]*<\/blockquote><blockquote[^>]*>[\s\S]*Good morning[\s\S]*<\/blockquote><p>Thanks, good morning to you\.<\/p><blockquote[^>]*>[\s\S]*rate fears ease[\s\S]*<\/blockquote><p>On the markets: agreed\.<\/p><blockquote/);
+      assert.doesNotMatch(html, /<p><\/p>/);
+      assert.doesNotMatch(html, /Unsubscribe/, 'the footer was removed');
+      // Kept with the draft: opened again, the same parts and the answer.
+      await w.waitForTimeout(1500);
+      await w.reload();
+      await w.locator('.cmp-editor .qb iframe').first().waitFor();
+      assert.equal(await blocks.count(), 8);
+      assert.equal(await shape(), 'TQQTQTQQQQQ');
+      assert.match(await blocks.nth(2).locator('iframe').evaluate((f) => f.contentDocument.body.innerHTML), /Markets/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('plain text comes in a paragraph a block', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const out = await page.evaluate(async () => {
+        const { splitQuote } = await import('/src/lib/quoteBlocks.ts');
+        const q = splitQuote(
+          '<div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Thu, Jane wrote:<br></div><blockquote class="gmail_quote" style="x">' +
+            'Hi,<br>\n<br>\nFirst line<br>\nsecond line<br>\n<br>\nBye</blockquote></div>',
+        );
+        return { q };
+      });
+      assert.equal(out.q.attribution, 'On Thu, Jane wrote:');
+      // Each paragraph a block, the blank line after it kept with it (the space between them).
+      assert.deepEqual(out.q.blocks, ['<div>Hi,<br>\n<br></div>', '<div>First line<br>\nsecond line<br>\n<br></div>', '<div>Bye</div>']);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});

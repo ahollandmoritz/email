@@ -376,6 +376,34 @@ function personHtml(p: Person, me: Person, snippet: string): string {
 </div>`;
 }
 
+/** Plain text as the core quotes it (`compose::text_to_html`): lines, and its quoted lines
+ *  ("> ") in Gmail's quotes, one a level. */
+function textQuoteHtml(text: string, esc: (s: string) => string): string {
+  const lines = text.trimEnd().replace(/\r\n/g, '\n').split('\n').map((raw) => {
+    const m = /^(?:[ \t]*>)+[ \t]?/.exec(raw);
+    return m ? { level: (m[0].match(/>/g) ?? []).length, text: raw.slice(m[0].length) } : { level: 0, text: raw };
+  });
+  const blank = (l: { level: number; text: string }) => l.level === 0 && !l.text.trim();
+  lines.forEach((l, i) => {
+    if (!blank(l)) return;
+    const above = lines.slice(0, i).reverse().find((x) => !blank(x))?.level ?? 0;
+    const below = lines.slice(i + 1).find((x) => !blank(x))?.level ?? 0;
+    if (above > 0 && below > 0) l.level = Math.min(above, below);
+  });
+  const q = '<blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">';
+  let out = '';
+  let depth = 0;
+  lines.forEach((l, k) => {
+    for (; depth < l.level; depth++) out += q;
+    for (; depth > l.level; depth--) out += '</blockquote>';
+    const indent = l.text.length - l.text.trimStart().length;
+    out += '&nbsp;'.repeat(indent) + esc(l.text.slice(indent));
+    const next = lines[k + 1];
+    if (next && (next.level === l.level || !l.text.trim())) out += '<br>\n';
+  });
+  return out + '</blockquote>'.repeat(depth);
+}
+
 const REMOTE_IMG_RE = /<img\b[^>]*\bsrc=["']https?:[^"']*["'][^>]*>/gi;
 const REMOTE_URL_RE = /url\(['"]?https?:[^)'"]*['"]?\)/gi;
 function stripRemote(html: string): { html: string; had: boolean } {
@@ -2793,7 +2821,7 @@ export function createMockBackend(): Backend {
       const acc = accounts.find((a) => a.id === md?.accountId) ?? accounts[0]!;
       const esc = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
       const who = (a: { name: string | null; addr: string }) => (a.name ? `${esc(a.name)} &lt;${esc(a.addr)}&gt;` : esc(a.addr));
-      const original = d.html ?? `<div>${esc(d.text ?? '').replace(/\n/g, '<br>')}</div>`;
+      const original = d.html ?? `<div>${textQuoteHtml(d.text ?? '', esc)}</div>`;
       const when = new Date(d.date * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
       const strip = (x: string) => x.replace(/^((re|fwd?|aw|wg)(\[\d+\])?:\s*)+/i, '');
       if (mode === 'forward') {

@@ -144,12 +144,89 @@ pub fn plain_text(html: &str) -> String {
         at = close + "</pre>".len();
     }
     out.push_str(&inline_code_marks(&html[at..], &lower[at..]));
-    let out = rules_as_dashes(&out);
+    let out = quotes_marked(&rules_as_dashes(&out));
     let mut text = mail_parser::decoders::html::html_to_text(&out);
     for (i, code) in blocks.iter().enumerate() {
         text = text.replace(&format!("\u{1}CODEBLOCK{i}\u{1}"), &format!("```\n{}\n```", code.trim_end_matches('\n')));
     }
-    text
+    quotes_as_marks(&text)
+}
+
+const QUOTE_OPEN: &str = "\u{2}QUOTE\u{2}";
+const QUOTE_CLOSE: &str = "\u{2}/QUOTE\u{2}";
+
+/// Each `<blockquote>`'s start and end as a line of its own, for `quotes_as_marks`.
+fn quotes_marked(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let mut out = String::with_capacity(html.len());
+    let mut at = 0;
+    while let Some(i) = lower[at..].find("<blockquote").map(|i| at + i) {
+        let close = lower[at..].find("</blockquote").map(|c| at + c);
+        // Whichever comes first: an end, or a start.
+        if let Some(c) = close.filter(|&c| c < i) {
+            let Some(end) = lower[c..].find('>').map(|e| c + e + 1) else { break };
+            out.push_str(&html[at..c]);
+            out.push_str(&format!("<p>{QUOTE_CLOSE}</p>"));
+            at = end;
+            continue;
+        }
+        let Some(end) = lower[i..].find('>').map(|e| i + e + 1) else { break };
+        out.push_str(&html[at..i]);
+        if matches!(lower.as_bytes().get(i + 11), Some(b'>' | b' ' | b'\t' | b'\n' | b'\r' | b'/')) {
+            out.push_str(&format!("<p>{QUOTE_OPEN}</p>"));
+        } else {
+            out.push_str(&html[i..end]);
+        }
+        at = end;
+    }
+    // The ends after the last start.
+    while let Some(c) = lower[at..].find("</blockquote").map(|c| at + c) {
+        let Some(end) = lower[c..].find('>').map(|e| c + e + 1) else { break };
+        out.push_str(&html[at..c]);
+        out.push_str(&format!("<p>{QUOTE_CLOSE}</p>"));
+        at = end;
+    }
+    out.push_str(&html[at..]);
+    out
+}
+
+/// The plain text with its quotes' lines marked "> " (one a level), the classic way.
+fn quotes_as_marks(text: &str) -> String {
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    for line in text.split('\n') {
+        if line.contains(QUOTE_OPEN) || line.contains(QUOTE_CLOSE) {
+            depth += line.matches(QUOTE_OPEN).count();
+            depth = depth.saturating_sub(line.matches(QUOTE_CLOSE).count());
+            let rest = line.replace(QUOTE_OPEN, "").replace(QUOTE_CLOSE, "");
+            if rest.trim().is_empty() {
+                continue;
+            }
+            out.push(format!("{}{}", "> ".repeat(depth), rest.trim()));
+            continue;
+        }
+        if depth == 0 {
+            out.push(line.to_string());
+        } else if line.trim().is_empty() {
+            out.push(">".repeat(depth));
+        } else {
+            out.push(format!("{}{line}", "> ".repeat(depth)));
+        }
+    }
+    // No blank quoted lines at a quote's start or end.
+    let mut cleaned: Vec<String> = Vec::with_capacity(out.len());
+    for (i, l) in out.iter().enumerate() {
+        let only_marks = !l.is_empty() && l.chars().all(|c| c == '>');
+        if only_marks {
+            let prev_quoted = cleaned.last().is_some_and(|p: &String| p.starts_with('>') && !p.chars().all(|c| c == '>'));
+            let next_quoted = out[i + 1..].iter().find(|n| !n.chars().all(|c| c == '>') || n.is_empty()).is_some_and(|n| n.starts_with('>'));
+            if !(prev_quoted && next_quoted) {
+                continue;
+            }
+        }
+        cleaned.push(l.clone());
+    }
+    cleaned.join("\n")
 }
 
 /// `<hr>` as a paragraph of `---`, for the plain-text version.
@@ -392,9 +469,73 @@ pub fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
-/// Plain text as HTML for quoting: escaped, line breaks kept.
+/// Plain text as HTML for quoting: escaped, line breaks kept, and its quoted lines ("> ", one
+/// ">" a level) in quotes (Gmail's markup), as the reader shows them (lib/quotes.ts): a blank
+/// line between two quoted ones is in the quote.
 pub fn text_to_html(text: &str) -> String {
-    escape_html(text.trim_end()).replace("\r\n", "\n").replace('\n', "<br>\n")
+    let text = text.trim_end().replace("\r\n", "\n");
+    let mut lines: Vec<(usize, &str)> = text.split('\n').map(quote_level).collect();
+    let blank = |l: &(usize, &str)| l.0 == 0 && l.1.trim().is_empty();
+    for i in 0..lines.len() {
+        if !blank(&lines[i]) {
+            continue;
+        }
+        let above = (0..i).rev().find(|&j| !blank(&lines[j])).map_or(0, |j| lines[j].0);
+        let below = (i + 1..lines.len()).find(|&j| !blank(&lines[j])).map_or(0, |j| lines[j].0);
+        if above > 0 && below > 0 {
+            lines[i].0 = above.min(below);
+        }
+    }
+    let mut out = String::with_capacity(text.len() + 64);
+    let mut depth = 0;
+    for (k, &(level, line)) in lines.iter().enumerate() {
+        while depth < level {
+            out.push_str(&format!("<blockquote class=\"gmail_quote\" style=\"{QUOTE_STYLE}\">"));
+            depth += 1;
+        }
+        while depth > level {
+            out.push_str("</blockquote>");
+            depth -= 1;
+        }
+        // Its indentation kept (HTML would fold the spaces).
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        out.push_str(&"&nbsp;".repeat(indent));
+        out.push_str(&escape_html(&line[indent..]));
+        // A line break, unless a quote starts or ends there (a quote is a block of its own);
+        // a blank line there stays one.
+        if lines.get(k + 1).is_some_and(|n| n.0 == level || line.trim().is_empty()) {
+            out.push_str("<br>\n");
+        }
+    }
+    for _ in 0..depth {
+        out.push_str("</blockquote>");
+    }
+    out
+}
+
+/// A plain-text line's quote level (its leading ">"s, spaces between allowed) and the rest.
+fn quote_level(raw: &str) -> (usize, &str) {
+    let b = raw.as_bytes();
+    let (mut i, mut level, mut end) = (0, 0, 0);
+    loop {
+        while i < b.len() && matches!(b[i], b' ' | b'\t') {
+            i += 1;
+        }
+        if i < b.len() && b[i] == b'>' {
+            level += 1;
+            i += 1;
+            end = i;
+        } else {
+            break;
+        }
+    }
+    if level == 0 {
+        return (0, raw);
+    }
+    if end < b.len() && matches!(b[end], b' ' | b'\t') {
+        end += 1;
+    }
+    (level, &raw[end..])
 }
 
 /// "Jane Doe <jane@example.net>" (escaped), or just the address.
@@ -505,6 +646,10 @@ mod tests {
         assert!(ruled.contains("Above") && ruled.contains("---") && ruled.find("---") < ruled.find("Below"), "{ruled}");
         // A code block written with line breaks (<br>) and nothing else.
         assert_eq!(plain_text("<pre>a<br>  b</pre>").trim(), "```\na\n  b\n```");
+        // Quotes: their lines marked "> ", one a level.
+        let quoted = plain_text("<p>Yes.</p><blockquote style=\"x\"><p>Lunch?</p><blockquote><p>Earlier</p></blockquote><p>Or dinner.</p></blockquote><p>Bye</p>");
+        let lines: Vec<&str> = quoted.lines().map(str::trim_end).filter(|l| !l.is_empty()).collect();
+        assert_eq!(lines, ["Yes.", "> Lunch?", "> > Earlier", "> Or dinner.", "Bye"], "{quoted}");
         // No code: as the parser makes it.
         let plain = "<p>Hi &amp; bye</p><ul><li>one</li></ul>";
         assert_eq!(plain_text(plain), mail_parser::decoders::html::html_to_text(plain));
@@ -675,6 +820,13 @@ mod tests {
     #[test]
     fn quotes() {
         assert_eq!(text_to_html("a < b\r\nc & d\n"), "a &lt; b<br>\nc &amp; d");
+        assert_eq!(text_to_html("List:\n  • one"), "List:<br>\n&nbsp;&nbsp;• one");
+        // Quoted lines in quotes, one a level; a blank line between quoted ones is in the quote.
+        let q = format!("<blockquote class=\"gmail_quote\" style=\"{QUOTE_STYLE}\">");
+        assert_eq!(
+            text_to_html("Yes.\nOn Thu, Jane wrote:\n> Lunch?\n>\n> > Earlier\n\n> Or dinner.\nBye"),
+            format!("Yes.<br>\nOn Thu, Jane wrote:{q}Lunch?<br>\n<br>\n{q}Earlier</blockquote><br>\nOr dinner.</blockquote>Bye")
+        );
         assert_eq!(display_addr(&n("Jane <x>", "jane@example.net")), "Jane &lt;x&gt; &lt;jane@example.net&gt;");
         let q = reply_quote("On Thu, Jane wrote:", "<p>hi</p>");
         assert!(q.starts_with("<div class=\"gmail_quote\"><div dir=\"ltr\" class=\"gmail_attr\">On Thu, Jane wrote:<br></div><blockquote"));
