@@ -2770,7 +2770,9 @@ describe('people in the header', () => {
       const w = await popup;
       await w.locator('.cmp-fields .addr-chip').first().waitFor();
       const to = (await w.locator('.cmp-fields .addr-chip').allTextContents()).map((t) => t.replace('×', '').trim());
-      assert.deepEqual(to, [fromName]);
+      // The name with the address, as it goes out.
+      const fromAddr = (await page.locator('.reader .reader-from-addr').textContent()).replace(/[<>]/g, '').trim();
+      assert.deepEqual(to, [`${fromName} <${fromAddr}>`]);
       assert.deepEqual(errors, []);
     } finally {
       await close();
