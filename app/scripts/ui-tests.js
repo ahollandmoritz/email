@@ -416,12 +416,25 @@ describe('compose', () => {
       const colorOf = (text) => editor.locator('span[style*="color"]', { hasText: text }).evaluateAll((els) => els.map((e) => e.style.color));
       // From a page: a readable color stays, one too light for white goes; bold stays; the page's
       // own font doesn't come along.
-      await paste('<p><span style="color:#d1242f;font-family:Georgia">Red text</span> <span style="color:#eeeeee;font-weight:bold">Light text</span> <font color="#ffffff">and font</font></p>');
+      await paste(
+        '<p><span style="color:#d1242f;font-family:Georgia">Red text</span> <span style="color:#eeeeee;font-weight:bold">Light text</span> <font color="#ffffff">and font</font> ' +
+          '<span style="color:rgb(32, 33, 36)">Page text</span> <mark style="background-color:#222">Dark mark</mark> <mark>Light mark</mark></p>',
+      );
       await editor.getByText('Light text').waitFor();
       assert.deepEqual(await colorOf('Red text'), ['rgb(209, 36, 47)'], await editor.innerHTML());
       assert.deepEqual(await colorOf('Light text'), [], 'too light to read on white');
+      // The page's near-black text color: only the default, and unreadable in a dark theme.
+      assert.deepEqual(await colorOf('Page text'), [], 'black and dark greys go');
+      // A dark highlight goes (its text is dark); a light one stays.
+      assert.equal(await editor.locator('mark', { hasText: 'Dark mark' }).count(), 0, 'dark highlight');
+      assert.equal(await editor.locator('mark', { hasText: 'Light mark' }).count(), 1, 'light highlight');
       assert.equal(await editor.locator('strong', { hasText: 'Light text' }).count(), 1, 'other formatting is kept');
       assert.equal(await editor.locator('[style*="Georgia"]').count(), 0, "the page's font stays behind");
+      await w.keyboard.press('Enter');
+      // Spacing kept and a color, but no code font (as chat apps copy text): not code.
+      await paste('<div style="white-space: pre-wrap"><span style="color: #0969da">Chat</span> message</div>');
+      await editor.getByText('Chat').waitFor();
+      assert.equal(await editor.locator('[style*="font-family"]', { hasText: 'Chat' }).count(), 0, 'not made code');
       await w.keyboard.press('Enter');
       // From VS Code (a dark theme), as it puts code on the clipboard.
       await paste(

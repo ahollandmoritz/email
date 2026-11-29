@@ -2823,7 +2823,7 @@ export function createMockBackend(): Backend {
         forwarding: null,
         attachments: [],
         remoteAllowed: d.remoteAllowed,
-          fromIdentity: idLoad().find((x) => x.accountId === acc.id && x.isDefault)?.id ?? null,
+        fromIdentity: idLoad().find((x) => x.accountId === acc.id && x.isDefault)?.id ?? null,
       };
     },
     async cancel_send({ id }) {

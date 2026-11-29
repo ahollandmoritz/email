@@ -624,7 +624,8 @@ function isPastePlain(e: KeyboardEvent): boolean {
  *  but made to read well on the white mail is read on, unless it was copied in the editor itself
  *  (ProseMirror marks its own with `data-pm-slice`). ⇧⌘V pastes plain text instead.
  *  - A color too light to read on white (a dark theme's pale text, whose dark background the
- *    message can't keep) is taken off; darker ones stay.
+ *    message can't keep) is taken off, and so are black and dark greys (`keptTextColor`);
+ *    colors with a hue that read on white stay. A highlight stays only if it's light.
  *  - Code (a block in a monospace font with its spacing kept, as VS Code and other editors copy
  *    it, or a `<pre>` with colors): one paragraph, a line each, in its font, with its
  *    indentation, keeping its colors (a code block would lose them). */
@@ -636,11 +637,13 @@ function pastedHtml(html: string): string {
     block.replaceWith(codeParagraph(doc, block));
   }
   for (const el of doc.body.querySelectorAll<HTMLElement>('[style]')) {
-    if (el.style.color && !readableOnWhite(el.style.color)) el.style.removeProperty('color');
+    if (el.style.color && !keptTextColor(el.style.color)) el.style.removeProperty('color');
     // A font the message can show: only code's (monospace); other fonts are the page's.
     if (el.style.fontFamily && !isMonospace(el.style.fontFamily)) el.style.removeProperty('font-family');
   }
-  for (const el of doc.body.querySelectorAll('font[color]')) if (!readableOnWhite(el.getAttribute('color') ?? '')) el.removeAttribute('color');
+  for (const el of doc.body.querySelectorAll('font[color]')) if (!keptTextColor(el.getAttribute('color') ?? '')) el.removeAttribute('color');
+  // A dark highlight (from a dark page) would hide its dark text: only light ones stay.
+  for (const el of doc.body.querySelectorAll<HTMLElement>('mark')) if (!keptHighlight(el)) el.replaceWith(...el.childNodes);
   return doc.body.innerHTML;
 }
 
@@ -653,7 +656,8 @@ function isCodeBlock(el: HTMLElement): boolean {
   const pre = el.tagName === 'PRE' || ws === 'pre' || ws === 'pre-wrap' || ws === 'break-spaces';
   if (!pre) return false;
   if (el.tagName === 'PRE') return !!el.querySelector('[style*="color"], font[color]');
-  return isMonospace(el.style.fontFamily) || !!el.querySelector('[style*="color"]');
+  // (Not just spacing kept and some color: chat apps and pages copy text that way too.)
+  return isMonospace(el.style.fontFamily);
 }
 
 /** A code block as one paragraph: its lines (child blocks, `<br>`, line breaks in the text)
@@ -665,7 +669,7 @@ function codeParagraph(doc: Document, block: HTMLElement): HTMLElement {
   const wrap = doc.createElement('span');
   wrap.style.fontFamily = font;
   // The block's own color, where readable (the token spans carry theirs).
-  if (block.style.color && readableOnWhite(block.style.color)) wrap.style.color = block.style.color;
+  if (block.style.color && keptTextColor(block.style.color)) wrap.style.color = block.style.color;
   out.append(wrap);
   let lineOpen = false;
   const newline = () => {
@@ -714,17 +718,34 @@ function codeParagraph(doc: Document, block: HTMLElement): HTMLElement {
   return out;
 }
 
-/** Whether a CSS color reads on white: at least 2.5:1 against it (a dark theme's pale grey and
- *  light blue don't; its blues, greens and purples do). Unknown colors are kept. */
-function readableOnWhite(color: string): boolean {
-  const rgb = cssRgb(color);
-  if (!rgb) return true;
+/** Relative luminance (WCAG) of an [r, g, b] color. */
+function luminance(rgb: [number, number, number]): number {
   const lin = (c: number) => {
     const s = c / 255;
     return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
   };
-  const l = 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
-  return 1.05 / (l + 0.05) >= 2.5;
+  return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+}
+
+/** Whether a pasted text color stays: one with a hue that reads on white, at least 2.5:1 against
+ *  it (a dark theme's pale grey and light blue don't; its blues, greens and purples do). Black
+ *  and dark greys go too: they're only the page's text color (browsers, Docs and Word write it
+ *  on everything copied), and kept they'd be unreadable in a dark theme, the composer's or the
+ *  recipient's. Mid greys stay. Unknown colors are kept. */
+function keptTextColor(color: string): boolean {
+  const rgb = cssRgb(color);
+  if (!rgb) return true;
+  const contrast = 1.05 / (luminance(rgb) + 0.05);
+  if (contrast < 2.5) return false;
+  const chroma = Math.max(...rgb) - Math.min(...rgb);
+  return !(chroma < 40 && contrast >= 7);
+}
+
+/** Whether a pasted highlight stays: a light one (its text is dark, here and as it's read). */
+function keptHighlight(mark: HTMLElement): boolean {
+  const c = mark.getAttribute('data-color') || mark.style.backgroundColor;
+  const rgb = c ? cssRgb(c) : null;
+  return !rgb || luminance(rgb) >= 0.5;
 }
 
 let colorCtx: CanvasRenderingContext2D | null = null;
