@@ -532,6 +532,9 @@ pub struct ReplyContext {
     pub attachments: Vec<Attachment>,
     /// The address to answer from (see `identities::for_reply`); None: the account's own.
     pub from_identity: Option<i64>,
+    /// Whether the original's remote pictures may load (as the reader has it): the quote shows
+    /// them then, in the composer too.
+    pub remote_allowed: bool,
 }
 
 /// A queued message: `id` for `cancel_send`, sent at `send_at` (ms) unless taken back.

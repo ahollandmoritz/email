@@ -33,6 +33,8 @@ export interface ComposeState {
   forwarding: number | null;
   /** the original, sent under the new text (Gmail-style quote / forward block); null for new */
   quoteHtml: string | null;
+  /** the original's remote pictures may load (allowed in the reader): shown in the quote here */
+  quoteRemote?: boolean;
   /** forward: the original's attachments still to send along */
   fwdAttachments: Attachment[];
   /** files attached from disk */
@@ -210,6 +212,7 @@ export async function startReply(id: number, mode: ReplyMode): Promise<void> {
       replyingTo: r.replyingTo,
       forwarding: r.forwarding,
       quoteHtml: r.quoteHtml,
+      quoteRemote: r.remoteAllowed,
       fwdAttachments: r.attachments,
     });
   } catch (e) {

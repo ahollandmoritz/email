@@ -2806,6 +2806,7 @@ export function createMockBackend(): Backend {
           replyingTo: null,
           forwarding: id,
           attachments: d.attachments,
+          remoteAllowed: d.remoteAllowed,
           fromIdentity: idLoad().find((x) => x.accountId === acc.id && x.isDefault)?.id ?? null,
         };
       }
@@ -2821,7 +2822,8 @@ export function createMockBackend(): Backend {
         replyingTo: id,
         forwarding: null,
         attachments: [],
-        fromIdentity: idLoad().find((x) => x.accountId === acc.id && x.isDefault)?.id ?? null,
+        remoteAllowed: d.remoteAllowed,
+          fromIdentity: idLoad().find((x) => x.accountId === acc.id && x.isDefault)?.id ?? null,
       };
     },
     async cancel_send({ id }) {

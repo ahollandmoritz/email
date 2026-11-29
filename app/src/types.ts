@@ -602,6 +602,8 @@ export interface ReplyContext {
   attachments: Attachment[];
   /** the address to answer from (the one it came to, else the default); null: the account's own */
   fromIdentity: number | null;
+  /** the original's remote pictures may load (as the reader has it): the quote shows them */
+  remoteAllowed: boolean;
 }
 
 /** queued: sent at `sendAt` (ms) unless taken back with cancel_send(id) */
