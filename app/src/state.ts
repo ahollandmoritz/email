@@ -202,14 +202,14 @@ export { searchQuery, searchScope, searchFields };
 export const searchFieldsArg = (): SearchField[] | null =>
   searchFields().length === ALL_SEARCH_FIELDS.length ? null : searchFields();
 
-/** Match plain words in `fields` (never none). */
+/** Match plain words in `fields`. None: nothing is looked for until one is ticked again (and
+ *  the app starts again with everything, as `loadFields` takes none for no choice). */
 export function setSearchFields(fields: SearchField[]): void {
   const next = ALL_SEARCH_FIELDS.filter((f) => fields.includes(f));
-  if (!next.length) return;
   setSearchFieldsSig(next);
   savePref('ui.searchIn', next);
 }
-/** One field on or off (the last one stays on); `only`: just that one. */
+/** One field on or off; `only`: just that one. */
 export function toggleSearchField(f: SearchField, only = false): void {
   const cur = searchFields();
   setSearchFields(only ? [f] : cur.includes(f) ? cur.filter((x) => x !== f) : [...cur, f]);

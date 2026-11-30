@@ -7,14 +7,14 @@ import { CheckIcon, ChevronIcon } from './Icons';
 
 // "Match in": what plain words in a search are looked for in. A button saying what's ticked,
 // and a list to tick them in, any of them together, as the chips were: it stays open while
-// ticking. ⌥/Alt-click: only that one.
+// ticking. ⌥/Alt-click: only that one. Everything ticks them all, or unticks them all.
 
 const MENU_W = 200;
 const ALT = platform === 'macos' ? '⌥' : 'Alt';
 
 const all = () => searchFields().length === ALL_SEARCH_FIELDS.length;
 /** What's ticked, in the list's order: "Everything" when all are. */
-const summary = () => (all() ? 'Everything' : SEARCH_FIELDS.filter((f) => searchFields().includes(f.field)).map((f) => f.label).join(', '));
+const summary = () => (all() ? 'Everything' : !searchFields().length ? 'Nothing' : SEARCH_FIELDS.filter((f) => searchFields().includes(f.field)).map((f) => f.label).join(', '));
 
 export function MatchIn() {
   const [anchor, setAnchor] = createSignal<HTMLElement | null>(null);
@@ -98,7 +98,9 @@ function MatchMenu(props: { anchor: HTMLElement; onClose: (refocus: boolean) => 
           }
         }}
       >
-        {row(all, 'Everything', 'Look for plain words everywhere', () => setSearchFields(ALL_SEARCH_FIELDS))}
+        {row(all, 'Everything', 'Look for plain words everywhere (again: nowhere, to tick one or two)', () =>
+          setSearchFields(all() ? [] : ALL_SEARCH_FIELDS),
+        )}
         <div class="vm-sep" />
         <For each={SEARCH_FIELDS}>
           {(f) =>
