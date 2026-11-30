@@ -98,6 +98,11 @@ async function optionsOf(box) {
   return all.map((t) => t.trim());
 }
 
+/** The page's animations that end have finished (a dialog's entrance, say), however long
+ *  that takes on a busy machine. */
+const entranceDone = (page) =>
+  page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished)));
+
 async function hasText(locator, want, what) {
   const end = Date.now() + 3000;
   let got = null;
@@ -479,6 +484,8 @@ describe('compose', () => {
       // Pasted into a code block: its colors too, in the same block.
       await code.getByText('function').click();
       await w.keyboard.press('Home');
+      // (The editor has taken the cursor's move before the paste comes: a real one comes later.)
+      await w.waitForFunction(() => document.querySelector('.cmp-editor .ProseMirror').editor?.state.selection.$from.parentOffset === 0);
       await paste('<div style="font-family: Menlo, monospace;white-space: pre;"><div><span style="color: #c586c0;">const</span><span style="color: #cccccc;"> x = 1;</span></div></div>', true);
       await code.locator('span[style*="color"]', { hasText: 'const' }).waitFor();
       assert.equal(await editor.locator('pre').count(), 1, 'into the same block');
@@ -1532,7 +1539,7 @@ describe('accounts', () => {
       await card.getByRole('button', { name: 'Remove account…' }).click();
       await dialog.getByText('Nothing changes on the server.').waitFor();
       const removeBtn = dialog.locator('.btn.danger');
-      await page.waitForTimeout(300); // the dialog's entrance done
+      await entranceDone(page);
       const box = await removeBtn.boundingBox();
       await dialog.getByRole('button', { name: 'Remove account' }).click();
       // While it's removed: says so, in place (the button keeps its size), and can't be closed.
@@ -1575,8 +1582,7 @@ describe('accounts', () => {
       await line.getByRole('button', { name: 'Compact…' }).click();
       await ask.waitFor();
       const go = ask.locator('.btn.primary');
-      // The dialog's entrance done (the animations that end finished, however long that takes).
-      await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished)));
+      await entranceDone(page);
       const box = await go.boundingBox();
       await ask.getByRole('button', { name: 'Compact now' }).click();
       // Running: says so, counts the time; nothing closes it, nothing moves.
