@@ -406,13 +406,18 @@ describe('compose', () => {
       const editor = w.locator('.cmp-editor .ProseMirror');
       await editor.waitFor();
       await editor.click();
-      const paste = (html) =>
-        w.evaluate((html) => {
-          const data = new DataTransfer();
-          data.setData('text/html', html);
-          data.setData('text/plain', 'x');
-          document.querySelector('.cmp-editor .ProseMirror').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
-        }, html);
+      const paste = (html, vscode = false) =>
+        w.evaluate(
+          ([html, vscode]) => {
+            const data = new DataTransfer();
+            data.setData('text/html', html);
+            data.setData('text/plain', 'x');
+            // As VS Code adds (TipTap would make a code block of the plain text from it).
+            if (vscode) data.setData('vscode-editor-data', '{"mode":"javascript"}');
+            document.querySelector('.cmp-editor .ProseMirror').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+          },
+          [html, vscode],
+        );
       const colorOf = (text) => editor.locator('span[style*="color"]', { hasText: text }).evaluateAll((els) => els.map((e) => e.style.color));
       // From a page: a readable color stays, one too light for white goes; bold stays; the page's
       // own font doesn't come along.
@@ -436,6 +441,10 @@ describe('compose', () => {
       await editor.getByText('Chat').waitFor();
       assert.equal(await editor.locator('[style*="font-family"]', { hasText: 'Chat' }).count(), 0, 'not made code');
       await w.keyboard.press('Enter');
+      // Copied in the editor itself (ProseMirror marks it): as it was.
+      await paste('<p data-pm-slice="1 1 []"><span style="color: #d1242f">Our red</span></p>');
+      await editor.locator('span[style*="color"]', { hasText: 'Our red' }).waitFor();
+      await w.keyboard.press('Enter');
       // From VS Code (a dark theme), as it puts code on the clipboard.
       await paste(
         '<meta charset="utf-8"><div style="color: #cccccc;background-color: #1f1f1f;font-family: Menlo, Monaco, \'Courier New\', monospace;font-weight: normal;font-size: 12px;line-height: 18px;white-space: pre;">' +
@@ -443,20 +452,37 @@ describe('compose', () => {
           '<div><span style="color: #cccccc;">    </span><span style="color: #569cd6;">return</span><span style="color: #cccccc;"> </span><span style="color: #b5cea8;">42</span><span style="color: #cccccc;">;</span></div>' +
           '<br>' +
           '<div><span style="color: #cccccc;">}</span></div></div>',
+        true,
       );
-      const code = editor.locator('p', { hasText: 'function' });
+      const code = editor.locator('pre', { hasText: 'function' });
       await code.waitFor();
-      // One paragraph, a line each (the empty one too), its indentation, in its font.
-      // (Spaces kept as non-breaking ones: the editor would fold a run of them into one.)
-      assert.equal((await code.evaluate((p) => p.innerText)).replace(/\u00a0/g, ' '), 'function age() {\n    return 42;\n\n}');
-      assert.equal(await editor.locator('p', { hasText: 'return' }).count(), 1, 'not a paragraph per line');
-      assert.match(await code.locator('span[style*="font-family"]').first().getAttribute('style'), /Menlo/);
+      // One code block, a line each (the empty one too), its indentation.
+      assert.equal(await code.innerText(), 'function age() {\n    return 42;\n\n}');
+      assert.equal(await editor.locator('pre').count(), 1, 'one block');
+      assert.equal(await code.locator('[style*="font-family"]').count(), 0, "the code block's font, not the editor's");
       // Its colors where they read on white: the keywords' blue; not the pale grey or yellow.
       assert.deepEqual(await colorOf('function'), ['rgb(86, 156, 214)']);
+      assert.equal(await code.locator('span[style*="color"]', { hasText: 'function' }).count(), 1, 'colored in the code block');
       assert.deepEqual(await colorOf('age'), [], "VS Code's pale yellow: too light for white");
-      // Copied in the editor itself (ProseMirror marks it): as it was.
-      await paste('<p data-pm-slice="1 1 []"><span style="color: #d1242f">Our red</span></p>');
-      await editor.locator('span[style*="color"]', { hasText: 'Our red' }).waitFor();
+      // Back to text: each line a paragraph, colors kept; and into a code block again, still colored.
+      await code.click();
+      await w.keyboard.press('ControlOrMeta+Alt+c');
+      await editor.locator('p', { hasText: 'function' }).waitFor();
+      assert.deepEqual(await colorOf('function'), ['rgb(86, 156, 214)'], 'kept as text');
+      // From the last line up into the first: one block again.
+      await editor.locator('p', { hasText: /^}$/ }).click();
+      for (let i = 0; i < 3; i++) await w.keyboard.press('Shift+ArrowUp');
+      await w.locator('.fmt-btn[aria-label="Code block"]').click();
+      await code.waitFor();
+      assert.equal(await code.innerText(), 'function age() {\n    return 42;\n\n}');
+      assert.equal(await code.locator('span[style*="color"]', { hasText: 'function' }).count(), 1, 'colored again');
+      // Pasted into a code block: its colors too, in the same block.
+      await code.getByText('function').click();
+      await w.keyboard.press('Home');
+      await paste('<div style="font-family: Menlo, monospace;white-space: pre;"><div><span style="color: #c586c0;">const</span><span style="color: #cccccc;"> x = 1;</span></div></div>', true);
+      await code.locator('span[style*="color"]', { hasText: 'const' }).waitFor();
+      assert.equal(await editor.locator('pre').count(), 1, 'into the same block');
+      assert.match(await code.innerText(), /const x = 1;function age/);
       assert.deepEqual(errors, []);
     } finally {
       await close();

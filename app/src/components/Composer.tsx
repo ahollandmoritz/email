@@ -10,6 +10,8 @@ import { Color, FontFamily, TextStyle } from '@tiptap/extension-text-style';
 import Highlight from '@tiptap/extension-highlight';
 import { mergeAttributes } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
+import { DOMParser as PMDOMParser, Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
+import type { EditorView } from '@tiptap/pm/view';
 import { pastedPictures, scalePicture } from '../lib/pictures';
 import type { Addr } from '../api';
 import { accounts } from '../state';
@@ -529,8 +531,15 @@ const RULE_STYLE = 'border:0;border-top:1px solid #d0d7de;margin:14px 0';
 /** Code blocks that take several lines as one: with lines (paragraphs, list items…) selected,
  *  the toolbar's button or ⌥⌘C makes one block of them all, each a line of it, as Slack and
  *  GitHub do (TipTap's own makes a block of each). In a code block it turns back into text,
- *  a paragraph per line. */
+ *  a paragraph per line. Its text can have a colour and a highlight (as code pasted from an
+ *  editor has, or chosen from the toolbar), kept both ways; other formatting isn't code's. */
 const CodeBlockLines = CodeBlock.extend({
+  marks: 'textStyle highlight',
+  // Not TipTap's paste from VS Code (a code block of its plain text): pasted code keeps its
+  // colours (`pastedHtml`, `pasteIntoCode`).
+  addProseMirrorPlugins() {
+    return (this.parent?.() ?? []).filter((p) => !(p.spec.key as { key?: string } | undefined)?.key?.startsWith('codeBlockVSCodeHandler'));
+  },
   addCommands() {
     return {
       ...this.parent?.(),
@@ -544,9 +553,15 @@ const CodeBlockLines = CodeBlock.extend({
           if ($from.parent.type === type && $from.sameParent($to)) {
             const block = $from.parent;
             const start = $from.before();
-            const lines = block.textContent.split('\n');
+            // Each line with its colours: the block's content cut at its line breaks.
+            const lines: Fragment[] = [];
+            let at = 0;
+            for (const l of block.textContent.split('\n')) {
+              lines.push(block.content.cut(at, at + l.length));
+              at += l.length + 1;
+            }
             if (dispatch) {
-              const nodes = lines.map((l) => para.create(null, l ? state.schema.text(l) : null));
+              const nodes = lines.map((l) => para.create(null, l.size ? l : null));
               const tr = state.tr.replaceWith(start, start + block.nodeSize, nodes);
               tr.setSelection(TextSelection.near(tr.doc.resolve(start + 1)));
               dispatch(tr.scrollIntoView());
@@ -558,9 +573,22 @@ const CodeBlockLines = CodeBlock.extend({
           // Several: the top-level blocks they're in, as one block, a line each.
           const from = $from.before(1);
           const to = $to.after(1);
-          const text = state.doc.textBetween(from, to, '\n', '\n');
+          // Their text, a line each, keeping the formatting a code block has (colours).
+          const inline: PMNode[] = [];
+          let first = true;
+          state.doc.nodesBetween(from, to, (node) => {
+            if (!node.isTextblock) return true;
+            if (!first) inline.push(state.schema.text('\n'));
+            first = false;
+            node.forEach((child) => {
+              if (child.isText) inline.push(state.schema.text(child.text!, child.marks.filter((m) => type.allowsMarkType(m.type))));
+              else if (child.type.name === 'hardBreak') inline.push(state.schema.text('\n'));
+            });
+            return false;
+          });
+          const text = inline.filter((n) => n.text);
           if (dispatch) {
-            const tr = state.tr.replaceWith(from, to, type.create(attributes, text ? state.schema.text(text) : null));
+            const tr = state.tr.replaceWith(from, to, type.create(attributes, text.length ? text : null));
             tr.setSelection(TextSelection.near(tr.doc.resolve(from + 1)));
             dispatch(tr.scrollIntoView());
           }
@@ -629,14 +657,14 @@ function isPastePlain(e: KeyboardEvent): boolean {
  *    message can't keep) is taken off, and so are black and dark greys (`keptTextColor`);
  *    colors with a hue that read on white stay. A highlight stays only if it's light.
  *  - Code (a block in a monospace font with its spacing kept, as VS Code and other editors copy
- *    it, or a `<pre>` with colors): one paragraph, a line each, in its font, with its
- *    indentation, keeping its colors (a code block would lose them). */
+ *    it, or a `<pre>` with colors): a code block, a line each, with its indentation and its
+ *    colors. */
 function pastedHtml(html: string): string {
   if (html.includes('data-pm-slice')) return html;
   const doc = new DOMParser().parseFromString(html, 'text/html');
   for (const block of [...doc.body.querySelectorAll<HTMLElement>('div, pre, p, td')]) {
     if (!block.isConnected || !isCodeBlock(block) || (block.parentElement && block.parentElement.closest('[data-code-done]'))) continue;
-    block.replaceWith(codeParagraph(doc, block));
+    block.replaceWith(codeBlockOf(doc, block));
   }
   for (const el of doc.body.querySelectorAll<HTMLElement>('[style]')) {
     if (el.style.color && !keptTextColor(el.style.color)) el.style.removeProperty('color');
@@ -647,6 +675,26 @@ function pastedHtml(html: string): string {
   // A dark highlight (from a dark page) would hide its dark text: only light ones stay.
   for (const el of doc.body.querySelectorAll<HTMLElement>('mark')) if (!keptHighlight(el)) el.replaceWith(...el.childNodes);
   return doc.body.innerHTML;
+}
+
+/** Code from an editor pasted into a code block: its text with its colours (the editor would
+ *  paste only its plain text there). Anything else: as the editor pastes it. */
+function pasteIntoCode(view: EditorView, event: ClipboardEvent): boolean {
+  const { $from } = view.state.selection;
+  if (!$from.parent.type.spec.code) return false;
+  const html = event.clipboardData?.getData('text/html');
+  if (!html || html.includes('data-pm-slice')) return false;
+  const doc = new DOMParser().parseFromString(pastedHtml(html), 'text/html');
+  const pre = doc.body.querySelector('pre[data-code-done]');
+  // Only when it's all the one piece of code.
+  if (!pre || doc.body.textContent?.trim() !== pre.textContent?.trim()) return false;
+  const wrap = doc.createElement('div');
+  wrap.append(pre);
+  const block = PMDOMParser.fromSchema(view.state.schema).parse(wrap).firstChild;
+  if (!block || !block.type.spec.code) return false;
+  event.preventDefault();
+  view.dispatch(view.state.tr.replaceSelection(new Slice(block.content, 0, 0)).setMeta('paste', true).scrollIntoView());
+  return true;
 }
 
 const MONO_FONT = /mono|courier|consolas|menlo|monaco|sf ?mono|fira|jetbrains|cascadia|source code|hack\b|inconsolata|ubuntu mono|liberation mono/i;
@@ -662,61 +710,52 @@ function isCodeBlock(el: HTMLElement): boolean {
   return isMonospace(el.style.fontFamily);
 }
 
-/** A code block as one paragraph: its lines (child blocks, `<br>`, line breaks in the text)
- *  separated by `<br>`, every run of spaces and tab kept, in its font. */
-function codeParagraph(doc: Document, block: HTMLElement): HTMLElement {
-  const font = block.style.fontFamily || 'ui-monospace, Menlo, Consolas, monospace';
-  const out = doc.createElement('p');
+/** Pasted code as a code block: its lines (child blocks, `<br>`, line breaks in the text) as
+ *  line breaks in a `<pre>`, its spacing as it is, its colours on its words (the code block's
+ *  own font, not the editor's it came from). */
+function codeBlockOf(doc: Document, block: HTMLElement): HTMLElement {
+  const out = doc.createElement('pre');
   out.setAttribute('data-code-done', '');
   const wrap = doc.createElement('span');
-  wrap.style.fontFamily = font;
   // The block's own color, where readable (the token spans carry theirs).
   if (block.style.color && keptTextColor(block.style.color)) wrap.style.color = block.style.color;
   out.append(wrap);
   let lineOpen = false;
-  const newline = () => {
-    wrap.append(doc.createElement('br'));
+  const newline = (into: Node) => {
+    into.appendChild(doc.createTextNode('\n'));
     lineOpen = false;
   };
-  const keepSpaces = (t: string) => t.replace(/\t/g, '    ').replace(/ {2,}|^ | $/g, (m) => '\u00a0'.repeat(m.length));
   const copy = (node: Node, into: Node) => {
     if (node.nodeType === Node.TEXT_NODE) {
-      const parts = (node.textContent ?? '').split('\n');
-      parts.forEach((part, i) => {
-        if (i > 0) {
-          if (into === wrap) newline();
-          else into.appendChild(doc.createElement('br'));
-        }
-        if (part) {
-          into.appendChild(doc.createTextNode(keepSpaces(part)));
-          lineOpen = true;
-        }
-      });
+      const t = (node.textContent ?? '').replace(/\t/g, '    ').replace(/\u00a0/g, ' ');
+      if (t) {
+        into.appendChild(doc.createTextNode(t));
+        lineOpen = !t.endsWith('\n');
+      }
       return;
     }
     // (A parsed document has no window of its own: by node type, not instanceof.)
     if (node.nodeType !== Node.ELEMENT_NODE) return;
     const el = node as HTMLElement;
-    if (el.tagName === 'BR') {
-      if (into === wrap) newline();
-      else into.appendChild(doc.createElement('br'));
-      return;
-    }
+    if (el.tagName === 'BR') return newline(into);
     // A line of its own (a child block): on a new line, its content inline.
     if (into === wrap && /^(DIV|P|PRE)$/.test(el.tagName)) {
-      if (lineOpen) newline();
+      if (lineOpen) newline(wrap);
       for (const c of [...el.childNodes]) copy(c, wrap);
-      if (lineOpen) newline();
+      if (lineOpen) newline(wrap);
       return;
     }
     const clone = el.cloneNode(false) as HTMLElement;
+    // Its font is the code block's.
+    clone.style?.removeProperty('font-family');
     into.appendChild(clone);
     for (const c of [...el.childNodes]) copy(c, clone);
-    lineOpen = true;
   };
   for (const c of [...block.childNodes]) copy(c, wrap);
   // No line break left dangling at the end.
-  while (wrap.lastChild && (wrap.lastChild as Element).tagName === 'BR') wrap.lastChild.remove();
+  wrap.normalize();
+  const last = wrap.lastChild;
+  if (last && last.nodeType === Node.TEXT_NODE) last.textContent = (last.textContent ?? '').replace(/\n+$/, '');
   return out;
 }
 
@@ -876,7 +915,7 @@ export function Composer() {
         // message where the cursor is, not attached. Files dropped on the window still attach.
         handlePaste: (_view, event) => {
           const files = pastedPictures(event.clipboardData);
-          if (!files.length) return false;
+          if (!files.length) return pasteIntoCode(_view, event);
           void (async () => {
             for (const f of files) {
               try {
