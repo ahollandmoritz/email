@@ -829,10 +829,10 @@
       },
       {
         "id": "storage.start-at-login",
-        "claim": "Only if the user turns on starting at login (Settings › General, off by default): a launch agent in ~/Library/LaunchAgents on macOS, the registry's Run key on Windows, or an entry in ~/.config/autostart on Linux, naming Email's program. Turning it off removes it.",
+        "claim": "Only if the user turns on starting at login (Settings › General, off by default): on macOS the app is a login item (Apple's SMAppService; listed in System Settings › General › Login Items, where it can be switched off too, and nothing written to ~/Library), the registry's Run key on Windows, or an entry in ~/.config/autostart on Linux, naming Email's program. Turning it off removes it. A launch agent an older version wrote on macOS (~/Library/LaunchAgents/Email.plist, recognized as Email's) is removed at start, and the app made a login item in its place, as it was set to start at login.",
         "level": "declared",
         "location": {
-          "macos": "~/Library/LaunchAgents",
+          "macos": "System Settings › General › Login Items (the system's own list)",
           "windows": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
           "linux": "~/.config/autostart"
         },
@@ -849,10 +849,22 @@
             "kind": "code",
             "path": "app/src-tauri/src/lib.rs",
             "symbol": "set_start_at_login"
+          },
+          {
+            "kind": "code",
+            "path": "app/src-tauri/src/login_item.rs",
+            "symbol": "set",
+            "note": "macOS: SMAppService.mainApp register / unregister"
+          },
+          {
+            "kind": "code",
+            "path": "app/src-tauri/src/login_item.rs",
+            "symbol": "replace_old_launch_agent",
+            "note": "only a plist naming Email with --at-login"
           }
         ],
-        "verify": "Read set_start_at_login and where tauri_plugin_autostart is set up.",
-        "refuted_if": "An entry made without the user turning it on, or left after turning it off."
+        "verify": "Read set_start_at_login, login_item.rs (macOS) and where tauri_plugin_autostart is set up (Windows, Linux).",
+        "refuted_if": "An entry made without the user turning it on (other than an older version's launch agent replaced by a login item), or left after turning it off."
       },
       {
         "id": "storage.webview-cache",
@@ -1183,7 +1195,7 @@
           {
             "kind": "config",
             "path": "app/src-tauri/Cargo.toml",
-            "note": "plugins: autostart, clipboard-manager, deep-link, dialog, opener, single-instance, updater; notify-rust"
+            "note": "plugins: autostart (Windows, Linux), clipboard-manager, deep-link, dialog, opener, single-instance, updater; notify-rust; smappservice-rs (login item on macOS)"
           },
           {
             "kind": "config",
