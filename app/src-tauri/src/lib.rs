@@ -15,6 +15,8 @@ use tauri_plugin_opener::OpenerExt;
 
 mod clock;
 mod default_mail;
+#[cfg(target_os = "macos")]
+mod login_item;
 mod mcp;
 mod notify;
 mod updater;
@@ -1185,9 +1187,11 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
     if let Some(state) = &saved {
         builder = window_state::apply(app, builder, state, window_state::MAIN);
     }
-    // Started at login (Settings › General): on macOS out of sight, in the Dock to open.
+    // Started at login (Settings › General): on macOS out of sight, in the Dock to open. (As a
+    // login item, told by the launch event; started by an older version's launch agent, by
+    // its argument.)
     #[cfg(target_os = "macos")]
-    if std::env::args().any(|a| a == STARTED_AT_LOGIN) {
+    if login_item::launched_at_login() || std::env::args().any(|a| a == STARTED_AT_LOGIN) {
         builder = builder.visible(false);
     }
     // macOS: transparent title bar with the traffic lights over the sidebar's top row
@@ -1244,15 +1248,31 @@ const STARTED_AT_LOGIN: &str = "--at-login";
 /// Whether the app starts when the user logs in (Settings › General).
 #[tauri::command]
 fn start_at_login(app: tauri::AppHandle) -> Res<bool> {
-    use tauri_plugin_autostart::ManagerExt;
-    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app;
+        Ok(login_item::is_enabled())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        use tauri_plugin_autostart::ManagerExt;
+        app.autolaunch().is_enabled().map_err(|e| e.to_string())
+    }
 }
 
 #[tauri::command]
 fn set_start_at_login(app: tauri::AppHandle, on: bool) -> Res<()> {
-    use tauri_plugin_autostart::ManagerExt;
-    let l = app.autolaunch();
-    if on { l.enable() } else { l.disable() }.map_err(|e| format!("Couldn't change starting at login: {e}"))
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app;
+        login_item::set(on)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        use tauri_plugin_autostart::ManagerExt;
+        let l = app.autolaunch();
+        if on { l.enable() } else { l.disable() }.map_err(|e| format!("Couldn't change starting at login: {e}"))
+    }
 }
 
 /// An export is running: the window asks whether to stop it and close (or, `quit`, quit).
@@ -1709,7 +1729,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         // Paste as plain text (⇧⌘V / Ctrl+Shift+V) reads the clipboard's text itself.
         .plugin(tauri_plugin_clipboard_manager::init())
-        // Starting at login: a launch agent on macOS, the registry on Windows, an autostart
+        // Starting at login: the registry on Windows, an autostart entry on Linux (macOS: a
+        // login item, login_item.rs; the plugin isn't used there)
         // entry on Linux; started with STARTED_AT_LOGIN.
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![STARTED_AT_LOGIN])))
         .register_asynchronous_uri_scheme_protocol("mailimg", mail_image_protocol)
@@ -1728,6 +1749,8 @@ pub fn run() {
             init_logging(app.path().app_log_dir().ok());
             tracing::info!(version = version_label(), "starting");
             create_main_window(app)?;
+            #[cfg(target_os = "macos")]
+            login_item::replace_old_launch_agent();
             notify::init(app.handle());
             mailto_links(app);
             if let Ok(dir) = opened_attachments_dir(app.handle()) {
