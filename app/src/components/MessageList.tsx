@@ -344,10 +344,14 @@ export function MessageList(props: {
     const sp = applied();
     return sp ? highlightRegex(sp.query, 'subject', plainIn('subject')) : null;
   });
+  /** Nothing ticked in Match in: nothing is looked for. */
+  const noFields = (sp: SearchSpec | undefined) => sp?.fields?.length === 0;
   const searchFetcher = (sp: SearchSpec) => (offset: number, limit: number) =>
-    api
-      .searchMessages(sp.accountId, sp.folderId, sp.query, offset, limit, sp.fields)
-      .then((r) => ({ total: r.total, items: r.messages as Item[] }));
+    noFields(sp)
+      ? Promise.resolve({ total: 0, items: [] as Item[] })
+      : api
+          .searchMessages(sp.accountId, sp.folderId, sp.query, offset, limit, sp.fields)
+          .then((r) => ({ total: r.total, items: r.messages as Item[] }));
   const selectedId = threaded ? selectedThreadId : selectedMessageId;
   const select = (it: Item) => (threaded ? selectThread(it as ThreadSummary) : selectMessage(it as MessageSummary));
   let scrollEl!: HTMLDivElement;
@@ -523,6 +527,7 @@ export function MessageList(props: {
   let lookGen = 0;
   function keepIfFound(sp: SearchSpec, id: number) {
     const g = ++lookGen;
+    if (noFields(sp)) return void selectMessage(null);
     void api.searchIndexOf(sp.accountId, sp.folderId, sp.query, sp.fields, id).then(
       (i) => {
         if (g !== lookGen || untrack(selectedId) !== id) return;
@@ -1077,7 +1082,9 @@ export function MessageList(props: {
                 <span>
                   <Show when={model.state.total != null} fallback="Searching…">
                     {model.state.total === 0
-                      ? 'No results'
+                      ? noFields(applied())
+                        ? 'Nothing ticked in Match in'
+                        : 'No results'
                       : `${fmtNum(model.state.total ?? 0)} ${model.state.total === 1 ? 'result' : 'results'}`}
                   </Show>
                 </span>
@@ -1175,18 +1182,28 @@ export function MessageList(props: {
               </Show>
             }
           >
-            <div class="list-empty">
-              <div class="list-empty-title">No results</div>
-              <div class="list-empty-sub search-hint">
-                <Show when={applied()?.fields}>
-                  <div class="search-hint-fields">
-                    Only searching {applied()!.fields!.map((f) => FIELD_LABEL[f].toLowerCase()).join(' and ')}.
-                  </div>
-                </Show>
-                Try <code>from:</code>, <code>to:</code>, <code>subject:</code>, <code>"exact phrase"</code> or{' '}
-                <code>-exclude</code>, <code>tag:work</code>
+            <Show
+              when={!noFields(applied())}
+              fallback={
+                <div class="list-empty">
+                  <div class="list-empty-title">Nothing to match in</div>
+                  <div class="list-empty-sub">Tick where to look for words in Match in.</div>
+                </div>
+              }
+            >
+              <div class="list-empty">
+                <div class="list-empty-title">No results</div>
+                <div class="list-empty-sub search-hint">
+                  <Show when={applied()?.fields}>
+                    <div class="search-hint-fields">
+                      Only searching {applied()!.fields!.map((f) => FIELD_LABEL[f].toLowerCase()).join(' and ')}.
+                    </div>
+                  </Show>
+                  Try <code>from:</code>, <code>to:</code>, <code>subject:</code>, <code>"exact phrase"</code> or{' '}
+                  <code>-exclude</code>, <code>tag:work</code>
+                </div>
               </div>
-            </div>
+            </Show>
           </Show>
         </Show>
         <Show when={model.state.error && model.state.total == null}>

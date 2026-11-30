@@ -1221,13 +1221,20 @@ describe('search', () => {
       assert.equal(await page.locator('.search-layer .row').count(), 0, 'without the text: not found');
       assert.equal(await matchIn.textContent(), 'Subject, Sender, Recipients');
       assert.deepEqual(await matchIn.boundingBox(), box, 'the button keeps its size and place');
-      // ⌥/Alt-click: only that one. The last one can't go.
+      // Everything: all of them ticked; again, none (to tick one or two); nothing's looked for.
+      await item('Everything').click();
+      assert.deepEqual(await ticked(), ['Everything', 'Subject', 'Sender', 'Recipients', 'Text', 'Attachments']);
+      await item('Everything').click();
+      await page.waitForTimeout(400);
+      assert.deepEqual(await ticked(), [], 'none');
+      assert.equal(await matchIn.textContent(), 'Nothing');
+      assert.equal(await page.locator('.search-layer .row').count(), 0);
+      assert.equal((await page.locator('.search-count span').first().textContent()).trim(), 'Nothing ticked in Match in');
+      // ⌥/Alt-click: only that one.
       await item('Text').click({ modifiers: ['Alt'] });
       await page.waitForTimeout(400);
       assert.deepEqual(await ticked(), ['Text']);
       assert.ok((await page.locator('.search-layer .row').count()) > 0, 'the text only: found');
-      await item('Text').click();
-      assert.deepEqual(await ticked(), ['Text'], 'never none');
       // Kept: open again after a reload, the same.
       await page.keyboard.press('Escape');
       await menu.waitFor({ state: 'detached' });
