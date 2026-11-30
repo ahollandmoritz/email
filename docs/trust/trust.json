@@ -907,6 +907,12 @@
             "kind": "code",
             "path": "crates/mail-core/src/lib.rs",
             "symbol": "vault_entry"
+          },
+          {
+            "kind": "test",
+            "path": "crates/mail-core/src/lib.rs",
+            "symbol": "a_vault_known_to_exist_is_never_taken_for_none",
+            "note": "a keychain still locked at login isn't saved over"
           }
         ],
         "verify": "Find where credentials are read and written: only through the vault. Check where each one is sent.",

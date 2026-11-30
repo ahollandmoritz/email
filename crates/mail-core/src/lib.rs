@@ -25,7 +25,7 @@ pub mod sync;
 pub mod tags;
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -48,9 +48,98 @@ pub enum Secrets {
     /// OS keychain (macOS Keychain, Secret Service on Linux): one item for all of them, read
     /// once and kept in memory. Secrets saved by earlier versions (an item each, under
     /// `KEYRING_SERVICE`) move into it as they're first read; those items stay, for older builds.
-    Keyring(Mutex<Option<HashMap<String, String>>>),
+    Keyring(Mutex<Vault>),
     /// In-memory only; for tests and benchmarks.
     Memory(Mutex<HashMap<String, String>>),
+}
+
+/// The keychain item's state in this copy of the app.
+pub struct Vault {
+    /// The secrets as last read or saved.
+    cache: Option<HashMap<String, String>>,
+    /// A file in the data folder saying the item exists (made once it's been read or saved).
+    /// Without it, an item that isn't there means none yet; with it, the keychain isn't
+    /// answering (locked at login, not started yet), and nothing may be saved over it.
+    marker: PathBuf,
+    /// The first read has been waited for (a keychain unlocked just after the app starts).
+    waited: bool,
+}
+
+/// How long the first read waits for a keychain that isn't answering yet: the app can start
+/// at login a moment before the keychain is unlocked.
+const VAULT_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+const VAULT_MARKER: &str = "keychain-vault";
+
+impl Vault {
+    /// The item as it's in the keychain now (`vault_waited`), the marker made once it's there.
+    fn fresh(&mut self) -> Result<Option<HashMap<String, String>>> {
+        let known = self.marker.exists();
+        let wait = if self.waited { std::time::Duration::ZERO } else { VAULT_WAIT };
+        let got = vault_waited(known, wait, vault_read);
+        self.waited = true;
+        if matches!(got, Ok(Some(_))) && !known {
+            self.mark();
+        }
+        got
+    }
+
+    fn mark(&self) {
+        let note = "The app's secrets are in the system keychain (item \"secrets\" of dev.mail-client).\n\
+            While this file is here, a keychain that doesn't show that item is taken as locked, and\n\
+            nothing is saved over it. Delete this file only if the item was removed on purpose.\n";
+        if let Err(e) = std::fs::write(&self.marker, note) {
+            tracing::warn!("keychain: couldn't note that the app's item exists: {e}");
+        }
+    }
+
+    /// The secrets, read from the keychain the first time.
+    fn loaded(&mut self) -> Result<&mut HashMap<String, String>> {
+        if self.cache.is_none() {
+            self.cache = Some(self.fresh()?.unwrap_or_default());
+        }
+        Ok(self.cache.as_mut().unwrap())
+    }
+
+    /// Save `map` as the whole item, noting that it exists.
+    fn save(&mut self, map: HashMap<String, String>) -> Result<()> {
+        vault_save(&map)?;
+        if !self.marker.exists() {
+            self.mark();
+        }
+        self.cache = Some(map);
+        Ok(())
+    }
+}
+
+/// The item read with `read`, waiting up to `wait` while it doesn't answer: an error, or no item
+/// though one is `known` to exist. Still so after that: an error, never "no item", so that
+/// nothing is saved over the real one when the keychain comes back.
+fn vault_waited(
+    known: bool,
+    wait: std::time::Duration,
+    mut read: impl FnMut() -> Result<Option<HashMap<String, String>>>,
+) -> Result<Option<HashMap<String, String>>> {
+    let start = std::time::Instant::now();
+    loop {
+        let got = read();
+        let answered = match &got {
+            Ok(Some(_)) => true,
+            Ok(None) => !known,
+            Err(_) => false,
+        };
+        if answered {
+            return got;
+        }
+        if start.elapsed() >= wait {
+            return match got {
+                Err(e) => Err(e),
+                _ => Err(anyhow!(
+                    "The system keychain is locked or not answering: the app's item with your passwords can't be read. Unlock the keychain, then try again."
+                )),
+            };
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500).min(wait));
+    }
 }
 
 fn vault_entry() -> Result<keyring::Entry> {
@@ -108,14 +197,6 @@ fn vault_read() -> Result<Option<HashMap<String, String>>> {
     }
 }
 
-/// The vault's secrets: read from the keychain the first time.
-fn vault_loaded(cache: &mut Option<HashMap<String, String>>) -> Result<&mut HashMap<String, String>> {
-    if cache.is_none() {
-        *cache = Some(vault_read()?.unwrap_or_default());
-    }
-    Ok(cache.as_mut().unwrap())
-}
-
 /// What to save when one secret changes: the vault as just read from the keychain (`fresh`,
 /// with whatever another copy of the app saved meanwhile), with only that change. Never the copy
 /// kept in memory (`cached`) as a whole: an old or incomplete one would erase the others. No
@@ -159,22 +240,35 @@ impl Secrets {
         Secrets::Memory(Mutex::new(HashMap::new()))
     }
 
-    pub fn keyring() -> Secrets {
-        Secrets::Keyring(Mutex::new(None))
+    /// The keychain item is known to exist (there are accounts): see `Vault::marker`.
+    fn note_existing(&self) {
+        if let Secrets::Keyring(vault) = self {
+            let vault = vault.lock().unwrap();
+            if !vault.marker.exists() {
+                vault.mark();
+            }
+        }
+    }
+
+    /// The OS keychain, for the app whose data folder is `data_dir` (where it notes that its
+    /// keychain item exists).
+    pub fn keyring(data_dir: &Path) -> Secrets {
+        Secrets::Keyring(Mutex::new(Vault { cache: None, marker: data_dir.join(VAULT_MARKER), waited: false }))
     }
 
     fn set(&self, email: &str, password: &str) -> Result<()> {
         match self {
-            Secrets::Keyring(cache) => {
-                let mut cache = cache.lock().unwrap();
-                let map = vault_updated(cache.as_ref(), vault_read(), |m| {
+            Secrets::Keyring(vault) => {
+                let mut vault = vault.lock().unwrap();
+                let fresh = vault.fresh();
+                let map = vault_updated(vault.cache.as_ref(), fresh, |m| {
                     m.insert(email.into(), password.into());
                     true
                 })?
                 .expect("changed");
-                vault_save(&map)?;
-                tracing::info!(name = %secret_name(email), entries = map.len(), "keychain: secret saved");
-                *cache = Some(map);
+                let n = map.len();
+                vault.save(map)?;
+                tracing::info!(name = %secret_name(email), entries = n, "keychain: secret saved");
                 Ok(())
             }
             Secrets::Memory(m) => {
@@ -186,32 +280,35 @@ impl Secrets {
 
     fn get(&self, email: &str) -> Result<String> {
         match self {
-            Secrets::Keyring(cache) => {
-                let mut cache = cache.lock().unwrap();
-                if let Some(s) = vault_loaded(&mut cache)?.get(email) {
+            Secrets::Keyring(vault) => {
+                let mut vault = vault.lock().unwrap();
+                if let Some(s) = vault.loaded()?.get(email) {
                     return Ok(s.clone());
                 }
                 // Not in the copy read before: saved since, perhaps (by another copy of the app).
-                if let Some(fresh) = vault_read()? {
+                if let Some(fresh) = vault.fresh()? {
                     let found = fresh.get(email).cloned();
-                    *cache = Some(fresh);
+                    vault.cache = Some(fresh);
                     if let Some(s) = found {
                         return Ok(s);
                     }
                 }
-                // Saved by an earlier version (an item of its own): move it in.
+                // Saved by an earlier version (an item of its own): move it in, never over an
+                // item that's there but can't be read (`Vault::fresh` errs then).
                 let old = keyring::Entry::new(KEYRING_SERVICE, email)?
                     .get_password()
                     .context("reading password from the system keychain")?;
-                match vault_updated(cache.as_ref(), vault_read(), |m| {
+                let fresh = vault.fresh();
+                match vault_updated(vault.cache.as_ref(), fresh, |m| {
                     m.insert(email.into(), old.clone());
                     true
                 })
                 .and_then(|m| {
                     let m = m.expect("changed");
-                    vault_save(&m).map(|_| m)
+                    let n = m.len();
+                    vault.save(m).map(|_| n)
                 }) {
-                    Ok(m) => *cache = Some(m),
+                    Ok(n) => tracing::info!(name = %secret_name(email), entries = n, "keychain: secret moved in from an older item"),
                     Err(e) => tracing::warn!("couldn't move a secret into the app's keychain item: {e:#}"),
                 }
                 Ok(old)
@@ -227,16 +324,17 @@ impl Secrets {
 
     fn delete(&self, email: &str) {
         match self {
-            Secrets::Keyring(cache) => {
-                let mut cache = cache.lock().unwrap();
-                match vault_updated(cache.as_ref(), vault_read(), |m| m.remove(email).is_some()) {
-                    Ok(Some(map)) => match vault_save(&map) {
-                        Ok(()) => {
-                            tracing::info!(name = %secret_name(email), entries = map.len(), "keychain: secret removed");
-                            *cache = Some(map);
+            Secrets::Keyring(vault) => {
+                let mut vault = vault.lock().unwrap();
+                let fresh = vault.fresh();
+                match vault_updated(vault.cache.as_ref(), fresh, |m| m.remove(email).is_some()) {
+                    Ok(Some(map)) => {
+                        let n = map.len();
+                        match vault.save(map) {
+                            Ok(()) => tracing::info!(name = %secret_name(email), entries = n, "keychain: secret removed"),
+                            Err(e) => tracing::warn!(name = %secret_name(email), "keychain: couldn't remove a secret: {e:#}"),
                         }
-                        Err(e) => tracing::warn!(name = %secret_name(email), "keychain: couldn't remove a secret: {e:#}"),
-                    },
+                    }
                     Ok(None) => {}
                     Err(e) => tracing::warn!(name = %secret_name(email), "keychain: couldn't remove a secret: {e:#}"),
                 }
@@ -367,6 +465,11 @@ impl Core {
         let store = Store::open(data_dir)?;
         // Actions interrupted mid-send (quit, crash) are sent again.
         store.reset_started_ops()?;
+        // Accounts mean their secrets are in the keychain: noted, so a keychain still locked
+        // when the app starts is never taken for an empty one (installs from before the note).
+        if !store.accounts()?.is_empty() {
+            secrets.note_existing();
+        }
         Ok(Core {
             google_locks: Mutex::new(HashMap::new()),
             icon_lookups: Mutex::new(HashMap::new()),
@@ -2562,6 +2665,42 @@ mod local_draft_tests {
         }
         assert!(core.store.list_messages(drafts, 0, 10).unwrap().messages.is_empty());
         assert!(core.store.draft(a).unwrap().is_none() && core.store.draft(b).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_vault_known_to_exist_is_never_taken_for_none() {
+        use std::time::Duration;
+        let m = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<HashMap<_, _>>();
+        let some = || Ok(Some(m(&[("a@example.com", "pw")])));
+        // Never saved here: no item means none yet.
+        assert_eq!(vault_waited(false, Duration::ZERO, || Ok(None)).unwrap(), None);
+        // Saved before (the marker): no item means the keychain isn't answering (locked at
+        // login), an error, so nothing is saved over it.
+        let e = vault_waited(true, Duration::ZERO, || Ok(None)).unwrap_err();
+        assert!(e.to_string().contains("locked"), "{e}");
+        assert!(vault_waited(true, Duration::ZERO, || Err(anyhow!("no answer"))).is_err());
+        assert_eq!(vault_waited(true, Duration::ZERO, some).unwrap(), some().unwrap());
+        // A keychain unlocked a moment after the app starts: waited for.
+        let mut reads = 0;
+        let got = vault_waited(true, Duration::from_secs(5), || {
+            reads += 1;
+            if reads < 3 { Ok(None) } else { some() }
+        });
+        assert_eq!(got.unwrap(), some().unwrap());
+        assert_eq!(reads, 3);
+    }
+
+    #[test]
+    fn the_marker_is_made_once_the_vault_is_read_or_saved() {
+        let dir = std::env::temp_dir().join(format!("mail-core-vault-marker-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join(VAULT_MARKER);
+        let _ = std::fs::remove_file(&marker);
+        let mut v = Vault { cache: None, marker: marker.clone(), waited: true };
+        assert!(!marker.exists());
+        v.mark();
+        assert!(std::fs::read_to_string(&marker).unwrap().contains("locked"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1741,7 +1741,7 @@ pub fn run() {
                 Err(e) => tracing::warn!("no search in PDFs: {e}"),
             }
             let dir = app.path().app_data_dir()?;
-            let core = match Core::open(&dir, Secrets::keyring()) {
+            let core = match Core::open(&dir, Secrets::keyring(&dir)) {
                 Ok(core) => Arc::new(core),
                 Err(e) => {
                     cannot_open(app.handle(), &e);

@@ -116,8 +116,14 @@ on Windows split in parts, as Credential Manager keeps little in one). It's read
 memory for reading; a change (a secret saved or removed) reads the item again first and changes
 only that secret, so another copy of the app's saves are never put back over (`vault_updated`).
 When the item can't be read, or is missing while the app knew of secrets (a keychain that didn't
-answer properly), nothing is saved. Each save is logged with the secret's name, never its value
-or the account's address ("keychain: secret saved").
+answer properly), nothing is saved. Once the item has been read or saved, or there are accounts,
+a file in the data folder says so (`keychain-vault`, no secrets in it): from then on a missing
+item means a keychain that isn't answering, never "none yet". The first read waits up to 30 s
+for it (`vault_waited`: the app can start at login before the keychain is unlocked, and a locked
+item reads as missing); after that it's an error, and nothing is saved over the item. Before
+this, a start at login rebuilt the item from the older per-account items alone and lost the
+secrets that had none (a Gmail sign-in). Each save is logged with the secret's name, never its
+value or the account's address ("keychain: secret saved", "secret moved in from an older item").
 
 ## Microsoft Graph (tags and snooze on Exchange)
 
