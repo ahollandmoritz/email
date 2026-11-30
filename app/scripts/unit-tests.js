@@ -10,6 +10,7 @@ import { accountMarks, hash } from '../src/lib/accountMarks.ts';
 import { parseMailto } from '../src/lib/mailto.ts';
 import { monthGrid, parseTime, stepTime } from '../src/lib/clock.ts';
 import { declaredSize, rescueHttpImages } from '../src/lib/images.ts';
+import { autoLinks, fencedParts } from '../src/lib/textParts.ts';
 
 const a = (addr, name = null) => ({ name, addr });
 const addrs = (list) => list.map((x) => x.addr);
@@ -338,4 +339,22 @@ test('a link to another site than the sender\u2019s gets a note', () => {
   assert.equal(describeLink('mailto:a@other.example', 'Write', { sender: 'b@example.com' }).note, null);
   // A warning says more; the note isn't added to it.
   assert.equal(describeLink('http://evil.example/', 'facebook.com', { sender: 'x@facebook.com' }).note, null);
+});
+
+test('an answer in parts: fenced code apart from the text, a fence still open runs to the end', () => {
+  assert.deepEqual(fencedParts('Yes:\n\n```\nA: 1\n  B: 2\n```\n\nSo.'), [
+    { code: false, text: 'Yes:' },
+    { code: true, text: 'A: 1\n  B: 2' },
+    { code: false, text: 'So.' },
+  ]);
+  assert.deepEqual(fencedParts('Plain only.'), [{ code: false, text: 'Plain only.' }]);
+  assert.deepEqual(fencedParts('Here:\n```text\nA: 1'), [
+    { code: false, text: 'Here:' },
+    { code: true, text: 'A: 1' },
+  ]);
+});
+
+test('a header\u2019s x=address is not made a link; addresses and links still are', () => {
+  for (const no of ['header.i=@example.com', 'smtp.mailfrom=ann@example.com', 'mailto:smtp.mailfrom=ann@example.com']) assert.equal(autoLinks(no), false, no);
+  for (const yes of ['ann@example.com', 'mailto:ann@example.com', 'https://example.com/?a=b@c', 'example.com']) assert.equal(autoLinks(yes), true, yes);
 });

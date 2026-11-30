@@ -496,6 +496,66 @@ describe('compose', () => {
     }
   });
 
+  test("text that keeps its line breaks pastes as paragraphs; a code block from some of its lines takes only those", async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      const popup = context.waitForEvent('page');
+      await page.keyboard.press('c');
+      const w = await popup;
+      w.on('pageerror', (e) => errors.push(e.message));
+      const editor = w.locator('.cmp-editor .ProseMirror');
+      await editor.waitFor();
+      await editor.click();
+      // As the source view's answer (or a chat) copies: one block, its line breaks kept.
+      const answer =
+        "Yes. The DKIM signature passed for the sender's own domain:\n\n" +
+        'Authentication-Results: mx.example.com;\n       dkim=pass header.i=@example.com header.s=google;\n       spf=pass smtp.mailfrom=ann@example.com;\n\n' +
+        'So the setup has taken effect.';
+      await w.evaluate((html) => {
+        const data = new DataTransfer();
+        data.setData('text/html', html);
+        data.setData('text/plain', 'x');
+        document.querySelector('.cmp-editor .ProseMirror').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      }, `<div style="white-space: pre-wrap; font-size: 13px;">${answer}</div>`);
+      const paras = editor.locator(':scope > p');
+      await paras.filter({ hasText: 'taken effect' }).waitFor();
+      // A paragraph at each blank line; the lines in between as line breaks, indented as they were.
+      assert.deepEqual((await paras.allInnerTexts()).filter((t) => t.trim()).map((t) => t.replace(/\u00a0/g, ' ')), [
+        "Yes. The DKIM signature passed for the sender's own domain:",
+        'Authentication-Results: mx.example.com;\n       dkim=pass header.i=@example.com header.s=google;\n       spf=pass smtp.mailfrom=ann@example.com;',
+        'So the setup has taken effect.',
+      ]);
+      // A header's `x=address` isn't made a link (a real address still would be).
+      assert.deepEqual(await editor.locator('a').evaluateAll((as) => as.map((a) => a.textContent).filter((t) => t.includes('='))), []);
+      // The two lines dkim=… and spf=… picked, then Code block: only those, the rest as it was.
+      await w.evaluate(() => {
+        const ed = document.querySelector('.cmp-editor .ProseMirror').editor;
+        let from = 0;
+        let to = 0;
+        ed.state.doc.descendants((n, pos) => {
+          if (!n.isText) return;
+          const i = n.text.indexOf('dkim=pass');
+          if (i >= 0 && !from) from = pos + i;
+          const j = n.text.indexOf('ann@example.com;');
+          if (j >= 0) to = pos + j + 'ann@example.com;'.length;
+        });
+        ed.commands.setTextSelection({ from, to });
+      });
+      await w.keyboard.press('ControlOrMeta+Alt+c');
+      const code = editor.locator('pre');
+      await code.waitFor();
+      assert.equal((await code.innerText()).replace(/\u00a0/g, ' '), '       dkim=pass header.i=@example.com header.s=google;\n       spf=pass smtp.mailfrom=ann@example.com;');
+      assert.deepEqual((await paras.allInnerTexts()).filter((t) => t.trim()), [
+        "Yes. The DKIM signature passed for the sender's own domain:",
+        'Authentication-Results: mx.example.com;',
+        'So the setup has taken effect.',
+      ]);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('Ctrl/⌘+Shift+V pastes the clipboard as plain text', async () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {
@@ -3360,6 +3420,9 @@ describe('message source', () => {
       await page.waitForFunction(() => document.querySelector('.source-view .src-answer')?.textContent?.includes('X-Spam-Status'));
       // (Esc while it's answering stops the answer; once done, it closes.)
       await page.locator('.source-view .src-form button', { hasText: 'Ask' }).waitFor();
+      // What Claude fences as code shows as code, without its fences.
+      assert.equal((await page.locator('.source-view .src-answer-code').textContent()).trim(), 'X-Spam-Status: No, score=-1.0');
+      assert.doesNotMatch(await page.locator('.source-view .src-answer').textContent(), /```/);
       await page.keyboard.press('Escape');
       assert.equal(await page.locator('.source-view').count(), 0);
       await row.click();

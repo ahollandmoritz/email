@@ -2397,7 +2397,7 @@ export function createMockBackend(): Backend {
             : task.kind === 'translate'
               ? `[${task.language}] ${request.draft}`
               : task.kind === 'ask'
-                ? `Its headers show it passed SPF and DKIM for its domain, and the receiving server scored it low (X-Spam-Status: No). You asked: ${task.question}`
+                ? `Its headers show it passed SPF and DKIM for its domain, and the receiving server scored it low:\n\n\`\`\`\nX-Spam-Status: No, score=-1.0\n\`\`\`\n\nYou asked: ${task.question}`
                 : `${request.draft} (${task.style})`;
       aiCancelled.delete(requestId);
       for (const piece of text.match(/.{1,6}/gs) ?? []) {

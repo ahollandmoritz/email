@@ -9,10 +9,11 @@ import Heading from '@tiptap/extension-heading';
 import { Color, FontFamily, TextStyle } from '@tiptap/extension-text-style';
 import Highlight from '@tiptap/extension-highlight';
 import { mergeAttributes } from '@tiptap/core';
-import { TextSelection } from '@tiptap/pm/state';
+import { TextSelection, type Transaction } from '@tiptap/pm/state';
 import { DOMParser as PMDOMParser, Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
 import type { EditorView } from '@tiptap/pm/view';
 import { pastedPictures, scalePicture } from '../lib/pictures';
+import { autoLinks } from '../lib/textParts';
 import type { Addr } from '../api';
 import { accounts } from '../state';
 import {
@@ -533,6 +534,34 @@ const RULE_STYLE = 'border:0;border-top:1px solid #d0d7de;margin:14px 0';
  *  GitHub do (TipTap's own makes a block of each). In a code block it turns back into text,
  *  a paragraph per line. Its text can have a colour and a highlight (as code pasted from an
  *  editor has, or chosen from the toolbar), kept both ways; other formatting isn't code's. */
+const hasLineBreak = (node: PMNode) => {
+  let found = false;
+  node.forEach((c) => (found ||= c.type.name === 'hardBreak'));
+  return found;
+};
+
+/** The lines `from`–`to` cover, in a top-level paragraph with line breaks, made a paragraph of
+ *  their own: the paragraph split at the break before them and the one after (those breaks
+ *  go). Elsewhere (a list, a quote) nothing changes. */
+function isolateLines(tr: Transaction, from: number, to: number): void {
+  const breakAt = (at: number, last: boolean) => {
+    const $at = tr.doc.resolve(at);
+    if ($at.depth !== 1 || $at.parent.type.name !== 'paragraph') return null;
+    let hit: number | null = null;
+    $at.parent.forEach((c, offset) => {
+      const pos = $at.start() + offset;
+      if (c.type.name !== 'hardBreak') return;
+      if (last ? pos < at : pos >= at && hit == null) hit = pos;
+    });
+    return hit;
+  };
+  // After first, so the positions before stay as they are.
+  const after = breakAt(to, false);
+  if (after != null) tr.delete(after, after + 1).split(after);
+  const before = breakAt(from, true);
+  if (before != null) tr.delete(before, before + 1).split(before);
+}
+
 const CodeBlockLines = CodeBlock.extend({
   marks: 'textStyle highlight',
   // Not TipTap's paste from VS Code (a code block of its plain text): pasted code keeps its
@@ -569,14 +598,22 @@ const CodeBlockLines = CodeBlock.extend({
             return true;
           }
           // Within one line: as TipTap does.
-          if ($from.sameParent($to)) return commands.toggleNode(this.name, 'paragraph', attributes);
+          if ($from.sameParent($to) && !hasLineBreak($from.parent)) return commands.toggleNode(this.name, 'paragraph', attributes);
+          // Lines of a paragraph that has line breaks (as text pasted from a chat or the source
+          // view's answers comes): only those lines, the paragraph split around them.
+          // (Selected down to the start of the next line: not that line.)
+          const end = $to.pos > $from.pos && $to.nodeBefore?.type.name === 'hardBreak' ? $to.pos - 1 : $to.pos;
+          const tr = state.tr;
+          isolateLines(tr, $from.pos, end);
+          const $f = tr.doc.resolve(tr.mapping.map($from.pos));
+          const $t = tr.doc.resolve(tr.mapping.map(end, -1));
           // Several: the top-level blocks they're in, as one block, a line each.
-          const from = $from.before(1);
-          const to = $to.after(1);
+          const from = $f.before(1);
+          const to = $t.after(1);
           // Their text, a line each, keeping the formatting a code block has (colours).
           const inline: PMNode[] = [];
           let first = true;
-          state.doc.nodesBetween(from, to, (node) => {
+          tr.doc.nodesBetween(from, to, (node) => {
             if (!node.isTextblock) return true;
             if (!first) inline.push(state.schema.text('\n'));
             first = false;
@@ -588,7 +625,7 @@ const CodeBlockLines = CodeBlock.extend({
           });
           const text = inline.filter((n) => n.text);
           if (dispatch) {
-            const tr = state.tr.replaceWith(from, to, type.create(attributes, text.length ? text : null));
+            tr.replaceWith(from, to, type.create(attributes, text.length ? text : null));
             tr.setSelection(TextSelection.near(tr.doc.resolve(from + 1)));
             dispatch(tr.scrollIntoView());
           }
@@ -666,6 +703,13 @@ function pastedHtml(html: string): string {
     if (!block.isConnected || !isCodeBlock(block) || (block.parentElement && block.parentElement.closest('[data-code-done]'))) continue;
     block.replaceWith(codeBlockOf(doc, block));
   }
+  // Text that keeps its line breaks but isn't code (a chat's message, the source view's
+  // answers): a paragraph at each blank line, a line break at each other one.
+  for (const block of [...doc.body.querySelectorAll<HTMLElement>('div, p, td')]) {
+    if (!block.isConnected || !/^(pre|pre-wrap|pre-line|break-spaces)$/.test(block.style.whiteSpace) || block.closest('[data-code-done], pre')) continue;
+    if (block.querySelector('div, p, pre, ul, ol, table, blockquote, h1, h2, h3, h4, h5, h6')) continue;
+    keptLineBreaks(doc, block);
+  }
   for (const el of doc.body.querySelectorAll<HTMLElement>('[style]')) {
     if (el.style.color && !keptTextColor(el.style.color)) el.style.removeProperty('color');
     // A font the message can show: only code's (monospace); other fonts are the page's.
@@ -675,6 +719,67 @@ function pastedHtml(html: string): string {
   // A dark highlight (from a dark page) would hide its dark text: only light ones stay.
   for (const el of doc.body.querySelectorAll<HTMLElement>('mark')) if (!keptHighlight(el)) el.replaceWith(...el.childNodes);
   return doc.body.innerHTML;
+}
+
+/** `block`'s text as paragraphs: its line breaks as `<br>`, its blank lines between paragraphs
+ *  (each a copy of `block` without its kept spacing), and indentation kept at the start of a
+ *  line. In a `<td>`, the paragraphs go inside it. */
+function keptLineBreaks(doc: Document, block: HTMLElement): void {
+  // (A parsed document has no window of its own: by node type, not instanceof.)
+  const texts: Text[] = [];
+  const walk = doc.createTreeWalker(block, 4 /* NodeFilter.SHOW_TEXT */);
+  while (walk.nextNode()) texts.push(walk.currentNode as Text);
+  for (const t of texts) {
+    const lines = (t.textContent ?? '').replace(/\r\n?/g, '\n').split('\n');
+    if (lines.length === 1 && !/^ {2,}/.test(lines[0]!)) continue;
+    const parts: Node[] = [];
+    lines.forEach((l, i) => {
+      if (i > 0) parts.push(doc.createElement('br'));
+      const kept = l.replace(/^ +/, (m) => '\u00a0'.repeat(m.length)).replace(/ {2,}/g, (m) => '\u00a0'.repeat(m.length));
+      if (kept) parts.push(doc.createTextNode(kept));
+    });
+    t.replaceWith(...parts);
+  }
+  // Paragraphs: the children between two line breaks in a row.
+  const paras: Node[][] = [[]];
+  const kids = [...block.childNodes];
+  const blank = (n: Node | undefined) => !!n && n.nodeType === 3 && !(n.textContent ?? '').replace(/\u00a0/g, ' ').trim();
+  for (let i = 0; i < kids.length; i++) {
+    const k = kids[i]!;
+    if ((k as Element).tagName === 'BR') {
+      let j = i + 1;
+      while (blank(kids[j])) j++;
+      if ((kids[j] as Element | undefined)?.tagName === 'BR') {
+        while ((kids[j] as Element | undefined)?.tagName === 'BR' || blank(kids[j])) j++;
+        paras.push([]);
+        i = j - 1;
+        continue;
+      }
+    }
+    paras[paras.length - 1]!.push(k);
+  }
+  const out = paras
+    .map((nodes) => {
+      while (nodes.length && ((nodes[nodes.length - 1] as Element).tagName === 'BR' || blank(nodes[nodes.length - 1]))) nodes.pop();
+      while (nodes.length && blank(nodes[0])) nodes.shift();
+      return nodes;
+    })
+    .filter((nodes) => nodes.length)
+    .map((nodes) => {
+      const p = doc.createElement('p');
+      p.append(...nodes);
+      return p;
+    });
+  if (block.tagName === 'TD') {
+    block.replaceChildren(...out);
+    block.style.removeProperty('white-space');
+    return;
+  }
+  // The block's own styles (a color) on each paragraph; not its kept spacing.
+  block.style.removeProperty('white-space');
+  const style = block.getAttribute('style');
+  if (style) for (const p of out) p.setAttribute('style', style);
+  block.replaceWith(...out);
 }
 
 /** Code from an editor pasted into a code block: its text with its colours (the editor would
@@ -867,7 +972,9 @@ export function Composer() {
           codeBlock: false,
           // `---`: a line across.
           horizontalRule: { HTMLAttributes: { style: RULE_STYLE } },
-          link: { openOnClick: false, autolink: true, defaultProtocol: 'https' },
+          // Not `header.i=@example.com` or `smtp.mailfrom=ann@example.com` (headers quoted in
+          // text): a word joined to an address by `=` isn't one.
+          link: { openOnClick: false, autolink: true, defaultProtocol: 'https', shouldAutoLink: autoLinks },
         }),
         CodeBlockLines.configure({ HTMLAttributes: { style: CODE_BLOCK_STYLE } }),
         // Text and highlight colours, as inline styles (span color, mark background); `==text==`

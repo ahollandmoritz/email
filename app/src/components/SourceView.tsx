@@ -1,6 +1,7 @@
-import { createResource, createSignal, For, onCleanup, Show } from 'solid-js';
+import { createResource, createSignal, For, Index, onCleanup, Show } from 'solid-js';
 import { api, errorMessage } from '../api';
 import { startAi, type AiRun } from '../lib/ai';
+import { fencedParts } from '../lib/textParts';
 import { CloseIcon } from './Icons';
 import { showToast } from './Toast';
 import { Modal } from './Modal';
@@ -131,7 +132,15 @@ function SourceDialog(props: { id: number; onClose: () => void }) {
           <Show when={asking() || answer() || msg()}>
             <div class="src-answer" aria-live="polite">
               <Show when={answer()} fallback={<span class="st-muted">{asking() ? 'Reading the headers…' : ''}</span>}>
-                {answer()}
+                {/* What Claude fences as code (quoted headers, say) shows as code. */}
+                {/* (By position: as the answer streams in, the parts there stay, and grow.) */}
+                <Index each={fencedParts(answer())}>
+                  {(p) => (
+                    <Show when={p().code} fallback={<div>{p().text}</div>}>
+                      <pre class="src-answer-code">{p().text}</pre>
+                    </Show>
+                  )}
+                </Index>
               </Show>
               <Show when={msg()}>
                 <p class="st-status error">{msg()}</p>
