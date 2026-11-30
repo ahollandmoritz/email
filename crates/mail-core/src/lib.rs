@@ -2242,6 +2242,34 @@ impl Core {
         self.store.search(account_id, folder_id, query, fields, offset, limit)
     }
 
+    /// `search`, `with_attachments`: only mail with attachments.
+    #[allow(clippy::too_many_arguments)]
+    pub fn search_with(
+        &self,
+        account_id: impl Into<Option<i64>>,
+        folder_id: Option<i64>,
+        query: &str,
+        fields: &[&str],
+        with_attachments: bool,
+        offset: u32,
+        limit: u32,
+    ) -> Result<MessagePage> {
+        self.store.search_with(account_id, folder_id, query, fields, with_attachments, offset, limit)
+    }
+
+    /// `search_index_of`, `with_attachments`: among only mail with attachments.
+    pub fn search_index_of_with(
+        &self,
+        account_id: impl Into<Option<i64>>,
+        folder_id: Option<i64>,
+        query: &str,
+        fields: &[&str],
+        with_attachments: bool,
+        id: i64,
+    ) -> Result<Option<u32>> {
+        self.store.search_index_of_with(account_id, folder_id, query, fields, with_attachments, id)
+    }
+
     /// Where message `id` is among a search's results, or None if it isn't one.
     pub fn search_index_of(&self, account_id: impl Into<Option<i64>>, folder_id: Option<i64>, query: &str, fields: &[&str], id: i64) -> Result<Option<u32>> {
         self.store.search_index_of(account_id, folder_id, query, fields, id)

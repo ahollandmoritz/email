@@ -182,10 +182,18 @@ export const api = {
     limit: number,
     /** null = all fields */
     fields: SearchField[] | null,
-  ): Promise<MessagePage> => call('search_messages', { accountId, folderId, query, offset, limit, fields }),
+    /** only mail with attachments */
+    attachments = false,
+  ): Promise<MessagePage> => call('search_messages', { accountId, folderId, query, offset, limit, fields, attachments }),
   /** Where a message is among a search's results; null if it isn't one. */
-  searchIndexOf: (accountId: number | null, folderId: number | null, query: string, fields: SearchField[] | null, id: number): Promise<number | null> =>
-    call('search_index_of', { accountId, folderId, query, fields, id }),
+  searchIndexOf: (
+    accountId: number | null,
+    folderId: number | null,
+    query: string,
+    fields: SearchField[] | null,
+    attachments: boolean,
+    id: number,
+  ): Promise<number | null> => call('search_index_of', { accountId, folderId, query, fields, attachments, id }),
   listThreads: (
     folderId: number,
     offset: number,

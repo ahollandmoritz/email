@@ -32,9 +32,7 @@ import {
   folderById,
   searchActive,
   searchQuery,
-  searchScope,
   setSearchQuery,
-  setSearchScope,
   selectedMessageId,
   selectedThreadId,
   selectMessage,
@@ -60,7 +58,6 @@ import { platform } from '../lib/platform';
 import { ClockIcon, ForwardIcon, PaperclipIcon, ReplyIcon, StarFilledIcon, TrashIcon } from './Icons';
 import { confirmDialog } from './Actions';
 import { openContextMenu } from './ContextMenu';
-import { MatchIn } from './MatchIn';
 import { openSource } from './SourceView';
 
 /** A clock among the row's markers while a snooze is waiting to go off (its time on hover). */
@@ -269,6 +266,8 @@ export interface SearchSpec {
   query: string;
   /** null = all fields */
   fields: SearchField[] | null;
+  /** only mail with attachments */
+  attachments: boolean;
 }
 
 function ThreadRowContent(props: { t: ThreadSummary; me: { name: string; email: string } | undefined; spam?: boolean }) {
@@ -369,7 +368,7 @@ export function MessageList(props: {
     noFields(sp)
       ? Promise.resolve({ total: 0, items: [] as Item[] })
       : api
-          .searchMessages(sp.accountId, sp.folderId, sp.query, offset, limit, sp.fields)
+          .searchMessages(sp.accountId, sp.folderId, sp.query, offset, limit, sp.fields, sp.attachments)
           .then((r) => ({ total: r.total, items: r.messages as Item[] }));
   const selectedId = threaded ? selectedThreadId : selectedMessageId;
   const select = (it: Item) => (threaded ? selectThread(it as ThreadSummary) : selectMessage(it as MessageSummary));
@@ -547,7 +546,7 @@ export function MessageList(props: {
   function keepIfFound(sp: SearchSpec, id: number) {
     const g = ++lookGen;
     if (noFields(sp)) return void selectMessage(null);
-    void api.searchIndexOf(sp.accountId, sp.folderId, sp.query, sp.fields, id).then(
+    void api.searchIndexOf(sp.accountId, sp.folderId, sp.query, sp.fields, sp.attachments, id).then(
       (i) => {
         if (g !== lookGen || untrack(selectedId) !== id) return;
         if (i == null) selectMessage(null);
@@ -562,10 +561,6 @@ export function MessageList(props: {
     createEffect(on([conversationScope, includeTrash], () => model.invalidate(), { defer: true }));
   }
 
-  /** More than one account: a search can look in every one ("All accounts"). */
-  const multi = () => (accounts()?.length ?? 0) > 1;
-  /** All folders is on (also when All accounts was chosen and there's one account now). */
-  const scopeAll = () => searchScope() === 'all' || (searchScope() === 'accounts' && !multi());
   const count = () => model.state.total ?? (search ? 0 : threaded ? Math.min(props.folder.total, 40) : props.folder.total);
   const me = () => {
     const a = (accounts() ?? []).find((x) => x.id === props.folder.accountId);
@@ -1077,10 +1072,7 @@ export function MessageList(props: {
       <Show when={props.search}>
         {(sp) => (
           <header class="list-head search-head" data-tauri-drag-region={DRAG}>
-            <div class="search-head-row" data-tauri-drag-region={DRAG}>
-              <MatchIn />
-            </div>
-            {/* The count, and where to look (beside Match in, three places don't fit). */}
+            {/* The count (the options are behind the icon after the search field). */}
             <div class="search-head-row" data-tauri-drag-region={DRAG}>
               <div class="list-title" data-tauri-drag-region={DRAG}>
                 {/* The query itself is already in the search field; show only the outcome. */}
@@ -1103,37 +1095,6 @@ export function MessageList(props: {
                     aria-hidden="true"
                   />
                 </div>
-              </div>
-              <div class="segmented" role="radiogroup" aria-label="Search scope">
-                <Show when={multi()}>
-                  <button
-                    role="radio"
-                    aria-checked={searchScope() === 'accounts'}
-                    classList={{ on: searchScope() === 'accounts' }}
-                    onClick={() => setSearchScope('accounts')}
-                    title="Every account's mail"
-                  >
-                    All accounts
-                  </button>
-                </Show>
-                <button
-                  role="radio"
-                  aria-checked={scopeAll()}
-                  classList={{ on: scopeAll() }}
-                  onClick={() => setSearchScope('all')}
-                  title="This account's folders"
-                >
-                  All folders
-                </button>
-                <button
-                  role="radio"
-                  aria-checked={searchScope() === 'folder'}
-                  classList={{ on: searchScope() === 'folder' }}
-                  onClick={() => setSearchScope('folder')}
-                  title={props.folder.displayName}
-                >
-                  {props.folder.displayName}
-                </button>
               </div>
             </div>
           </header>
@@ -1236,6 +1197,9 @@ export function MessageList(props: {
                     <div class="search-hint-fields">
                       Only searching {applied()!.fields!.map((f) => FIELD_LABEL[f].toLowerCase()).join(' and ')}.
                     </div>
+                  </Show>
+                  <Show when={applied()?.attachments}>
+                    <div class="search-hint-fields">Only mail with attachments.</div>
                   </Show>
                   Try <code>from:</code>, <code>to:</code>, <code>subject:</code>, <code>"exact phrase"</code> or{' '}
                   <code>-exclude</code>, <code>tag:work</code>

@@ -56,6 +56,14 @@ async function open({ threaded, query = '', init }) {
 const selected = (page) => page.locator('.folder-layer .row.selected .row-subject').first();
 const reader = (page) => page.locator('h1').first();
 
+/** The search options' menu (the icon after the search field), opened if it isn't. */
+async function searchOptions(page) {
+  const menu = page.locator('.search-opts-menu');
+  if (!(await menu.count())) await page.getByRole('button', { name: 'Search options' }).click();
+  await menu.waitFor();
+  return menu;
+}
+
 /** Wait until `locator`'s text is `want` (or time out with what it was). */
 /** Choose `label` in one of our drop-downs (components/Select.tsx): `box` is its button. */
 async function choose(box, label) {
@@ -1180,12 +1188,18 @@ describe('search', () => {
       };
       await page.fill('.search-field input', 'Northwind');
       await page.waitForSelector('.search-layer .row');
-      const scope = page.getByRole('radiogroup', { name: 'Search scope' });
-      await scope.getByRole('radio', { name: 'All folders' }).click();
+      // Where to look: in the search options, one of them.
+      const pick = async (label) => {
+        const menu = await searchOptions(page);
+        await menu.getByRole('menuitemradio', { name: label }).click();
+        const on = await menu.locator('[role="menuitemradio"][aria-checked="true"]').allTextContents();
+        await page.keyboard.press('Escape');
+        return on;
+      };
+      assert.deepEqual(await pick('All folders'), ['All folders']);
       const one = await total();
       assert.equal(await page.locator('.search-layer .row .acct-dot').count(), 0, 'one account: no account markers');
-      await scope.getByRole('radio', { name: 'All accounts' }).click();
-      assert.equal(await scope.getByRole('radio', { name: 'All accounts' }).getAttribute('aria-checked'), 'true');
+      assert.deepEqual(await pick('All accounts'), ['All accounts']);
       const every = await total();
       assert.ok(every > one, `more than one account's (${one} → ${every})`);
       // Each result shows its account and its folder.
@@ -1197,9 +1211,50 @@ describe('search', () => {
       const subject = (await other.locator('.row-subject').textContent()).trim();
       await other.click();
       await hasText(reader(page), subject, 'opens');
-      // Kept for the next search.
-      await scope.getByRole('radio', { name: 'All folders' }).click();
+      // Back to this account's.
+      await pick('All folders');
       assert.equal(await total(), one);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Only with attachments keeps the results that have attachments, and is kept', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const total = async () => {
+        await page.waitForTimeout(400);
+        await page.waitForFunction(() => /\d+ results?$|No results/.test(document.querySelector('.search-count span')?.textContent?.trim() ?? ''));
+        return Number((await page.locator('.search-count span').first().textContent()).replace(/[^\d]/g, '') || 0);
+      };
+      await page.fill('.search-field input', 'Northwind');
+      await page.waitForSelector('.search-layer .row');
+      const all = await total();
+      const icon = page.getByRole('button', { name: 'Search options' });
+      const toggle = async () => {
+        const menu = await searchOptions(page);
+        await menu.getByRole('menuitemcheckbox', { name: 'Only with attachments' }).click();
+        const on = await menu.getByRole('menuitemcheckbox', { name: 'Only with attachments' }).getAttribute('aria-checked');
+        await page.keyboard.press('Escape');
+        return on;
+      };
+      assert.equal(await toggle(), 'true');
+      const some = await total();
+      assert.ok(some > 0 && some < all, `fewer: ${all} → ${some}`);
+      // Every one shown has a paperclip; the icon says the search is narrowed.
+      const rows = page.locator('.search-layer .row');
+      const n = Math.min(await rows.count(), 8);
+      for (let i = 0; i < n; i++) assert.equal(await rows.nth(i).locator('.clip').count(), 1, `row ${i} has an attachment`);
+      assert.match(await icon.getAttribute('class'), /narrowed/);
+      // Kept after a reload, and off again.
+      await page.reload();
+      await page.fill('.search-field input', 'Northwind');
+      await page.waitForSelector('.search-layer .row');
+      assert.equal(await total(), some);
+      assert.equal(await toggle(), 'false');
+      assert.equal(await total(), all);
+      assert.doesNotMatch(await icon.getAttribute('class'), /narrowed/);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -1243,29 +1298,27 @@ describe('search', () => {
       // Match in: a box for each, all ticked to begin with; without the text, not found (the
       // choice is kept, so it's put back).
       await count('package');
-      const matchIn = page.locator('.search-in');
-      assert.equal(await matchIn.textContent(), 'Everything', 'everything by default');
-      assert.equal(await page.locator('.search-fields-label').textContent(), 'Match in');
-      const box = await matchIn.boundingBox();
-      await matchIn.click();
-      const menu = page.locator('.match-menu');
-      const item = (label) => menu.locator('.vm-item', { hasText: new RegExp(`^${label}$`) });
-      const ticked = () => menu.locator('.vm-item[aria-checked="true"]').allTextContents();
+      // In the search options, under the icon after the search field; plain as it is (no dot).
+      const icon = page.getByRole('button', { name: 'Search options' });
+      const narrowed = async () => (await icon.getAttribute('class')).includes('narrowed');
+      assert.equal(await narrowed(), false, 'everything by default');
+      const menu = await searchOptions(page);
+      const item = (label) => menu.locator('[role="menuitemcheckbox"]', { hasText: new RegExp(`^${label}$`) });
+      const ticked = () => menu.locator('[role="menuitemcheckbox"][aria-checked="true"]').allTextContents();
       assert.deepEqual(await ticked(), ['Everything', 'Subject', 'Sender', 'Recipients', 'Text', 'Attachments']);
       // Ticking stays in the list: the text and the attachments off, then one more off.
       await item('Text').click();
       await item('Attachments').click();
       await page.waitForTimeout(400);
       assert.equal(await page.locator('.search-layer .row').count(), 0, 'without the text: not found');
-      assert.equal(await matchIn.textContent(), 'Subject, Sender, Recipients');
-      assert.deepEqual(await matchIn.boundingBox(), box, 'the button keeps its size and place');
+      assert.deepEqual(await ticked(), ['Subject', 'Sender', 'Recipients']);
+      assert.equal(await narrowed(), true, 'the icon says the search is narrowed');
       // Everything: all of them ticked; again, none (to tick one or two); nothing's looked for.
       await item('Everything').click();
       assert.deepEqual(await ticked(), ['Everything', 'Subject', 'Sender', 'Recipients', 'Text', 'Attachments']);
       await item('Everything').click();
       await page.waitForTimeout(400);
       assert.deepEqual(await ticked(), [], 'none');
-      assert.equal(await matchIn.textContent(), 'Nothing');
       assert.equal(await page.locator('.search-layer .row').count(), 0);
       assert.equal((await page.locator('.search-count span').first().textContent()).trim(), 'Nothing ticked in Match in');
       // Match in limits only plain words: a sender's mail is still found with nothing ticked.
@@ -1274,7 +1327,7 @@ describe('search', () => {
       assert.ok((await page.locator('.search-layer .row').count()) > 0, 'from: alone still searches');
       await page.fill('.search-field input', 'package');
       await page.waitForTimeout(400);
-      if (!(await menu.count())) await matchIn.click();
+      await searchOptions(page);
       // ⌥/Alt-click: only that one.
       await item('Text').click({ modifiers: ['Alt'] });
       await page.waitForTimeout(400);
@@ -1285,11 +1338,10 @@ describe('search', () => {
       await menu.waitFor({ state: 'detached' });
       await page.reload();
       await page.fill('.search-field input', 'package');
-      await page.locator('.search-in').waitFor();
-      assert.equal(await page.locator('.search-in').textContent(), 'Text');
-      await page.locator('.search-in').click();
+      await searchOptions(page);
+      assert.deepEqual(await ticked(), ['Text']);
       await item('Everything').click();
-      assert.equal(await page.locator('.search-in').textContent(), 'Everything');
+      assert.equal(await narrowed(), false);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -1347,13 +1399,13 @@ describe('search', () => {
       await page.evaluate(() => localStorage.setItem('ui.searchFields', JSON.stringify(['sender', 'recipients', 'subject'])));
       await page.reload();
       await page.fill('.search-field input', 'package');
-      await page.locator('.search-in').waitFor();
-      assert.equal(await page.locator('.search-in').textContent(), 'Everything');
+      const ticked = async () => (await searchOptions(page)).locator('[role="menuitemcheckbox"][aria-checked="true"]').allTextContents();
+      assert.deepEqual(await ticked(), ['Everything', 'Subject', 'Sender', 'Recipients', 'Text', 'Attachments']);
       // Any other choice made with the chips: kept as it was.
       await page.evaluate(() => localStorage.setItem('ui.searchFields', JSON.stringify(['body', 'subject'])));
       await page.reload();
       await page.fill('.search-field input', 'package');
-      assert.equal(await page.locator('.search-in').textContent(), 'Subject, Text');
+      assert.deepEqual(await ticked(), ['Subject', 'Text']);
       assert.deepEqual(errors, []);
     } finally {
       await close();

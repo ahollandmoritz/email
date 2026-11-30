@@ -1360,6 +1360,8 @@ export function createMockBackend(): Backend {
     folderId: number | null,
     query: string,
     fields: SearchField[] | null,
+    /** only mail with attachments */
+    attachments = false,
   ): MessageSummary[] {
     const inField = (f: SearchField) => !fields || fields.length === 0 || fields.includes(f);
     const terms: Term[] = parseQuery(query);
@@ -1370,6 +1372,7 @@ export function createMockBackend(): Backend {
       const acc = accounts.find((a) => a.id === f.accountId);
       const toTokens = tokenize(`${acc?.displayName ?? ''} ${acc?.email ?? ''}`);
       for (const m of folderMsgs.get(f.id) ?? []) {
+        if (attachments && !m.hasAttachments) continue;
         const fromT = tokenize(`${m.fromName} ${m.fromAddr}`);
         const subjT = tokenize(m.subject);
         // The demo's bodies are made from the snippet.
@@ -1886,16 +1889,16 @@ export function createMockBackend(): Backend {
         messages: list.slice(offset, offset + limit).map((m) => ({ ...m })),
       };
     },
-    async search_messages({ accountId, folderId, query, offset, limit, fields }) {
+    async search_messages({ accountId, folderId, query, offset, limit, fields, attachments }) {
       await latency();
-      const key = `${accountId}|${folderId}|${query}|${fields?.join(',') ?? ''}`;
-      if (searchCache?.key !== key) searchCache = { key, results: runSearch(accountId, folderId, query, fields) };
+      const key = `${accountId}|${folderId}|${query}|${fields?.join(',') ?? ''}|${attachments ? 1 : 0}`;
+      if (searchCache?.key !== key) searchCache = { key, results: runSearch(accountId, folderId, query, fields, !!attachments) };
       const results = searchCache.results;
       return { total: results.length, messages: results.slice(offset, offset + limit).map((m) => ({ ...m })) };
     },
-    async search_index_of({ accountId, folderId, query, fields, id }) {
+    async search_index_of({ accountId, folderId, query, fields, attachments, id }) {
       await latency();
-      const i = runSearch(accountId, folderId, query, fields).findIndex((m) => m.id === id);
+      const i = runSearch(accountId, folderId, query, fields, !!attachments).findIndex((m) => m.id === id);
       return i < 0 ? null : i;
     },
     async list_threads({ folderId, offset, limit, scope, includeTrash, filter }) {

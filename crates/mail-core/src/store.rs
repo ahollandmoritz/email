@@ -1941,14 +1941,15 @@ impl Store {
 
     /// A search's condition on `messages m` and its parameters: ?1 account (NULL: every
     /// account), ?2 folder, ?3 limit, ?4 offset, then each term's expressions and each tag. None
-    /// when it finds nothing.
-    #[allow(clippy::type_complexity)]
+    /// when it finds nothing. `with_attachments`: only mail with attachments.
+    #[allow(clippy::type_complexity, clippy::too_many_arguments)]
     fn search_scope(
         &self,
         account_id: Option<i64>,
         folder_id: Option<i64>,
         query: &str,
         fields: &[&str],
+        with_attachments: bool,
         limit: u32,
         offset: u32,
     ) -> Result<Option<(String, Vec<Box<dyn rusqlite::ToSql>>)>> {
@@ -1966,6 +1967,9 @@ impl Store {
              AND (?2 IS NULL OR EXISTS (SELECT 1 FROM entries e WHERE e.message_id = m.id AND e.folder_id = ?2))
              AND EXISTS (SELECT 1 FROM entries e WHERE e.message_id = m.id)",
         );
+        if with_attachments {
+            scope.push_str(" AND m.has_attachments = 1");
+        }
         // A term matches in the header index or in the text: the union of the two.
         for t in terms.into_iter().flatten() {
             let mut sets = Vec::new();
@@ -1989,7 +1993,20 @@ impl Store {
     /// Where message `id` is among a search's results (newest first), or None if it isn't one:
     /// so a list can keep it selected before its page has loaded.
     pub fn search_index_of(&self, account_id: impl Into<Option<i64>>, folder_id: Option<i64>, query: &str, fields: &[&str], id: i64) -> Result<Option<u32>> {
-        let Some((scope, mut args)) = self.search_scope(account_id.into(), folder_id, query, fields, 0, 0)? else { return Ok(None) };
+        self.search_index_of_with(account_id, folder_id, query, fields, false, id)
+    }
+
+    /// `search_index_of`, `with_attachments`: among only mail with attachments.
+    pub fn search_index_of_with(
+        &self,
+        account_id: impl Into<Option<i64>>,
+        folder_id: Option<i64>,
+        query: &str,
+        fields: &[&str],
+        with_attachments: bool,
+        id: i64,
+    ) -> Result<Option<u32>> {
+        let Some((scope, mut args)) = self.search_scope(account_id.into(), folder_id, query, fields, with_attachments, 0, 0)? else { return Ok(None) };
         args.push(Box::new(id));
         let n = args.len();
         // ?3/?4 unused here but kept, so the numbering is the same as the search's.
@@ -2016,7 +2033,22 @@ impl Store {
         offset: u32,
         limit: u32,
     ) -> Result<MessagePage> {
-        let Some((scope, args)) = self.search_scope(account_id.into(), folder_id, query, fields, limit, offset)? else {
+        self.search_with(account_id, folder_id, query, fields, false, offset, limit)
+    }
+
+    /// `search`, `with_attachments`: only mail with attachments.
+    #[allow(clippy::too_many_arguments)]
+    pub fn search_with(
+        &self,
+        account_id: impl Into<Option<i64>>,
+        folder_id: Option<i64>,
+        query: &str,
+        fields: &[&str],
+        with_attachments: bool,
+        offset: u32,
+        limit: u32,
+    ) -> Result<MessagePage> {
+        let Some((scope, args)) = self.search_scope(account_id.into(), folder_id, query, fields, with_attachments, limit, offset)? else {
             return Ok(MessagePage { total: 0, messages: vec![] });
         };
         let db = self.rdb();
@@ -5489,6 +5521,13 @@ mod tests {
         let at = all.messages.iter().position(|m| m.id == monthly.id).unwrap() as u32;
         assert_eq!(store.search_index_of(None, None, "report", &[], monthly.id).unwrap(), Some(at));
         assert_eq!(store.search_index_of(acct.id, None, "report", &[], monthly.id).unwrap(), None, "not in this account");
+        // Only with attachments: the weekly report has one.
+        let weekly = store.search(acct.id, None, "\"weekly report\" -draft", &[], 0, 50).unwrap().messages[0].id;
+        store.db().execute("UPDATE messages SET has_attachments = 1 WHERE id = ?1", [weekly]).unwrap();
+        let with = store.search_with(None, None, "report", &[], true, 0, 50).unwrap();
+        assert_eq!((with.total, with.messages.iter().map(|m| m.id).collect::<Vec<_>>()), (1, vec![weekly]));
+        assert_eq!(store.search_index_of_with(None, None, "report", &[], true, weekly).unwrap(), Some(0));
+        assert_eq!(store.search_index_of_with(None, None, "report", &[], true, monthly.id).unwrap(), None, "no attachments");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
