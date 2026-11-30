@@ -325,6 +325,8 @@ describe('compose', () => {
       for (let i = 0; i < 3; i++) await w.keyboard.press('ArrowLeft');
       await w.keyboard.press('Shift+ArrowUp');
       await w.keyboard.press('Shift+ArrowUp');
+      // (The editor has taken the selection's move before the click: a real one comes later.)
+      await w.waitForFunction(() => document.querySelector('.cmp-editor .ProseMirror').editor?.state.selection.$from.parent.textContent === 'one()');
       await w.locator('.fmt-btn[aria-label="Code block"]').click();
       assert.equal(await editor.locator('pre').count(), 1, 'one block');
       assert.equal(await editor.locator('pre').innerText(), 'one()\n  two()\nthree()');
