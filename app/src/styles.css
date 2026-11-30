@@ -2030,6 +2030,13 @@ body.resizing iframe {
 }
 
 /* search header: count + reserved pending spinner slot (no layout shift) */
+/* The count's line: the count, and the scope to its right. */
+.search-head-row .list-title {
+  min-width: 0;
+}
+.search-head-row .segmented {
+  max-width: 72%;
+}
 .search-count {
   display: flex;
   align-items: center;

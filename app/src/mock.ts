@@ -1356,7 +1356,7 @@ export function createMockBackend(): Backend {
 
   // ---- quick search over sender / recipients / subject
   function runSearch(
-    accountId: number,
+    accountId: number | null,
     folderId: number | null,
     query: string,
     fields: SearchField[] | null,
@@ -1364,11 +1364,11 @@ export function createMockBackend(): Backend {
     const inField = (f: SearchField) => !fields || fields.length === 0 || fields.includes(f);
     const terms: Term[] = parseQuery(query);
     if (terms.length === 0) return [];
-    const acc = accounts.find((a) => a.id === accountId);
-    const toTokens = tokenize(`${acc?.displayName ?? ''} ${acc?.email ?? ''}`);
     const out: MessageSummary[] = [];
     for (const f of folders.values()) {
-      if (f.accountId !== accountId || (folderId != null && f.id !== folderId)) continue;
+      if ((accountId != null && f.accountId !== accountId) || (folderId != null && f.id !== folderId)) continue;
+      const acc = accounts.find((a) => a.id === f.accountId);
+      const toTokens = tokenize(`${acc?.displayName ?? ''} ${acc?.email ?? ''}`);
       for (const m of folderMsgs.get(f.id) ?? []) {
         const fromT = tokenize(`${m.fromName} ${m.fromAddr}`);
         const subjT = tokenize(m.subject);

@@ -1,6 +1,6 @@
 import { type JSX, batch, on, createEffect, createMemo, createSelector, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { createVirtualizer } from '@tanstack/solid-virtual';
-import { api, type Addr, type Folder, type MessageSummary, type SearchField, type ThreadSummary } from '../api';
+import { api, type Account, type Addr, type Folder, type MessageSummary, type SearchField, type ThreadSummary } from '../api';
 import { createPagedList } from '../lib/messageList';
 import { senderPictures } from '../lib/senderIcons';
 import { Avatar } from './Avatar';
@@ -75,7 +75,7 @@ function SnoozeMark(props: { until?: number | null }) {
 }
 import { ViewMenuButton } from './ViewMenu';
 import { TagDots, tintStyle } from './Tags';
-import { climbToParent, FolderCrumbs, folderPathLabel } from './FolderSwitcher';
+import { AccountDot, climbToParent, FolderCrumbs, folderPathLabel } from './FolderSwitcher';
 import { registerListNav, runAction, runShortcut } from '../lib/actions';
 import { startMessageDrag } from '../lib/messageDrag';
 import { commandFor, hint } from '../lib/shortcuts';
@@ -181,7 +181,22 @@ function ToLine(props: { to: Addr[]; re?: RegExp | null }) {
   );
 }
 
-function RowContent(props: { m: MessageSummary; re?: RegExp | null; subjRe?: RegExp | null; folderTag?: string; showSize?: boolean; spam?: boolean }) {
+/** The account a folder belongs to. */
+const accountOf = (folderId: number | null | undefined): Account | undefined => {
+  const f = folderById(folderId ?? null);
+  return f ? (accounts() ?? []).find((a) => a.id === f.accountId) : undefined;
+};
+
+function RowContent(props: {
+  m: MessageSummary;
+  re?: RegExp | null;
+  subjRe?: RegExp | null;
+  folderTag?: string;
+  /** a search of every account: the account it's in, as its marker */
+  account?: Account;
+  showSize?: boolean;
+  spam?: boolean;
+}) {
   const to = () => (oursFolder(props.m.folderId) && props.m.to?.length ? props.m.to : null);
   return (
     // A tag describes the message: shown as a bar in the first tag's colour beside the text
@@ -207,6 +222,7 @@ function RowContent(props: { m: MessageSummary; re?: RegExp | null; subjRe?: Reg
             {(t) => <ToLine to={t()} re={props.re} />}
           </Show>
         </span>
+        <Show when={props.account}>{(a) => <AccountDot account={a()} size={14} />}</Show>
         <Show when={props.folderTag}>
           <span class="folder-tag">{props.folderTag}</span>
         </Show>
@@ -246,7 +262,8 @@ function RowContent(props: { m: MessageSummary; re?: RegExp | null; subjRe?: Reg
 const FIELD_LABEL: Record<SearchField, string> = { sender: 'Sender', recipients: 'Recipients', subject: 'Subject', body: 'Text', attachments: 'Attachments' };
 
 export interface SearchSpec {
-  accountId: number;
+  /** null = every account */
+  accountId: number | null;
   /** null = all folders of the account */
   folderId: number | null;
   query: string;
@@ -545,6 +562,10 @@ export function MessageList(props: {
     createEffect(on([conversationScope, includeTrash], () => model.invalidate(), { defer: true }));
   }
 
+  /** More than one account: a search can look in every one ("All accounts"). */
+  const multi = () => (accounts()?.length ?? 0) > 1;
+  /** All folders is on (also when All accounts was chosen and there's one account now). */
+  const scopeAll = () => searchScope() === 'all' || (searchScope() === 'accounts' && !multi());
   const count = () => model.state.total ?? (search ? 0 : threaded ? Math.min(props.folder.total, 40) : props.folder.total);
   const me = () => {
     const a = (accounts() ?? []).find((x) => x.id === props.folder.accountId);
@@ -1058,12 +1079,49 @@ export function MessageList(props: {
           <header class="list-head search-head" data-tauri-drag-region={DRAG}>
             <div class="search-head-row" data-tauri-drag-region={DRAG}>
               <MatchIn />
+            </div>
+            {/* The count, and where to look (beside Match in, three places don't fit). */}
+            <div class="search-head-row" data-tauri-drag-region={DRAG}>
+              <div class="list-title" data-tauri-drag-region={DRAG}>
+                {/* The query itself is already in the search field; show only the outcome. */}
+                <div class="list-sub search-count" data-tauri-drag-region={DRAG}>
+                  <span>
+                    <Show when={model.state.total != null} fallback="Searching…">
+                      {model.state.total === 0
+                        ? noFields(applied())
+                          ? 'Nothing ticked in Match in'
+                          : 'No results'
+                        : `${fmtNum(model.state.total ?? 0)} ${model.state.total === 1 ? 'result' : 'results'}`}
+                    </Show>
+                  </span>
+                  {/* Reserved slot: visible while a newer query is pending, no layout shift. */}
+                  <span
+                    class="spinner small search-pending"
+                    classList={{
+                      on: model.state.pending || model.state.total == null || searchQuery().trim() !== sp().query,
+                    }}
+                    aria-hidden="true"
+                  />
+                </div>
+              </div>
               <div class="segmented" role="radiogroup" aria-label="Search scope">
+                <Show when={multi()}>
+                  <button
+                    role="radio"
+                    aria-checked={searchScope() === 'accounts'}
+                    classList={{ on: searchScope() === 'accounts' }}
+                    onClick={() => setSearchScope('accounts')}
+                    title="Every account's mail"
+                  >
+                    All accounts
+                  </button>
+                </Show>
                 <button
                   role="radio"
-                  aria-checked={searchScope() === 'all'}
-                  classList={{ on: searchScope() === 'all' }}
+                  aria-checked={scopeAll()}
+                  classList={{ on: scopeAll() }}
                   onClick={() => setSearchScope('all')}
+                  title="This account's folders"
                 >
                   All folders
                 </button>
@@ -1076,28 +1134,6 @@ export function MessageList(props: {
                 >
                   {props.folder.displayName}
                 </button>
-              </div>
-            </div>
-            <div class="list-title" data-tauri-drag-region={DRAG}>
-              {/* The query itself is already in the search field; show only the outcome. */}
-              <div class="list-sub search-count" data-tauri-drag-region={DRAG}>
-                <span>
-                  <Show when={model.state.total != null} fallback="Searching…">
-                    {model.state.total === 0
-                      ? noFields(applied())
-                        ? 'Nothing ticked in Match in'
-                        : 'No results'
-                      : `${fmtNum(model.state.total ?? 0)} ${model.state.total === 1 ? 'result' : 'results'}`}
-                  </Show>
-                </span>
-                {/* Reserved slot: visible while a newer query is pending, no layout shift. */}
-                <span
-                  class="spinner small search-pending"
-                  classList={{
-                    on: model.state.pending || model.state.total == null || searchQuery().trim() !== sp().query,
-                  }}
-                  aria-hidden="true"
-                />
               </div>
             </div>
           </header>
@@ -1320,6 +1356,7 @@ export function MessageList(props: {
                               ? folderById((it() as MessageSummary).folderId)?.displayName
                               : undefined
                           }
+                          account={search && applied()?.accountId == null ? accountOf((it() as MessageSummary).folderId) : undefined}
                           showSize={sort === 'size'}
                           spam={(folderById((it() as MessageSummary).folderId)?.role ?? props.folder.role) === 'junk'}
                         />

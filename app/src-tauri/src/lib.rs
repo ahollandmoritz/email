@@ -489,7 +489,7 @@ fn open_sign_in(app: &tauri::AppHandle, url: &str) {
 #[tauri::command]
 async fn search_messages(
     core: State<'_, Arc<Core>>,
-    account_id: i64,
+    account_id: Option<i64>,
     folder_id: Option<i64>,
     query: String,
     offset: u32,
@@ -504,7 +504,7 @@ async fn search_messages(
 #[tauri::command]
 async fn search_index_of(
     core: State<'_, Arc<Core>>,
-    account_id: i64,
+    account_id: Option<i64>,
     folder_id: Option<i64>,
     query: String,
     fields: Option<Vec<String>>,

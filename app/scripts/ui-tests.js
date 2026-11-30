@@ -1170,6 +1170,42 @@ describe('search', () => {
     }
   });
 
+  test('All accounts searches every account, each result marked with its account', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const total = async () => {
+        await page.waitForTimeout(400);
+        await page.waitForFunction(() => /\d+ results?$/.test(document.querySelector('.search-count span')?.textContent?.trim() ?? ''));
+        return Number((await page.locator('.search-count span').first().textContent()).replace(/[^\d]/g, ''));
+      };
+      await page.fill('.search-field input', 'Northwind');
+      await page.waitForSelector('.search-layer .row');
+      const scope = page.getByRole('radiogroup', { name: 'Search scope' });
+      await scope.getByRole('radio', { name: 'All folders' }).click();
+      const one = await total();
+      assert.equal(await page.locator('.search-layer .row .acct-dot').count(), 0, 'one account: no account markers');
+      await scope.getByRole('radio', { name: 'All accounts' }).click();
+      assert.equal(await scope.getByRole('radio', { name: 'All accounts' }).getAttribute('aria-checked'), 'true');
+      const every = await total();
+      assert.ok(every > one, `more than one account's (${one} → ${every})`);
+      // Each result shows its account and its folder.
+      const marks = await page.locator('.search-layer .row .acct-dot').evaluateAll((els) => [...new Set(els.map((e) => e.getAttribute('aria-label')))]);
+      assert.equal(marks.length, 2, `both accounts: ${marks}`);
+      assert.ok(await page.locator('.search-layer .row .folder-tag').count(), 'folders shown');
+      // A result from the other account opens.
+      const other = page.locator('.search-layer .row', { has: page.locator(`.acct-dot[aria-label="${marks[1]}"]`) }).first();
+      const subject = (await other.locator('.row-subject').textContent()).trim();
+      await other.click();
+      await hasText(reader(page), subject, 'opens');
+      // Kept for the next search.
+      await scope.getByRole('radio', { name: 'All folders' }).click();
+      assert.equal(await total(), one);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('deleting a result moves on to the next one', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {

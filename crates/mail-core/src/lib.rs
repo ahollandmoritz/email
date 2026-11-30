@@ -2229,9 +2229,10 @@ impl Core {
         self.store.list_threads_filtered(folder_id, scope, filter, offset, limit)
     }
 
+    /// `account_id` None: every account.
     pub fn search(
         &self,
-        account_id: i64,
+        account_id: impl Into<Option<i64>>,
         folder_id: Option<i64>,
         query: &str,
         fields: &[&str],
@@ -2242,7 +2243,7 @@ impl Core {
     }
 
     /// Where message `id` is among a search's results, or None if it isn't one.
-    pub fn search_index_of(&self, account_id: i64, folder_id: Option<i64>, query: &str, fields: &[&str], id: i64) -> Result<Option<u32>> {
+    pub fn search_index_of(&self, account_id: impl Into<Option<i64>>, folder_id: Option<i64>, query: &str, fields: &[&str], id: i64) -> Result<Option<u32>> {
         self.store.search_index_of(account_id, folder_id, query, fields, id)
     }
 

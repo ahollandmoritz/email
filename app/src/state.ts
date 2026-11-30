@@ -166,10 +166,11 @@ export function setIncludeTrash(v: boolean): void {
 
 // ------------------------------------------------------------- quick search
 
-export type SearchScope = 'all' | 'folder';
+/** Where a search looks: every account, the current account's folders, or the current folder. */
+export type SearchScope = 'accounts' | 'all' | 'folder';
 const [searchQuery, setSearchQuerySig] = createSignal('');
 const [searchScope, setSearchScopeSig] = createSignal<SearchScope>(
-  loadPref<SearchScope>('ui.searchScope', 'all') === 'folder' ? 'folder' : 'all',
+  ((s) => (s === 'folder' || s === 'accounts' ? s : 'all'))(loadPref<SearchScope>('ui.searchScope', 'all')),
 );
 export const ALL_SEARCH_FIELDS: SearchField[] = ['sender', 'recipients', 'subject', 'body', 'attachments'];
 /** What plain words can be looked for in, in the order "Match in" lists them. */
