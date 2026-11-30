@@ -1232,6 +1232,13 @@ describe('search', () => {
       assert.equal(await matchIn.textContent(), 'Nothing');
       assert.equal(await page.locator('.search-layer .row').count(), 0);
       assert.equal((await page.locator('.search-count span').first().textContent()).trim(), 'Nothing ticked in Match in');
+      // Match in limits only plain words: a sender's mail is still found with nothing ticked.
+      await page.fill('.search-field input', 'from:lumengoods');
+      await page.waitForTimeout(400);
+      assert.ok((await page.locator('.search-layer .row').count()) > 0, 'from: alone still searches');
+      await page.fill('.search-field input', 'package');
+      await page.waitForTimeout(400);
+      if (!(await menu.count())) await matchIn.click();
       // ⌥/Alt-click: only that one.
       await item('Text').click({ modifiers: ['Alt'] });
       await page.waitForTimeout(400);

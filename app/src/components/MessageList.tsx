@@ -18,7 +18,7 @@ import {
   type Group,
   type Period,
 } from '../lib/listGroups';
-import { highlightParts, highlightRegex } from '../lib/query';
+import { highlightParts, highlightRegex, parseQuery } from '../lib/query';
 import {
   accounts,
   listSort,
@@ -344,8 +344,10 @@ export function MessageList(props: {
     const sp = applied();
     return sp ? highlightRegex(sp.query, 'subject', plainIn('subject')) : null;
   });
-  /** Nothing ticked in Match in: nothing is looked for. */
-  const noFields = (sp: SearchSpec | undefined) => sp?.fields?.length === 0;
+  /** Nothing ticked in Match in, and plain words to look for: nothing is found. (Match in
+   *  limits only plain words: `from:ann` alone still searches.) */
+  const noFields = (sp: SearchSpec | undefined) =>
+    sp?.fields?.length === 0 && parseQuery(sp.query).some((t) => t.field === 'any' && !t.neg);
   const searchFetcher = (sp: SearchSpec) => (offset: number, limit: number) =>
     noFields(sp)
       ? Promise.resolve({ total: 0, items: [] as Item[] })
