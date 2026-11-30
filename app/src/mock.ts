@@ -649,6 +649,8 @@ export function createMockBackend(): Backend {
   const folderMsgs = new Map<number, MessageSummary[]>();
   const byId = new Map<number, MessageSummary>();
   const remoteAllowed = new Set<number>();
+  /** Outgoing servers set for accounts (Settings › Accounts › Connection, or when added). */
+  const smtpOf = new Map<number, { host: string; port: number }>();
   /** The sender's domain, as the core gives it: none for mail services anyone is at. */
   const senderDomainOf = (addr: string): string | null => {
     const d = addr.split('@')[1]?.toLowerCase() ?? '';
@@ -1701,7 +1703,13 @@ export function createMockBackend(): Backend {
           : /outlook|hotmail|live\.com/.test(domain)
             ? 'outlook'
             : 'imap';
+      // The outgoing server: the one typed, tried; else, as the core finds one by trying the
+      // usual ones, `mail.<domain>` (a domain with "nosmtp" in it plays a server where none is).
+      const smtpHost = a.smtpHost?.trim();
+      if (smtpHost?.includes('wrong')) throw `Couldn't use the outgoing server ${smtpHost}:${a.smtpPort ?? 465}: The server turned down the sign-in (535 5.7.8 Authentication failed).`;
       const acc = createAccount(email, a.displayName?.trim() || email.split('@')[0] || email, provider, SMALL_FOLDERS);
+      if (smtpHost) smtpOf.set(acc.id, { host: smtpHost, port: a.smtpPort ?? 465 });
+      else if (provider === 'imap' && !domain.includes('nosmtp')) smtpOf.set(acc.id, { host: `mail.${domain}`, port: 465 });
       void simulateSync(acc, 2_400, a.imapHost || `imap.${domain}`);
       emit('folders-changed', { accountId: acc.id });
       return { ...acc };
@@ -1951,6 +1959,20 @@ export function createMockBackend(): Backend {
         return null;
       }
       return buildDetail(m, allowRemote);
+    },
+    async change_smtp_server({ accountId, host, port }) {
+      await sleep(700);
+      const acc = accounts.find((a) => a.id === accountId);
+      if (!acc) throw 'no such account';
+      if (host == null) {
+        if (acc.provider !== 'gmail') throw `There's no usual outgoing server for mail.${acc.email.split('@')[1]}: enter one.`;
+        smtpOf.delete(accountId);
+        return;
+      }
+      // (A host with "wrong" in it turns the sign-in down; one with "nowhere" doesn't answer.)
+      if (host.includes('wrong')) throw `Couldn't use ${host}:${port ?? 465}: The server turned down the sign-in (535 5.7.8 Authentication failed).`;
+      if (host.includes('nowhere')) throw `Couldn't use ${host}:${port ?? 465}: The server didn't answer.`;
+      smtpOf.set(accountId, { host, port: port ?? 465 });
     },
     async update_password({ accountId, password }) {
       await sleep(600);
@@ -2619,9 +2641,10 @@ export function createMockBackend(): Backend {
           provider: a.provider,
           imapHost: host,
           imapPort: 993,
-          smtpHost: gmail ? 'smtp.gmail.com' : null,
-          smtpPort: gmail ? 465 : null,
-          smtpDefault: true,
+          smtpHost: smtpOf.get(a.id)?.host ?? (gmail ? 'smtp.gmail.com' : null),
+          smtpPort: smtpOf.get(a.id)?.port ?? (gmail ? 465 : null),
+          smtpDefault: !smtpOf.has(a.id),
+          smtpUsual: gmail ? 'smtp.gmail.com:465' : null,
           keepAttachments: keepAttachments.has(a.id),
         };
       });

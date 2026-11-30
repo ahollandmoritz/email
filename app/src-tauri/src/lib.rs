@@ -40,8 +40,10 @@ async fn add_account(
     display_name: Option<String>,
     imap_host: Option<String>,
     imap_port: Option<u16>,
+    smtp_host: Option<String>,
+    smtp_port: Option<u16>,
 ) -> Res<Account> {
-    core.add_account(NewAccount { email, password, display_name, imap_host, imap_port })
+    core.add_account(NewAccount { email, password, display_name, imap_host, imap_port, smtp_host, smtp_port })
         .await
         .map_err(err)
 }
@@ -225,6 +227,13 @@ async fn get_thread(
 #[tauri::command]
 async fn update_password(core: State<'_, Arc<Core>>, account_id: i64, password: String) -> Res<()> {
     core.update_password(account_id, password).await.map_err(err)
+}
+
+/// Settings › Accounts › Connection: the outgoing server, tried first (none: the usual one).
+#[tauri::command]
+async fn change_smtp_server(core: State<'_, Arc<Core>>, account_id: i64, host: Option<String>, port: Option<u16>) -> Res<()> {
+    let server = host.filter(|h| !h.trim().is_empty()).map(|h| (h, port.unwrap_or(465)));
+    core.change_smtp_server(account_id, server).await.map_err(err)
 }
 
 /// Messages and space per account: seconds on a cold disk, so off the async runtime.
@@ -1848,6 +1857,7 @@ pub fn run() {
             set_remote_sender,
             get_thread,
             update_password,
+            change_smtp_server,
             set_keep_attachments,
             set_display_name,
             set_account_order,

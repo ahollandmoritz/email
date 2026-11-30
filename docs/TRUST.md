@@ -25,7 +25,7 @@ default* means nothing is sent until you turn it on.
 
 | Goes to | When | Started by | What's sent | Your control |
 |---|---|---|---|---|
-| **Your mail servers** (IMAP to read, SMTP to send) | While Email runs: new mail as it arrives, and your actions (send, move, delete, mark…) | You, and keeping your mail up to date | Your sign-in, and the mail you send or change | Add or remove accounts in Settings › Accounts |
+| **Your mail servers** (IMAP to read, SMTP to send) | While Email runs: new mail as it arrives, and your actions (send, move, delete, mark…). When you add an account on a server of your own without entering its outgoing server, the usual names on your domains (`smtp.`, `mail.`) are tried | You, and keeping your mail up to date | Your sign-in, and the mail you send or change (a try only signs in) | Add or remove accounts in Settings › Accounts; enter the outgoing server under Advanced |
 | **Your domain's DNS** (its MX records) | Once, when you add an account whose server Email doesn't know | You | Your email's domain name, to your system's DNS server | Enter the server yourself |
 | **Google sign-in** (`oauth2.googleapis.com`) and **Microsoft sign-in** (`login.microsoftonline.com`) | When you sign in (in your browser), and to renew the sign-in now and then | You | Your sign-in and its renewal token | Sign in with an app password instead |
 | **Google Contacts** (`people.googleapis.com`) | When the address book opens, after you change a contact, and every 15 minutes | You, once you connect it | Your contacts, both ways | Off by default. Settings › Accounts › Google Contacts |

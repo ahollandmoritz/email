@@ -439,6 +439,9 @@ export interface AddAccountArgs {
   displayName?: string | null;
   imapHost?: string | null;
   imapPort?: number | null;
+  /** the outgoing server, when not the usual one (none: the app tries the usual ones) */
+  smtpHost?: string | null;
+  smtpPort?: number | null;
 }
 
 export interface MessagePage {
@@ -547,6 +550,8 @@ export interface AccountDetails {
   smtpPort: number | null;
   /** the SMTP server is derived from the IMAP server, not set for the account */
   smtpDefault: boolean;
+  /** the outgoing server that goes with the IMAP server ("smtp.gmail.com:465"), if there's one */
+  smtpUsual: string | null;
   /** whole messages are downloaded, attachments included (offline use) */
   keepAttachments: boolean;
 }
@@ -824,6 +829,7 @@ export interface CommandMap {
   set_attachment_search: { args: { on: boolean }; ret: void };
   set_remote_sender: { args: { addr: string; on: boolean }; ret: void };
   update_password: { args: { accountId: number; password: string }; ret: void };
+  change_smtp_server: { args: { accountId: number; host: string | null; port: number | null }; ret: void };
   set_keep_attachments: { args: { accountId: number; keep: boolean }; ret: void };
   set_display_name: { args: { accountId: number; name: string }; ret: void };
   set_account_order: { args: { ids: number[] }; ret: void };

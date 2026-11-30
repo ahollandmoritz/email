@@ -128,6 +128,8 @@ export const api = {
       displayName: a.displayName || null,
       imapHost: a.imapHost || null,
       imapPort: a.imapPort ?? null,
+      smtpHost: a.smtpHost || null,
+      smtpPort: a.smtpPort ?? null,
     }),
   listFolders: (accountId: number): Promise<Folder[]> => call('list_folders', { accountId }),
   openFolder: (folderId: number): Promise<void> => call('open_folder', { folderId }),
@@ -344,6 +346,10 @@ export const api = {
   setRemoteSender: (addr: string, on: boolean): Promise<void> => call('set_remote_sender', { addr, on }),
   updatePassword: (accountId: number, password: string): Promise<void> =>
     call('update_password', { accountId, password }),
+  /** Send through `host`:`port` once it takes the account's sign-in (nothing is sent); null:
+   *  the usual server for its IMAP server. Fails with what the server answered. */
+  changeSmtpServer: (accountId: number, host: string | null, port: number | null): Promise<void> =>
+    call('change_smtp_server', { accountId, host, port }),
   /** Remove an account's stored attachments (fetched again when opened); can take a minute.
    *  The messages changed; their space comes back on compacting. */
   removeAttachments: (accountId: number): Promise<number> => call('remove_attachments', { accountId }),

@@ -367,6 +367,10 @@ pub struct NewAccount {
     pub display_name: Option<String>,
     pub imap_host: Option<String>,
     pub imap_port: Option<u16>,
+    /// The outgoing server, when it isn't the one that goes with the IMAP server (none: found
+    /// by trying the usual ones, for a server without a known one).
+    pub smtp_host: Option<String>,
+    pub smtp_port: Option<u16>,
 }
 
 /// The undo-send window: queued mail waits this long before it goes out.
@@ -612,9 +616,27 @@ impl Core {
         };
         conn.logout().await;
 
+        // The outgoing server: the one typed, tried first; else, for a server without a known
+        // one, the first of the usual ones that takes the sign-in (none: set it in Settings).
+        let password = Credentials::Password(new.password.clone());
+        let smtp = match new.smtp_host.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
+            Some(h) => {
+                let p = new.smtp_port.unwrap_or(465);
+                let cfg = smtp::SmtpConfig { host: h.to_string(), port: p, user: email.clone(), credentials: password.clone() };
+                smtp::check(&cfg).await.map_err(|e| anyhow!("Couldn't use the outgoing server {h}:{p}: {e:#}"))?;
+                Some((h.to_string(), p))
+            }
+            None if smtp::default_for(&host).is_none() => smtp::discover(&smtp::candidates(&host, &email), &email, &password).await,
+            None => None,
+        };
+
         self.secrets.set(&email, &new.password)?;
         let display_name = new.display_name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| email.clone());
         let account = self.store.insert_account(&email, &display_name, provider, &host, port)?;
+        if let Some((h, p)) = &smtp {
+            self.store.set_smtp_server(account.id, Some((h, *p)))?;
+        }
+        let account = self.account(account.id)?;
         if let Some(old) = self.running.lock().unwrap().remove(&account.id) {
             old.stop();
         }
@@ -1420,7 +1442,7 @@ impl Core {
     pub async fn send_message(&self, req: SendRequest) -> Result<SendQueued> {
         let account = self.account(req.account_id)?;
         if account.smtp().is_none() {
-            bail!("No outgoing (SMTP) server is set for {}.", account.email);
+            bail!("No outgoing (SMTP) server is set for {}: set one in Settings › Accounts › Connection.", account.email);
         }
         let draft_id = req.draft_id;
         let mut msg = self.outgoing_of(&account, &req)?;
@@ -1670,6 +1692,7 @@ impl Core {
                     keep_attachments: self.store.keeps_attachments(a.id)?,
                     id: a.id,
                     smtp_default: a.smtp_host.as_deref().is_none_or(|h| h.trim().is_empty()),
+                    smtp_usual: smtp::default_for(&a.imap_host).map(|(h, p)| format!("{h}:{p}")),
                     smtp_host: smtp.as_ref().map(|s| s.0.clone()),
                     smtp_port: smtp.map(|s| s.1),
                     email: a.email,
@@ -1680,6 +1703,32 @@ impl Core {
                 })
             })
             .collect()
+    }
+
+    /// Settings › Accounts: send through `server` once it's shown to take the account's sign-in
+    /// (connects and signs in, sends nothing), or with `None` through the default for its IMAP
+    /// server. The error says what the server answered; nothing changes then.
+    pub async fn change_smtp_server(&self, account_id: i64, server: Option<(String, u16)>) -> Result<()> {
+        if let Some((host, port)) = &server {
+            let host = host.trim();
+            if host.is_empty() || host.contains(char::is_whitespace) || host.contains('/') {
+                bail!("Enter the outgoing server's name, like smtp.example.com.");
+            }
+            let checker = self
+                .running
+                .lock()
+                .unwrap()
+                .get(&account_id)
+                .map(|s| s.smtp_checker())
+                .ok_or_else(|| anyhow!("This account isn't signed in: sign in first, then set its outgoing server."))?;
+            checker.check(host, *port).await.map_err(|e| anyhow!("Couldn't use {host}:{port}: {e:#}"))?;
+        } else {
+            let account = self.account(account_id)?;
+            if smtp::default_for(&account.imap_host).is_none() {
+                bail!("There's no usual outgoing server for {}: enter one.", account.imap_host);
+            }
+        }
+        self.set_smtp_server(account_id, server.as_ref().map(|(h, p)| (h.trim(), *p)))
     }
 
     /// Send `account_id`'s mail through `server` (host, port), or with `None` through the default
@@ -2629,6 +2678,42 @@ mod vault_tests {
         assert_eq!(secret_name("a@example.com#graph"), "<account>#graph");
         assert_eq!(secret_name("#google-contacts:5"), "#google-contacts:5");
     }
+
+    #[test]
+    fn a_vault_known_to_exist_is_never_taken_for_none() {
+        use std::time::Duration;
+        let m = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<HashMap<_, _>>();
+        let some = || Ok(Some(m(&[("a@example.com", "pw")])));
+        // Never saved here: no item means none yet.
+        assert_eq!(vault_waited(false, Duration::ZERO, || Ok(None)).unwrap(), None);
+        // Saved before (the marker): no item means the keychain isn't answering (locked at
+        // login), an error, so nothing is saved over it.
+        let e = vault_waited(true, Duration::ZERO, || Ok(None)).unwrap_err();
+        assert!(e.to_string().contains("locked"), "{e}");
+        assert!(vault_waited(true, Duration::ZERO, || Err(anyhow!("no answer"))).is_err());
+        assert_eq!(vault_waited(true, Duration::ZERO, some).unwrap(), some().unwrap());
+        // A keychain unlocked a moment after the app starts: waited for.
+        let mut reads = 0;
+        let got = vault_waited(true, Duration::from_secs(5), || {
+            reads += 1;
+            if reads < 3 { Ok(None) } else { some() }
+        });
+        assert_eq!(got.unwrap(), some().unwrap());
+        assert_eq!(reads, 3);
+    }
+
+    #[test]
+    fn the_marker_is_made_once_the_vault_is_read_or_saved() {
+        let dir = std::env::temp_dir().join(format!("mail-core-vault-marker-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join(VAULT_MARKER);
+        let _ = std::fs::remove_file(&marker);
+        let mut v = Vault { cache: None, marker: marker.clone(), waited: true };
+        assert!(!marker.exists());
+        v.mark();
+        assert!(std::fs::read_to_string(&marker).unwrap().contains("locked"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]
@@ -2665,42 +2750,6 @@ mod local_draft_tests {
         }
         assert!(core.store.list_messages(drafts, 0, 10).unwrap().messages.is_empty());
         assert!(core.store.draft(a).unwrap().is_none() && core.store.draft(b).unwrap().is_none());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_vault_known_to_exist_is_never_taken_for_none() {
-        use std::time::Duration;
-        let m = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<HashMap<_, _>>();
-        let some = || Ok(Some(m(&[("a@example.com", "pw")])));
-        // Never saved here: no item means none yet.
-        assert_eq!(vault_waited(false, Duration::ZERO, || Ok(None)).unwrap(), None);
-        // Saved before (the marker): no item means the keychain isn't answering (locked at
-        // login), an error, so nothing is saved over it.
-        let e = vault_waited(true, Duration::ZERO, || Ok(None)).unwrap_err();
-        assert!(e.to_string().contains("locked"), "{e}");
-        assert!(vault_waited(true, Duration::ZERO, || Err(anyhow!("no answer"))).is_err());
-        assert_eq!(vault_waited(true, Duration::ZERO, some).unwrap(), some().unwrap());
-        // A keychain unlocked a moment after the app starts: waited for.
-        let mut reads = 0;
-        let got = vault_waited(true, Duration::from_secs(5), || {
-            reads += 1;
-            if reads < 3 { Ok(None) } else { some() }
-        });
-        assert_eq!(got.unwrap(), some().unwrap());
-        assert_eq!(reads, 3);
-    }
-
-    #[test]
-    fn the_marker_is_made_once_the_vault_is_read_or_saved() {
-        let dir = std::env::temp_dir().join(format!("mail-core-vault-marker-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let marker = dir.join(VAULT_MARKER);
-        let _ = std::fs::remove_file(&marker);
-        let mut v = Vault { cache: None, marker: marker.clone(), waited: true };
-        assert!(!marker.exists());
-        v.mark();
-        assert!(std::fs::read_to_string(&marker).unwrap().contains("locked"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

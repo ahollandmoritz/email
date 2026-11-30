@@ -335,6 +335,18 @@ pub struct PartRequest {
 }
 
 /// Handle to a running account sync.
+/// An account's sign-in, to try an outgoing server with (`AccountSync::smtp_checker`).
+pub struct SmtpChecker(Arc<Shared>);
+
+impl SmtpChecker {
+    /// Whether `host`:`port` takes this account's mail (connects and signs in; sends nothing).
+    pub async fn check(&self, host: &str, port: u16) -> Result<()> {
+        let credentials = self.0.credentials().await?;
+        let cfg = crate::smtp::SmtpConfig { host: host.to_string(), port, user: self.0.server.user.clone(), credentials };
+        crate::smtp::check(&cfg).await
+    }
+}
+
 pub struct AccountSync {
     shared: Arc<Shared>,
     focus_tx: watch::Sender<Option<i64>>,
@@ -346,6 +358,11 @@ impl AccountSync {
     /// Exports this account's mail (see `export`), using its sync's connections.
     pub fn exporter(&self) -> export::Exporter {
         export::Exporter(self.shared.clone())
+    }
+
+    /// Tries outgoing servers with this account's sign-in (its password, or a current token).
+    pub fn smtp_checker(&self) -> SmtpChecker {
+        SmtpChecker(self.shared.clone())
     }
 
     pub fn start(
@@ -1553,7 +1570,7 @@ async fn send_one(shared: &Shared, mailer: &mut Option<(crate::smtp::Mailer, Opt
     };
     let m = match mailer_for(shared, mailer).await {
         Ok(Some(m)) => m.clone(),
-        Ok(None) => return fail("No outgoing (SMTP) server is set for this account.".into()),
+        Ok(None) => return fail("No outgoing (SMTP) server is set for this account: set one in Settings › Accounts › Connection.".into()),
         Err(e) if e.is::<crate::oauth::SignInNeeded>() => return fail(format!("{e:#}")),
         Err(e) => {
             // Couldn't renew the sign-in (offline?): try again later, like a failed send.

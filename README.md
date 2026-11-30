@@ -59,7 +59,8 @@ Accounts › **+ Add account**.
   (**Advanced › Go to …**). A build of your own needs an OAuth client of your own
   ([setup](docs/GOOGLE.md)).
 - **Any other provider:** your address and password. The servers are found for you; if not,
-  enter them under **Advanced**.
+  enter them under **Advanced** (the incoming IMAP server and the outgoing SMTP server). The
+  outgoing server can also be changed later in Settings › Accounts › Connection.
 
 Passwords and sign-ins are kept in your system's keychain. The first sync downloads your
 mail in the background; you can read and write while it runs.

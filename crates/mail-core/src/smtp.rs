@@ -49,6 +49,79 @@ impl std::fmt::Display for SendError {
 }
 
 const TIMEOUT: Duration = Duration::from_secs(60);
+/// A server being tried (`check`): one that doesn't answer in this long won't do.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Connect, set up TLS and sign in, then leave: whether mail can go out through `cfg` (nothing
+/// is sent). The error says what the server answered.
+pub async fn check(cfg: &SmtpConfig) -> anyhow::Result<()> {
+    crate::imap::ensure_crypto_provider();
+    let t = transport_with(cfg, CHECK_TIMEOUT).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let run = async {
+        match t.test_connection().await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(anyhow::anyhow!("The server closed the connection.")),
+            Err(e) => Err(anyhow::anyhow!("{}", readable(&e))),
+        }
+    };
+    tokio::time::timeout(CHECK_TIMEOUT + Duration::from_secs(5), run)
+        .await
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("The server didn't answer.")))
+}
+
+/// What an SMTP error says, in words: a turned-down sign-in, else lettre's own.
+fn readable(e: &lettre::transport::smtp::Error) -> String {
+    let text = e.to_string();
+    if e.is_permanent() && (text.contains("535") || text.to_ascii_lowercase().contains("auth")) {
+        format!("The server turned down the sign-in ({text}).")
+    } else {
+        text
+    }
+}
+
+/// Where a server without a known submission server (`default_for`) probably takes mail, best
+/// guesses first: the IMAP server itself (one host for both is common on a server of one's
+/// own), then `smtp.` and `mail.` on its domain and on the address's, each on 465 (TLS) then
+/// 587 (STARTTLS).
+pub fn candidates(imap_host: &str, email: &str) -> Vec<(String, u16)> {
+    let imap = imap_host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let mut hosts = vec![imap.clone()];
+    let mut on = |domain: &str| {
+        if domain.contains('.') {
+            hosts.push(format!("smtp.{domain}"));
+            hosts.push(format!("mail.{domain}"));
+        }
+    };
+    if let Some(rest) = imap.strip_prefix("imap.").or_else(|| imap.strip_prefix("mail.")) {
+        on(rest);
+    }
+    if let Some(domain) = email.trim().rsplit_once('@').map(|(_, d)| d.to_ascii_lowercase()) {
+        on(&domain);
+    }
+    let mut seen = std::collections::HashSet::new();
+    hosts.retain(|h| !h.is_empty() && seen.insert(h.clone()));
+    hosts.into_iter().flat_map(|h| [(h.clone(), 465), (h, 587)]).collect()
+}
+
+/// The first of `candidates` (in their order) that takes a sign-in with `user` and
+/// `credentials`; they're all tried at once, so this takes as long as the slowest answer.
+pub async fn discover(candidates: &[(String, u16)], user: &str, credentials: &Credentials) -> Option<(String, u16)> {
+    let tries = candidates.iter().map(|(host, port)| {
+        let cfg = SmtpConfig { host: host.clone(), port: *port, user: user.to_string(), credentials: credentials.clone() };
+        async move { check(&cfg).await }
+    });
+    let results = futures::future::join_all(tries).await;
+    for ((host, port), r) in candidates.iter().zip(&results) {
+        match r {
+            Ok(()) => {
+                tracing::info!(port, "outgoing server found");
+                return Some((host.clone(), *port));
+            }
+            Err(e) => tracing::debug!(port, "outgoing server candidate: {e:#}"),
+        }
+    }
+    None
+}
 
 /// Send an already-built message to `recipients` (the envelope: To, Cc and Bcc).
 pub async fn send(cfg: &SmtpConfig, from: &str, recipients: &[String], raw: &[u8]) -> Result<(), SendError> {
@@ -92,6 +165,10 @@ impl Mailer {
 }
 
 fn transport(cfg: &SmtpConfig) -> Result<AsyncSmtpTransport<Tokio1Executor>, SendError> {
+    transport_with(cfg, TIMEOUT)
+}
+
+fn transport_with(cfg: &SmtpConfig, timeout: Duration) -> Result<AsyncSmtpTransport<Tokio1Executor>, SendError> {
     let builder = if cfg.port == 465 {
         AsyncSmtpTransport::<Tokio1Executor>::relay(&cfg.host)
     } else {
@@ -107,5 +184,35 @@ fn transport(cfg: &SmtpConfig) -> Result<AsyncSmtpTransport<Tokio1Executor>, Sen
     // Greet as [127.0.0.1], not this computer's name: servers write the greeting into the
     // Received header every recipient sees.
     let hello = lettre::transport::smtp::extension::ClientId::Ipv4(std::net::Ipv4Addr::LOCALHOST);
-    Ok(builder.port(cfg.port).hello_name(hello).credentials(credentials).authentication(mechanisms).timeout(Some(TIMEOUT)).build())
+    Ok(builder.port(cfg.port).hello_name(hello).credentials(credentials).authentication(mechanisms).timeout(Some(timeout)).build())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidates_for_a_server_of_ones_own() {
+        let c = |imap: &str, email: &str| candidates(imap, email).into_iter().map(|(h, p)| format!("{h}:{p}")).collect::<Vec<_>>();
+        assert_eq!(
+            c("mail.example.com", "ann@example.com"),
+            ["mail.example.com:465", "mail.example.com:587", "smtp.example.com:465", "smtp.example.com:587"]
+        );
+        assert_eq!(
+            c("IMAP.Example.org.", "ann@example.net"),
+            [
+                "imap.example.org:465",
+                "imap.example.org:587",
+                "smtp.example.org:465",
+                "smtp.example.org:587",
+                "mail.example.org:465",
+                "mail.example.org:587",
+                "smtp.example.net:465",
+                "smtp.example.net:587",
+                "mail.example.net:465",
+                "mail.example.net:587",
+            ]
+        );
+        assert_eq!(c("box.example.com", "ann@example.com")[..2], ["box.example.com:465", "box.example.com:587"]);
+    }
 }

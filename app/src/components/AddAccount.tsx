@@ -17,6 +17,8 @@ export function AddAccountForm(props: { onAdded: (a: Account) => void; onCancel?
   const [displayName, setDisplayName] = createSignal('');
   const [host, setHost] = createSignal('');
   const [port, setPort] = createSignal('');
+  const [smtpHost, setSmtpHost] = createSignal('');
+  const [smtpPort, setSmtpPort] = createSignal('');
   const [advanced, setAdvanced] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
@@ -63,17 +65,20 @@ export function AddAccountForm(props: { onAdded: (a: Account) => void; onCancel?
   const browser = () => microsoft() || google();
   onMount(() => void reloadGoogleStatus());
 
-  const portNum = () => {
-    const p = port().trim();
+  const asPort = (v: string) => {
+    const p = v.trim();
     if (!p) return null;
     const n = Number(p);
     return Number.isInteger(n) && n > 0 && n < 65536 ? n : NaN;
   };
+  const portNum = () => asPort(port());
+  const smtpPortNum = () => asPort(smtpPort());
   const canSubmit = () =>
     !busy() &&
     email().includes('@') &&
     (microsoft() || (google() ? hasClient() : password().length > 0)) &&
-    !Number.isNaN(portNum());
+    !Number.isNaN(portNum()) &&
+    !Number.isNaN(smtpPortNum());
 
   async function submit(e: Event) {
     e.preventDefault();
@@ -95,6 +100,8 @@ export function AddAccountForm(props: { onAdded: (a: Account) => void; onCancel?
         displayName: displayName().trim() || null,
         imapHost: host().trim() || null,
         imapPort: portNum(),
+        smtpHost: smtpHost().trim() || null,
+        smtpPort: smtpPortNum(),
       });
       props.onAdded(acc);
     } catch (err) {
@@ -213,6 +220,31 @@ export function AddAccountForm(props: { onAdded: (a: Account) => void; onCancel?
             />
           </label>
         </div>
+        <div class="field-row">
+          <label class="field grow">
+            <span class="field-label">SMTP host</span>
+            <input
+              type="text"
+              placeholder="smtp.example.com"
+              autocapitalize="off"
+              spellcheck={false}
+              value={smtpHost()}
+              onInput={(e) => setSmtpHost(e.currentTarget.value)}
+            />
+          </label>
+          <label class="field port">
+            <span class="field-label">Port</span>
+            <input
+              type="text"
+              inputmode="numeric"
+              placeholder="465"
+              value={smtpPort()}
+              classList={{ invalid: Number.isNaN(smtpPortNum()) }}
+              onInput={(e) => setSmtpPort(e.currentTarget.value)}
+            />
+          </label>
+        </div>
+        <div class="field-hint">Left empty, the usual ones are tried. 465: SSL/TLS · other ports: STARTTLS.</div>
       </Show>
 
       <Show when={error()}>

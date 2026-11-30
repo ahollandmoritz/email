@@ -414,6 +414,8 @@ pub struct AccountDetails {
     pub smtp_port: Option<u16>,
     /// The SMTP server is the default derived from the IMAP server, not one set for the account.
     pub smtp_default: bool,
+    /// The outgoing server that goes with its IMAP server ("smtp.gmail.com:465"), if there's one.
+    pub smtp_usual: Option<String>,
     /// Whole messages are downloaded, attachments included, for offline use.
     pub keep_attachments: bool,
 }

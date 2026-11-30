@@ -576,6 +576,124 @@ function Choice(props: { checked: boolean; onChange: (on: boolean) => void; labe
   );
 }
 
+/** Where the account's mail goes out (Settings › Accounts › Connection): shown, changed in place
+ *  once a test sign-in works (nothing is sent), or back to the usual one for its IMAP server.
+ *  Not set (a server of one's own where none was found): open to fill in. */
+function SmtpField(props: { d: AccountDetails; onMessage: (m: { text: string; error?: boolean } | null) => void }) {
+  const [server, setServer] = createSignal({ host: props.d.smtpHost, port: props.d.smtpPort, usual: props.d.smtpDefault });
+  const [editing, setEditing] = createSignal(!props.d.smtpHost);
+  const [host, setHost] = createSignal(props.d.smtpHost ?? '');
+  const [port, setPort] = createSignal(String(props.d.smtpPort ?? 465));
+  const [busy, setBusy] = createSignal(false);
+  const portNum = () => {
+    const n = Number(port().trim());
+    return Number.isInteger(n) && n > 0 && n < 65536 ? n : NaN;
+  };
+  const save = async (e: Event) => {
+    e.preventDefault();
+    const h = host().trim();
+    if (!h || Number.isNaN(portNum()) || busy()) return;
+    setBusy(true);
+    props.onMessage(null);
+    try {
+      await api.changeSmtpServer(props.d.id, h, portNum());
+      setServer({ host: h, port: portNum(), usual: false });
+      setEditing(false);
+      props.onMessage({ text: `Mail goes out through ${h}:${portNum()}.` });
+    } catch (err) {
+      props.onMessage({ text: errorMessage(err), error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const useUsual = async () => {
+    const usual = props.d.smtpUsual;
+    if (!usual || busy()) return;
+    setBusy(true);
+    props.onMessage(null);
+    try {
+      await api.changeSmtpServer(props.d.id, null, null);
+      const [h, p] = usual.split(':');
+      setServer({ host: h ?? usual, port: Number(p) || 465, usual: true });
+      setHost(h ?? '');
+      setPort(p ?? '465');
+      props.onMessage({ text: `Mail goes out through ${usual} again.` });
+    } catch (err) {
+      props.onMessage({ text: errorMessage(err), error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const cancel = () => {
+    setEditing(false);
+    setHost(server().host ?? '');
+    setPort(String(server().port ?? 465));
+    props.onMessage(null);
+  };
+  return (
+    <Field label="Outgoing (SMTP)">
+      <Show
+        when={editing()}
+        fallback={
+          <span class="st-signin">
+            {server().host}:{server().port}
+            <span class="dot-sep">·</span>
+            <button class="link-btn" onClick={() => (setEditing(true), props.onMessage(null))}>
+              Change…
+            </button>
+            <Show when={!server().usual && props.d.smtpUsual}>
+              <span class="dot-sep">·</span>
+              <button class="link-btn" disabled={busy()} onClick={() => void useUsual()}>
+                Use the usual one
+              </button>
+            </Show>
+          </span>
+        }
+      >
+        <form class="st-smtp" onSubmit={save}>
+          <span class="st-pw">
+            <input
+              class="st-input st-smtp-host"
+              type="text"
+              placeholder="smtp.example.com"
+              aria-label="Outgoing server"
+              autocapitalize="off"
+              spellcheck={false}
+              value={host()}
+              ref={(el) => server().host && queueMicrotask(() => el.focus())}
+              onInput={(e) => setHost(e.currentTarget.value)}
+            />
+            <input
+              class="st-input st-smtp-port"
+              type="text"
+              inputmode="numeric"
+              placeholder="465"
+              aria-label="Port"
+              classList={{ invalid: Number.isNaN(portNum()) }}
+              value={port()}
+              onInput={(e) => setPort(e.currentTarget.value)}
+            />
+            {/* (Both labels take the same room: the button doesn't change size while testing.) */}
+            <button class="btn primary st-smtp-save" type="submit" disabled={!host().trim() || Number.isNaN(portNum()) || busy()}>
+              <span classList={{ hide: busy() }}>Test and save</span>
+              <span classList={{ hide: !busy() }}>Testing…</span>
+            </button>
+            <Show when={server().host}>
+              <button class="btn secondary" type="button" disabled={busy()} onClick={cancel}>
+                Cancel
+              </button>
+            </Show>
+          </span>
+          <span class="st-smtp-note">
+            <Show when={!server().host}>Not set: no outgoing server was found for {props.d.imapHost}. </Show>
+            465: SSL/TLS · other ports: STARTTLS. Tested by signing in; nothing is sent.
+          </span>
+        </form>
+      </Show>
+    </Field>
+  );
+}
+
 function Field(props: { label: string; class?: string; children: JSX.Element }) {
   return (
     <div class={props.class ? `st-field ${props.class}` : 'st-field'}>
@@ -717,11 +835,7 @@ function AccountPage(props: { d: AccountDetails }) {
             <Field label="Incoming (IMAP)">
               {props.d.imapHost}:{props.d.imapPort}
             </Field>
-            <Field label="Outgoing (SMTP)">
-              <Show when={props.d.smtpHost} fallback={<span class="st-muted">not set</span>}>
-                {props.d.smtpHost}:{props.d.smtpPort}
-              </Show>
-            </Field>
+            <SmtpField d={props.d} onMessage={setMsg} />
             <Show when={account()?.auth !== 'password' ? account() : undefined}>
               {(a) => (
                 <Field label="Sign-in">

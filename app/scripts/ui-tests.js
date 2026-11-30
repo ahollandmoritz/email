@@ -1741,6 +1741,54 @@ describe('accounts', () => {
     }
   });
 
+  test('the outgoing server: changed once a test sign-in works, back to the usual one; asked for when none was found', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      const john = await accountCard(page, 'john.doe@example.com', 'Connection');
+      const field = john.locator('.st-field', { has: page.locator('.st-field-label', { hasText: 'Outgoing (SMTP)' }) });
+      const msg = john.locator('.st-acct-msg');
+      assert.match(await field.textContent(), /smtp\.gmail\.com:465/);
+      assert.equal(await field.getByRole('button', { name: 'Use the usual one' }).count(), 0, 'it is the usual one');
+      // Changed: tried first; one that turns the sign-in down isn't kept, and says why.
+      await field.getByRole('button', { name: 'Change…' }).click();
+      const host = field.locator('input[aria-label="Outgoing server"]');
+      const save = field.getByRole('button', { name: /Test and save/ });
+      const box = await save.boundingBox();
+      await host.fill('smtp.wrong.example.com');
+      await field.locator('input[aria-label="Port"]').fill('587');
+      assert.match(await field.locator('.st-smtp-note').textContent(), /465: SSL\/TLS · other ports: STARTTLS/);
+      await save.click();
+      await msg.filter({ hasText: 'turned down the sign-in' }).waitFor();
+      assert.deepEqual(await save.boundingBox(), box, 'the button kept its size while testing');
+      assert.equal(await host.count(), 1, 'still open to fix');
+      await host.fill('smtp.example.com');
+      await save.click();
+      await msg.filter({ hasText: 'Mail goes out through smtp.example.com:587.' }).waitFor();
+      assert.match(await field.textContent(), /smtp\.example\.com:587/);
+      // Back to the usual one.
+      await field.getByRole('button', { name: 'Use the usual one' }).click();
+      await msg.filter({ hasText: 'again' }).waitFor();
+      assert.match(await field.textContent(), /smtp\.gmail\.com:465/);
+      assert.equal(await field.getByRole('button', { name: 'Use the usual one' }).count(), 0);
+      // A server of one's own where none of the usual ones took the sign-in: asked for.
+      await page.getByRole('button', { name: '+ Add account' }).click();
+      await page.fill('input[placeholder="you@example.com"]', 'ann@nosmtp.example');
+      await page.locator('input[type="password"]').first().fill('pw');
+      await page.getByRole('button', { name: 'Add Account' }).click();
+      await page.waitForSelector('.sidebar .account-name:has-text("ann@nosmtp.example")', { timeout: 15000 });
+      await page.keyboard.press('ControlOrMeta+,');
+      const ann = await accountCard(page, 'ann@nosmtp.example', 'Connection');
+      const annField = ann.locator('.st-field', { has: page.locator('.st-field-label', { hasText: 'Outgoing (SMTP)' }) });
+      await annField.locator('input[aria-label="Outgoing server"]').waitFor();
+      assert.match(await annField.locator('.st-smtp-note').textContent(), /^Not set: no outgoing server was found/);
+      assert.equal(await annField.getByRole('button', { name: 'Cancel' }).count(), 0, 'nothing to go back to');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('with the app\'s own Google client, a Gmail account signs in with Google without asking for one', async () => {
     const { page, errors, close } = await open({
       threaded: false,

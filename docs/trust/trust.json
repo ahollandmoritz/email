@@ -91,7 +91,7 @@
     "connections": [
       {
         "id": "connections.mail-servers",
-        "claim": "Email connects to the mail servers you set up, to read mail (IMAP) and send it (SMTP), over verified TLS. It greets SMTP servers as [127.0.0.1], not by your computer's name, which servers would copy into the Received header every recipient sees.",
+        "claim": "Email connects to the mail servers you set up, to read mail (IMAP) and send it (SMTP), over verified TLS. It greets SMTP servers as [127.0.0.1], not by your computer's name, which servers would copy into the Received header every recipient sees. When you add an account on a server it doesn't know the outgoing server for, and you don't enter one, it tries the usual names on your own domains (the IMAP server itself, then smtp. and mail. on its domain and on your address's) and signs in to each to find the one that takes your mail; nothing is sent. A server you enter in Settings is tried the same way before it's kept.",
         "level": "declared",
         "destination": "the user's IMAP and SMTP servers",
         "operator": "user",
@@ -132,10 +132,22 @@
             "kind": "code",
             "path": "crates/mail-core/src/smtp.rs",
             "symbol": "hello_name"
+          },
+          {
+            "kind": "code",
+            "path": "crates/mail-core/src/smtp.rs",
+            "symbol": "candidates",
+            "note": "the names tried, all on the account's own domains"
+          },
+          {
+            "kind": "code",
+            "path": "crates/mail-core/src/smtp.rs",
+            "symbol": "check",
+            "note": "connect, TLS, sign in, leave: nothing sent"
           }
         ],
-        "verify": "Read connect_inner and tls_config: the connection is wrapped in TLS before anything is sent, and certificates are verified. Read smtp::transport.",
-        "refuted_if": "A plaintext IMAP or SMTP path, certificate checks turned off, or a connection to a server the user didn't configure."
+        "verify": "Read connect_inner and tls_config: the connection is wrapped in TLS before anything is sent, and certificates are verified. Read smtp::transport, smtp::candidates and where discover is called (add_account, only without an entered or known server).",
+        "refuted_if": "A plaintext IMAP or SMTP path, certificate checks turned off, or a connection to a server the user didn't configure, other than the outgoing-server tries on the account's own domains when it's added."
       },
       {
         "id": "connections.server-discovery",

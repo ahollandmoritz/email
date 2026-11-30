@@ -155,6 +155,9 @@ async fn app(s: &Servers, user: &str) -> App {
             display_name: None,
             imap_host: Some(s.imap.0.clone()),
             imap_port: Some(s.imap.1),
+            // (Set below, as the test server has it.)
+            smtp_host: None,
+            smtp_port: None,
         })
         .await
         .expect("adding the account");

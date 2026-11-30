@@ -120,7 +120,7 @@ interface SyncStatus {
 | name | args | returns |
 |---|---|---|
 | `list_accounts` | – | `Account[]` — in the user's order (`set_account_order`), then oldest first |
-| `add_account` | `{ email, password, displayName?, imapHost?, imapPort? }` | `Account` (throws string on auth failure) |
+| `add_account` | `{ email, password, displayName?, imapHost?, imapPort?, smtpHost?, smtpPort? }` | `Account` (throws string on auth failure, or when an entered outgoing server doesn't take the sign-in; with none entered for an unknown server, the usual ones are tried) |
 | `list_folders` | `{ accountId }` | `Folder[]` |
 | `open_folder` | `{ folderId }` | `void` — tells sync engine to prioritise this folder |
 | `list_messages` | `{ folderId, offset, limit, sort, filter? }` | `{ total: number, messages: MessageSummary[] }` in `sort`'s order (`'received'`: newest first; `'from'` / `'to'`: by sender / first recipient as shown, case-folded, A to Z, nobody last, newest first within each; `'size'`: largest first). `filter` (`ListFilter`: `read` false = unread only / true = read only, `flagged`, `attachments`; every set one must hold; `keep`: a message id shown regardless) narrows it — `list_threads`, `list_groups`, `index_of`, `locate_message` and `next_unread` take the same one (`keep` a conversation id there when threaded), so positions agree with the rows |
@@ -184,6 +184,7 @@ interface SyncStatus {
 | `set_account_nickname` | `{ accountId, nickname }` | `void` — the account's nickname, how the app names it (`Account.nickname`); null or empty: none (its address). Apart from `displayName`, the name its mail is sent under |
 | `set_account_mark` | `{ accountId, letter, color }` | `void` — the account's marker: one letter, a palette colour name; `null` = automatic |
 | `update_password` | `{ accountId, password }` | `void` — verifies with the server (throws a readable string if rejected), saves to the keychain, restarts sync |
+| `change_smtp_server` | `{ accountId, host: string \| null, port: number \| null }` | `void` — signs in to `host`:`port` with the account's credentials (nothing sent), then keeps it and restarts sync; `host: null` puts back the usual one for its IMAP server. Throws what the server answered |
 | `set_allow_remote` | `{ id, allow }` | `void` — remembers the "Load images" choice per message |
 | `message_in_folder` | `{ id, folderId }` | `boolean` — whether message `id` is (still) in folder `folderId`; `folderId: null` = whether it still exists anywhere in its account. Used to drop a selection that was archived/deleted elsewhere |
 | `set_read` | `{ id, read }` | `void` — updates locally at once (emits `messages-changed` + `folders-changed`), then syncs `\Seen` to the server |

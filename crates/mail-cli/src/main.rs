@@ -423,7 +423,7 @@ async fn main() -> Result<()> {
 
             let t0 = Instant::now();
             let account = core
-                .add_account(NewAccount { email, password, display_name: None, imap_host: host, imap_port: port })
+                .add_account(NewAccount { email, password, display_name: None, imap_host: host, imap_port: port, smtp_host: None, smtp_port: None })
                 .await?;
             println!("strategy={strategy} chunk={chunk} provider={:?} data={}", account.provider, dir.display());
             println!("{:>8.2}s  connected + authenticated", t0.elapsed().as_secs_f64());
