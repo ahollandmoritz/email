@@ -1188,7 +1188,7 @@ describe('search', () => {
     }
   });
 
-  test('words in the text find mail; Search in and body: limit it', async () => {
+  test('words in the text find mail; Match in and body: limit it', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
       const count = async (q) => {
@@ -1202,26 +1202,42 @@ describe('search', () => {
       assert.ok(subjects.every((s) => !/package/i.test(s)), `none by its subject: ${subjects.join(' | ')}`);
       assert.ok((await count('body:package')) > 0, 'body: finds it');
       assert.equal(await count('subject:package'), 0, 'not in a subject');
-      // Search in: a fixed list, everything to begin with; without the text, not found (the
+      // Match in: a box for each, all ticked to begin with; without the text, not found (the
       // choice is kept, so it's put back).
       await count('package');
-      const searchIn = page.locator('.search-in');
-      assert.equal(await searchIn.textContent(), 'Everything', 'everything by default');
-      const pick = async (label) => {
-        await searchIn.click();
-        await page.locator('.ctx-menu .vm-item', { hasText: new RegExp(`^${label}$`) }).click();
-        await page.waitForTimeout(400);
-      };
-      await searchIn.click();
-      assert.equal(await page.locator('.ctx-menu .vm-item[aria-checked="true"]').textContent(), 'Subject, sender, recipients, text and attachments');
-      assert.equal(await page.locator('.ctx-menu .vm-item').count(), 8);
-      await page.keyboard.press('Escape');
-      await pick('Subject, sender and recipients');
+      const matchIn = page.locator('.search-in');
+      assert.equal(await matchIn.textContent(), 'Everything', 'everything by default');
+      assert.equal(await page.locator('.search-fields-label').textContent(), 'Match in');
+      const box = await matchIn.boundingBox();
+      await matchIn.click();
+      const menu = page.locator('.match-menu');
+      const item = (label) => menu.locator('.vm-item', { hasText: new RegExp(`^${label}$`) });
+      const ticked = () => menu.locator('.vm-item[aria-checked="true"]').allTextContents();
+      assert.deepEqual(await ticked(), ['Everything', 'Subject', 'Sender', 'Recipients', 'Text', 'Attachments']);
+      // Ticking stays in the list: the text and the attachments off, then one more off.
+      await item('Text').click();
+      await item('Attachments').click();
+      await page.waitForTimeout(400);
       assert.equal(await page.locator('.search-layer .row').count(), 0, 'without the text: not found');
-      assert.equal(await searchIn.textContent(), 'Subject, sender and recipients');
-      await pick('Text');
+      assert.equal(await matchIn.textContent(), 'Subject, Sender, Recipients');
+      assert.deepEqual(await matchIn.boundingBox(), box, 'the button keeps its size and place');
+      // ⌥/Alt-click: only that one. The last one can't go.
+      await item('Text').click({ modifiers: ['Alt'] });
+      await page.waitForTimeout(400);
+      assert.deepEqual(await ticked(), ['Text']);
       assert.ok((await page.locator('.search-layer .row').count()) > 0, 'the text only: found');
-      await pick('Subject, sender, recipients, text and attachments');
+      await item('Text').click();
+      assert.deepEqual(await ticked(), ['Text'], 'never none');
+      // Kept: open again after a reload, the same.
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'detached' });
+      await page.reload();
+      await page.fill('.search-field input', 'package');
+      await page.locator('.search-in').waitFor();
+      assert.equal(await page.locator('.search-in').textContent(), 'Text');
+      await page.locator('.search-in').click();
+      await item('Everything').click();
+      assert.equal(await page.locator('.search-in').textContent(), 'Everything');
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -1281,11 +1297,11 @@ describe('search', () => {
       await page.fill('.search-field input', 'package');
       await page.locator('.search-in').waitFor();
       assert.equal(await page.locator('.search-in').textContent(), 'Everything');
-      // One of the list's, chosen with the chips: kept.
-      await page.evaluate(() => localStorage.setItem('ui.searchFields', JSON.stringify(['subject'])));
+      // Any other choice made with the chips: kept as it was.
+      await page.evaluate(() => localStorage.setItem('ui.searchFields', JSON.stringify(['body', 'subject'])));
       await page.reload();
       await page.fill('.search-field input', 'package');
-      assert.equal(await page.locator('.search-in').textContent(), 'Subject');
+      assert.equal(await page.locator('.search-in').textContent(), 'Subject, Text');
       assert.deepEqual(errors, []);
     } finally {
       await close();

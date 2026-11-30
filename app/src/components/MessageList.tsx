@@ -33,10 +33,6 @@ import {
   searchActive,
   searchQuery,
   searchScope,
-  searchFields,
-  setSearchFields,
-  searchFieldSet,
-  SEARCH_FIELD_SETS,
   setSearchQuery,
   setSearchScope,
   selectedMessageId,
@@ -61,9 +57,10 @@ import {
   multiPicked,
 } from '../state';
 import { platform } from '../lib/platform';
-import { ChevronIcon, ClockIcon, ForwardIcon, PaperclipIcon, ReplyIcon, StarFilledIcon, TrashIcon } from './Icons';
+import { ClockIcon, ForwardIcon, PaperclipIcon, ReplyIcon, StarFilledIcon, TrashIcon } from './Icons';
 import { confirmDialog } from './Actions';
 import { openContextMenu } from './ContextMenu';
+import { MatchIn } from './MatchIn';
 import { openSource } from './SourceView';
 
 /** A clock among the row's markers while a snooze is waiting to go off (its time on hover). */
@@ -1053,32 +1050,7 @@ export function MessageList(props: {
         {(sp) => (
           <header class="list-head search-head" data-tauri-drag-region={DRAG}>
             <div class="search-head-row" data-tauri-drag-region={DRAG}>
-              <div class="search-fields" data-tauri-drag-region={DRAG}>
-                <span class="search-fields-label" data-tauri-drag-region={DRAG}>Search in</span>
-                <button
-                  class="search-in"
-                  aria-haspopup="menu"
-                  title={`Plain words are looked for in: ${(searchFieldSet(searchFields())?.label ?? '').toLowerCase()}`}
-                  onClick={(e) => {
-                    const r = e.currentTarget.getBoundingClientRect();
-                    openContextMenu(
-                      new MouseEvent('click', { clientX: r.left, clientY: r.bottom + 4 }),
-                      SEARCH_FIELD_SETS.map((s) => ({
-                        label: s.label,
-                        checked: searchFieldSet(searchFields())?.label === s.label,
-                        run: () => setSearchFields(s.fields),
-                      })),
-                      e.currentTarget,
-                    );
-                  }}
-                >
-                  <span class="search-in-label">{(() => {
-                    const s = searchFieldSet(searchFields());
-                    return s?.short ?? s?.label ?? 'Everything';
-                  })()}</span>
-                  <ChevronIcon size={11} class="icon search-in-chev" />
-                </button>
-              </div>
+              <MatchIn />
               <div class="segmented" role="radiogroup" aria-label="Search scope">
                 <button
                   role="radio"

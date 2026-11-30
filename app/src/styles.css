@@ -1996,6 +1996,9 @@ body.resizing iframe {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  /* Its width fixed: what's ticked never moves what's beside it (a long list ends in …). */
+  flex: none;
+  width: 140px;
   min-width: 0;
   height: 22px;
   padding: 0 6px 0 8px;
@@ -2009,6 +2012,9 @@ body.resizing iframe {
   background: var(--bg-hover);
 }
 .search-in-label {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3818,6 +3824,23 @@ html.macos .app.rail-mode .search-bar {
   opacity: 0.35;
   cursor: default;
   background: none;
+}
+
+/* "Match in": a box each, any of them ticked together */
+.match-menu .vm-item {
+  gap: 8px;
+}
+.match-menu .vm-check {
+  border: 1.5px solid var(--text-3);
+  border-radius: 3px;
+  color: var(--on-accent);
+}
+.match-menu .vm-check.on {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.match-menu .vm-item:hover .vm-check {
+  border-color: var(--on-accent);
 }
 
 /* tag menu */

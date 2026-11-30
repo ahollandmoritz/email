@@ -172,29 +172,28 @@ const [searchScope, setSearchScopeSig] = createSignal<SearchScope>(
   loadPref<SearchScope>('ui.searchScope', 'all') === 'folder' ? 'folder' : 'all',
 );
 export const ALL_SEARCH_FIELDS: SearchField[] = ['sender', 'recipients', 'subject', 'body', 'attachments'];
-/** What the search can look through: a fixed list, everything first. */
-/** `short`: on the button, where the whole label doesn't fit. */
-export const SEARCH_FIELD_SETS: { label: string; short?: string; fields: SearchField[] }[] = [
-  { label: 'Subject, sender, recipients, text and attachments', short: 'Everything', fields: ALL_SEARCH_FIELDS },
-  { label: 'Subject, sender, recipients and text', short: 'All but attachments', fields: ['sender', 'recipients', 'subject', 'body'] },
-  { label: 'Subject, sender and recipients', fields: ['sender', 'recipients', 'subject'] },
-  { label: 'Subject', fields: ['subject'] },
-  { label: 'Text', fields: ['body'] },
-  { label: 'Attachments', fields: ['attachments'] },
-  { label: 'Sender', fields: ['sender'] },
-  { label: 'Recipients', fields: ['recipients'] },
+/** What plain words can be looked for in, in the order "Match in" lists them. */
+export const SEARCH_FIELDS: { field: SearchField; label: string }[] = [
+  { field: 'subject', label: 'Subject' },
+  { field: 'sender', label: 'Sender' },
+  { field: 'recipients', label: 'Recipients' },
+  { field: 'body', label: 'Text' },
+  { field: 'attachments', label: 'Attachments' },
 ];
-const sameFields = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((f) => b.includes(f));
-/** The set `fields` is, if it's one of the list's. */
-export const searchFieldSet = (fields: readonly SearchField[]) => SEARCH_FIELD_SETS.find((s) => sameFields(s.fields, fields));
+/** The fields among `v` (a saved choice), none twice; null when none are. */
+const fieldsOf = (v: unknown): SearchField[] | null => {
+  if (!Array.isArray(v)) return null;
+  const fields = ALL_SEARCH_FIELDS.filter((f) => v.includes(f));
+  return fields.length ? fields : null;
+};
 function loadFields(): SearchField[] {
-  const v = loadPref<unknown>('ui.searchIn', null);
-  if (Array.isArray(v)) return searchFieldSet(v as SearchField[])?.fields ?? ALL_SEARCH_FIELDS;
-  // Chosen with the chips (before the list): the same set if it's one of the list's, but every
-  // field there was then on means everything (the attachments too).
-  const old = loadPref<unknown>('ui.searchFields', null);
-  if (!Array.isArray(old) || ['sender', 'recipients', 'subject'].every((f) => old.includes(f))) return ALL_SEARCH_FIELDS;
-  return searchFieldSet(old as SearchField[])?.fields ?? ALL_SEARCH_FIELDS;
+  const v = fieldsOf(loadPref<unknown>('ui.searchIn', null));
+  if (v) return v;
+  // Chosen with the chips (before the drop-down list): as it was, but every field there was
+  // then on means everything (the attachments too).
+  const old = fieldsOf(loadPref<unknown>('ui.searchFields', null));
+  if (!old || ['sender', 'recipients', 'subject'].every((f) => old.includes(f as SearchField))) return ALL_SEARCH_FIELDS;
+  return old;
 }
 const [searchFields, setSearchFieldsSig] = createSignal<SearchField[]>(loadFields());
 export { searchQuery, searchScope, searchFields };
@@ -203,10 +202,17 @@ export { searchQuery, searchScope, searchFields };
 export const searchFieldsArg = (): SearchField[] | null =>
   searchFields().length === ALL_SEARCH_FIELDS.length ? null : searchFields();
 
-/** Search in one of `SEARCH_FIELD_SETS`. */
+/** Match plain words in `fields` (never none). */
 export function setSearchFields(fields: SearchField[]): void {
-  setSearchFieldsSig(fields);
-  savePref('ui.searchIn', fields);
+  const next = ALL_SEARCH_FIELDS.filter((f) => fields.includes(f));
+  if (!next.length) return;
+  setSearchFieldsSig(next);
+  savePref('ui.searchIn', next);
+}
+/** One field on or off (the last one stays on); `only`: just that one. */
+export function toggleSearchField(f: SearchField, only = false): void {
+  const cur = searchFields();
+  setSearchFields(only ? [f] : cur.includes(f) ? cur.filter((x) => x !== f) : [...cur, f]);
 }
 export const searchActive = () => searchQuery().trim() !== '';
 

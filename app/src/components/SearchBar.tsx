@@ -89,7 +89,7 @@ function SearchHelp(props: { anchor: HTMLElement; onPick: (q: string) => void; o
           </For>
         </div>
         <p class="sh-note">Words match prefixes as you type (inv → invoice).</p>
-        <p class="sh-note">"Search in" limits plain words: to the subject, sender, recipients, text (of messages downloaded to this computer) or attachments, or some of them together; All folders / the folder name sets the scope.</p>
+        <p class="sh-note">"Match in" limits plain words: to the subject, sender, recipients, text (of messages downloaded to this computer) or attachments, any of them together; All folders / the folder name sets the scope.</p>
         <p class="sh-note">
           {attachmentSearch()
             ? 'Attachments: their names, and the text in PDFs and text files on this computer.'
