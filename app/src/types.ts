@@ -159,6 +159,9 @@ export interface MessageDetail {
   remoteAllowed: boolean;
   /** The sender's own domain, for "Everyone at …" (null for gmail.com and the like). */
   senderDomain?: string | null;
+  /** The account's server checks senders and nothing vouched for this one: "Always load…"
+   *  rules don't apply to it. */
+  senderUnverified?: boolean;
   tags: string[];
 }
 

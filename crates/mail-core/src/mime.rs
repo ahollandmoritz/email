@@ -408,13 +408,14 @@ pub fn render(id: i64, raw: &[u8], date: i64) -> Option<MessageDetail> {
         sender_domain,
         sender_verified,
         auth_server,
+        sender_unverified: false,
         tags: Vec::new(),
     })
 }
 
 /// Whether the topmost Authentication-Results vouches for the From address's domain (its
-/// registrable part), shared mail services included: DMARC passed for it, or DKIM for a
-/// signature by it. Only the topmost counts, the one the user's own server added on arrival
+/// registrable part), shared mail services included: DMARC passed for it, DKIM for a signature
+/// by it, or SPF for an envelope sender there (aligned SPF, which DMARC counts too). Only the topmost counts, the one the user's own server added on arrival
 /// where it adds one: the ones below it could have been written by the sender. It's believed
 /// only where the account's server is known to write one (`Core::from_believed`).
 pub fn sender_vouched(msg: &mail_parser::Message, from_addr: &str) -> bool {
@@ -454,8 +455,11 @@ fn without_comments(text: &str) -> String {
     plain
 }
 
-/// Whether an Authentication-Results value (RFC 8601) has a DMARC or DKIM pass for `domain`
-/// (or one of its subdomains).
+/// Whether an Authentication-Results value (RFC 8601) has a DMARC, DKIM or SPF pass for `domain`
+/// (or one of its subdomains). SPF counts as DMARC counts it: only for the envelope sender
+/// (`smtp.mailfrom`), not the server's HELO name, and only when that's at the From domain. A
+/// domain that hasn't set up its own DKIM signing (Google Workspace signs for it with a stand-in
+/// domain then) is vouched for this way.
 fn auth_results_vouch(results: &str, domain: &str) -> bool {
     let plain = without_comments(results);
     let ours = |v: &str| {
@@ -463,8 +467,10 @@ fn auth_results_vouch(results: &str, domain: &str) -> bool {
         let host = v.rsplit_once('@').map_or(v, |(_, d)| d);
         crate::icons::registrable_domain(&format!("x@{host}")).as_deref() == Some(domain)
     };
-    // The first part names the server that checked; the results follow.
-    plain.split(';').skip(1).any(|result| {
+    // The first part names the server that checked, and the results follow; Microsoft names
+    // none, so its first part is a result.
+    let named = plain.split(';').next().and_then(|p| p.split_whitespace().next()).is_some_and(|w| !w.contains('='));
+    plain.split(';').skip(usize::from(named)).any(|result| {
         let mut words = result.split_whitespace();
         let Some((method, outcome)) = words.next().and_then(|w| w.split_once('=')) else {
             return false;
@@ -477,6 +483,7 @@ fn auth_results_vouch(results: &str, domain: &str) -> bool {
         match method.to_ascii_lowercase().as_str() {
             "dmarc" => prop("header.from").is_some_and(ours),
             "dkim" => prop("header.d").or_else(|| prop("header.i")).is_some_and(ours),
+            "spf" => prop("smtp.mailfrom").is_some_and(ours),
             _ => false,
         }
     })
@@ -926,12 +933,23 @@ pub(crate) mod tests {
         // DKIM by the domain itself (Microsoft's wording, no spaces after ;).
         let outlook = "Authentication-Results: spf=fail smtp.mailfrom=x.example; dkim=pass (signature was verified) header.d=example.com;dmarc=none action=none header.from=mail.example.com;\r\n";
         assert_eq!(domain(&msg(outlook)).as_deref(), Some("example.com"));
+        // SPF for an envelope sender at the From domain (Google Workspace's stand-in DKIM
+        // signature, with no DMARC record), or only its domain (Microsoft's wording).
+        let workspace = "Authentication-Results: mx.google.com;\r\n       dkim=pass header.i=@example-com.20260707.gappssmtp.com header.s=20230601;\r\n       spf=pass (google.com: domain of ann@mail.example.com designates 192.0.2.1 as permitted sender) smtp.mailfrom=ann@mail.example.com\r\n";
+        assert_eq!(domain(&msg(workspace)).as_deref(), Some("example.com"));
+        assert_eq!(domain(&msg("Authentication-Results: spf=pass (sender IP is 192.0.2.1) smtp.mailfrom=example.com; dkim=none\r\n")).as_deref(), Some("example.com"));
         // Passes only for someone else's domain, a look-alike, or failed: nothing vouches.
         for bad in [
             "Authentication-Results: mx.example.net; dkim=pass header.d=sendgrid.example; dmarc=fail header.from=mail.example.com\r\n",
             "Authentication-Results: mx.example.net; dmarc=pass header.from=xexample.com\r\n",
             "Authentication-Results: mx.example.net; dkim=fail header.d=example.com\r\n",
             "Authentication-Results: mx.example.net (dmarc=pass header.from=example.com); spf=pass\r\n",
+            // SPF for another envelope domain, by the HELO name only, softfail, or named only in
+            // a comment.
+            "Authentication-Results: mx.example.net; spf=pass smtp.mailfrom=bounce@other.example\r\n",
+            "Authentication-Results: mx.example.net; spf=pass smtp.helo=mail.example.com\r\n",
+            "Authentication-Results: mx.example.net; spf=softfail smtp.mailfrom=ann@mail.example.com\r\n",
+            "Authentication-Results: mx.example.net; spf=pass (smtp.mailfrom=ann@mail.example.com) smtp.mailfrom=x@other.example\r\n",
             "",
         ] {
             assert_eq!(domain(&msg(bad)), None, "{bad}");

@@ -363,6 +363,9 @@ pub struct MessageDetail {
     /// Who wrote the topmost Authentication-Results (`mime::auth_server`); the app's own use.
     #[serde(skip)]
     pub auth_server: Option<String>,
+    /// The account's server checks senders and nothing vouched for this one
+    /// (`Core::from_believed`): "Always load…" rules don't apply to it, and the reader says so.
+    pub sender_unverified: bool,
     pub tags: Vec<String>,
 }
 

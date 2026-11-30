@@ -946,7 +946,7 @@
       },
       {
         "id": "untrusted-input.message-frame",
-        "claim": "A message is shown in a sandboxed frame whose content policy allows no scripts; links open in your browser, never in Email.",
+        "claim": "A message is shown in a sandboxed frame whose content policy allows no scripts; links open in your browser, never in Email. So is the original in a reply answered inline, each of its parts in a frame of its own, where a click answers instead of following a link.",
         "level": "declared",
         "evidence": [
           {
@@ -965,6 +965,11 @@
             "path": "app/src-tauri/src/lib.rs",
             "symbol": "is_app_url",
             "note": "navigation outside the app goes to the browser"
+          },
+          {
+            "kind": "code",
+            "path": "app/src/components/QuoteBlock.tsx",
+            "note": "a quoted part's frame: buildSrcdoc, made once; clicks inside it are taken (preventDefault)"
           }
         ],
         "verify": "Read the sandbox flags, the content policy, and the window's navigation and new-window handlers. No test covers this; it needs checking in each web view.",
@@ -972,7 +977,7 @@
       },
       {
         "id": "untrusted-input.remote-content",
-        "claim": "Remote content is blocked by default. A rule to always load pictures believes a message's From address as far as the account's server checks it. Gmail and Microsoft add their own Authentication-Results header to every message, and other servers can sign theirs with their own name; where the topmost header is one of these, a rule counts only when it confirms the message came from the sender's domain (DMARC, or DKIM signed by it). Elsewhere the header could be the sender's own, so a rule trusts the From address. Rules for everyone at a domain are off unless the user turns them on, and never cover shared mail services such as gmail.com.",
+        "claim": "Remote content is blocked by default. A rule to always load pictures believes a message's From address as far as the account's server checks it. Gmail and Microsoft add their own Authentication-Results header to every message, and other servers can sign theirs with their own name; where the topmost header is one of these, a rule counts only when it confirms the message came from the sender's domain (DMARC, DKIM signed by it, or SPF for an envelope sender there), and the reader says when it doesn't. Elsewhere the header could be the sender's own, so a rule trusts the From address. Rules for everyone at a domain are off unless the user turns them on, and never cover shared mail services such as gmail.com.",
         "level": "tested",
         "evidence": [
           {
@@ -1014,6 +1019,11 @@
             "kind": "test",
             "path": "crates/mail-core/src/store.rs",
             "symbol": "images_always_from_a_sender"
+          },
+          {
+            "kind": "test",
+            "path": "app/scripts/ui-tests.js",
+            "symbol": "a sender nothing vouched for: rules don't apply, and the banner says so"
           }
         ],
         "verify": "Read get_message and allow_remote_from_domain: when from_believed requires the header's confirmation, how sender_verified and sender_domain reach allow_remote, and that domain rules need the setting.",
@@ -1142,7 +1152,7 @@
     "permissions": [
       {
         "id": "permissions.system",
-        "claim": "Email uses the network, the system keychain, notifications (on by default, showing the sender and subject unless turned off; Settings › Notifications or General › Privacy), files you choose (open, save, export), and being the default mail app (if you ask; the Linux package registers it for mailto: links at install). It asks for your password to install .rpm updates as root (pkexec). Release builds include the web view's Developer Tools. It doesn't use the camera, microphone, location, the system's contacts, or running at login.",
+        "claim": "Email uses the network, the system keychain, notifications (on by default, showing the sender and subject unless turned off; Settings › Notifications or General › Privacy), files you choose (open, save, export), the clipboard (copying, and reading text when you paste as plain text), starting at login (only if you turn it on, Settings › General), and being the default mail app (if you ask; the Linux package registers it for mailto: links at install). It asks for your password to install .rpm updates as root (pkexec). Release builds include the web view's Developer Tools. It doesn't use the camera, microphone, location or the system's contacts.",
         "level": "declared",
         "evidence": [
           {
@@ -1156,7 +1166,7 @@
           {
             "kind": "config",
             "path": "app/src-tauri/Cargo.toml",
-            "note": "plugins: dialog, opener, deep-link, single-instance, updater; notify-rust"
+            "note": "plugins: autostart, clipboard-manager, deep-link, dialog, opener, single-instance, updater; notify-rust"
           },
           {
             "kind": "config",
@@ -1229,7 +1239,7 @@
       },
       {
         "id": "weaknesses.forged-senders",
-        "claim": "Where the account's server doesn't check senders in a way Email can rely on, 'always load pictures from this sender' trusts the From address as written, which a sender can forge; so does a rule for everyone at a domain, when the user has turned those on.",
+        "claim": "Where the account's server doesn't check senders in a way Email can rely on, 'always load pictures from this sender' trusts the From address as written, which a sender can forge; so does a rule for everyone at a domain, when the user has turned those on. Where the server does check, an SPF pass for the sender's own domain counts, as DMARC counts it; if that domain lets a shared sending service send for it, another customer of that service could pass that check.",
         "level": "declared",
         "evidence": [
           {
@@ -1241,6 +1251,11 @@
             "kind": "code",
             "path": "crates/mail-core/src/store.rs",
             "symbol": "allow_remote"
+          },
+          {
+            "kind": "code",
+            "path": "crates/mail-core/src/mime.rs",
+            "symbol": "auth_results_vouch"
           }
         ],
         "verify": "Read the evidence.",

@@ -5,7 +5,7 @@ import { fmtNum, smartDate } from '../lib/format';
 import { hint, MOD } from '../lib/shortcuts';
 import { ArchiveIcon, CloseIcon, ForwardIcon, MoveIcon, ReadIcon, TrashIcon } from './Icons';
 import { platform } from '../lib/platform';
-import { advancePastRemoved, registerSenderSelectAll } from '../lib/actions';
+import { advancePastRemoved, registerSenderSelectAll, UNDO_WINDOW_MS } from '../lib/actions';
 import { forwardAsAttachments } from '../lib/compose';
 import { hideToast, showToast } from './Toast';
 import { cardFor, loadCards } from '../lib/addressBook';
@@ -35,6 +35,8 @@ export function SenderPane() {
   /** The one clicked last (for ⇧-click ranges). */
   let anchor: number | null = null;
   let who: Who | null = null;
+  /** The message whose sender is being looked up (followed), until that lookup is in. */
+  let following: { messageId: number } | null = null;
   let seq = 0;
 
   /** The message the pane follows: the one open, or the conversation's newest. */
@@ -46,6 +48,7 @@ export function SenderPane() {
     try {
       const p = await api.senderMessages(from, 0, limit);
       if (my !== seq) return;
+      if (from === following) following = null;
       const same = !!p && !!who && p.accountId === who.accountId && p.addr.toLowerCase() === who.addr.toLowerCase();
       batch(() => {
         setError(null);
@@ -77,17 +80,24 @@ export function SenderPane() {
     on(source, (id) => {
       clearTimeout(follow);
       if (id == null) return;
-      follow = setTimeout(() => void load({ messageId: id }, PAGE, true), 120);
+      follow = setTimeout(() => {
+        following = { messageId: id };
+        void load(following, PAGE, true);
+      }, 120);
     }),
   );
   onCleanup(() => clearTimeout(follow));
 
   // Mail changed (arrived, deleted, read here or elsewhere): look again, keeping what's ticked.
+  // While a new message's sender is still being looked up (the overview moved on after a
+  // delete, say), that one: the sender shown is on its way out, and looking again for it would
+  // come in last and put it back.
   let again: ReturnType<typeof setTimeout> | undefined;
   const un = events.onMessagesChanged(() => {
     clearTimeout(again);
     again = setTimeout(() => {
-      if (who) void load(who, Math.max(PAGE, untrack(page)?.messages.length ?? 0), true);
+      const target = following ?? who;
+      if (target) void load(target, Math.max(PAGE, untrack(page)?.messages.length ?? 0), true);
     }, 300);
   });
   onCleanup(() => {
@@ -191,13 +201,18 @@ export function SenderPane() {
       // Finding the next one failing (the conversation changed meanwhile) doesn't stop the
       // delete: the reader just doesn't move on.
       if (action.kind === 'trash' || action.kind === 'archive' || action.kind === 'move') putBack = await advancePastRemoved(moving).catch(() => null);
-      for (const [folderId, ids] of byFolder) {
-        const res = await api.applyAction(action, ids, folderId);
+      // All at once: each can be undone only for a while after it's made (UNDO_WINDOW_MS), so
+      // the first mustn't wait on the others.
+      const started = Date.now();
+      const results = await Promise.all([...byFolder].map(([folderId, ids]) => api.applyAction(action, ids, folderId)));
+      for (const res of results) {
         if (res.opId != null) {
           changed = true;
           if (res.undoable) ops.push(res.opId);
         }
       }
+      // Undo offered only while it can still work (less a moment for the click to get there).
+      const undoLeft = ops.length ? started + UNDO_WINDOW_MS - 300 - Date.now() : 0;
       setPicked(new Set<number>());
       if (action.kind === 'read') return;
       if (!changed) putBack?.();
@@ -209,7 +224,7 @@ export function SenderPane() {
             ? `Moved ${n === 1 ? '1 message' : `${fmtNum(n)} messages`} to ${label}` +
               (chosen.length > n ? ` (${fmtNum(chosen.length - n)} already there)` : '')
             : `${label} ${n === 1 ? '1 message' : `${fmtNum(n)} messages`}`,
-        action: ops.length
+        action: undoLeft >= 1000
           ? {
               label: 'Undo',
               run: () => {
@@ -221,7 +236,7 @@ export function SenderPane() {
               },
             }
           : undefined,
-        ms: 6000,
+        ms: undoLeft >= 1000 ? undoLeft : 5000,
       });
     } catch (e) {
       putBack?.();

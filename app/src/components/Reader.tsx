@@ -60,23 +60,37 @@ ${extraCss}
 /** Over blocked images: always load them, from this sender or from everyone at its domain
  *  (when the user turned such rules on, the core offers a domain: not gmail.com and the like,
  *  nor where the server checks senders and this one failed). A menu, so the banner stays one
- *  short line. */
-export function AlwaysLoad(props: { addr: string; domain: string | null; onPick: (who: 'sender' | 'domain') => void }) {
+ *  short line. Where nothing vouched for the sender (`unverified`), rules wouldn't apply: it
+ *  says so instead. */
+export function AlwaysLoad(props: { addr: string; domain: string | null; unverified?: boolean; onPick: (who: 'sender' | 'domain') => void }) {
+  const at = () => props.addr.split('@').pop() ?? props.addr;
   return (
-    <Select
-      class="remote-always"
-      variant="link"
-      action
-      label="Always load images"
-      placeholder="Always load…"
-      heading="Always load images"
-      value={null}
-      options={[
-        { value: 'sender' as const, label: `From ${props.addr}` },
-        ...(props.domain && domainRules() ? [{ value: 'domain' as const, label: `From everyone at ${props.domain}` }] : []),
-      ]}
-      onChange={(who) => props.onPick(who)}
-    />
+    <Show
+      when={!props.unverified}
+      fallback={
+        <span
+          class="remote-unverified"
+          title={`Nothing shows this message really comes from ${at()}, so “Always load images” rules don’t apply to it. Load its images here if you trust it.`}
+        >
+          Sender not verified
+        </span>
+      }
+    >
+      <Select
+        class="remote-always"
+        variant="link"
+        action
+        label="Always load images"
+        placeholder="Always load…"
+        heading="Always load images"
+        value={null}
+        options={[
+          { value: 'sender' as const, label: `From ${props.addr}` },
+          ...(props.domain && domainRules() ? [{ value: 'domain' as const, label: `From everyone at ${props.domain}` }] : []),
+        ]}
+        onChange={(who) => props.onPick(who)}
+      />
+    </Show>
   );
 }
 
@@ -551,6 +565,7 @@ export function Reader(props: { ref?: (el: HTMLElement) => void }) {
                 <AlwaysLoad
                   addr={h().from.addr}
                   domain={ready()?.d.senderDomain ?? null}
+                  unverified={ready()?.d.senderUnverified}
                   onPick={(who) => {
                     const id = readerMessageId();
                     if (id == null) return;

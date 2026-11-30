@@ -81,6 +81,10 @@ function restore(s: Selection) {
 
 // ------------------------------------------------------------- run / undo
 
+/** How long a change can be undone after it's made: the core holds it back from the server this
+ *  long (mail-core's `UNDO_WINDOW_MS`). */
+export const UNDO_WINDOW_MS = 5000;
+
 const REMOVING = new Set<ActionKind>(['archive', 'trash', 'deleteForever', 'move', 'spam', 'notSpam']);
 
 function describe(a: Action, n: number, targetName?: string): string {
@@ -195,7 +199,7 @@ export async function runAction(action: Action, o: RunOpts): Promise<void> {
         kind: 'ok',
         text: describe(action, o.ids.length, target),
         action: { label: 'Undo', run: () => void undo(entry) },
-        ms: 5000,
+        ms: UNDO_WINDOW_MS,
       });
       lastUndo = entry;
     }

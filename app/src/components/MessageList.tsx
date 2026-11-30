@@ -61,7 +61,7 @@ import {
   multiPicked,
 } from '../state';
 import { platform } from '../lib/platform';
-import { ChevronIcon, ClockIcon, FlagIcon, ForwardIcon, PaperclipIcon, ReplyIcon, TrashIcon } from './Icons';
+import { ChevronIcon, ClockIcon, ForwardIcon, PaperclipIcon, ReplyIcon, StarFilledIcon, TrashIcon } from './Icons';
 import { confirmDialog } from './Actions';
 import { openContextMenu } from './ContextMenu';
 import { openSource } from './SourceView';
@@ -225,7 +225,7 @@ function RowContent(props: { m: MessageSummary; re?: RegExp | null; subjRe?: Reg
             <PaperclipIcon size={13} class="icon clip" />
           </Show>
           <Show when={props.m.flagged}>
-            <FlagIcon size={12} class="icon flag" />
+            <StarFilledIcon size={12} class="icon star" />
           </Show>
           <SnoozeMark until={props.m.snoozedUntil} />
         </span>
@@ -301,7 +301,7 @@ function ThreadRowContent(props: { t: ThreadSummary; me: { name: string; email: 
             <PaperclipIcon size={13} class="icon clip" />
           </Show>
           <Show when={props.t.flagged}>
-            <FlagIcon size={12} class="icon flag" />
+            <StarFilledIcon size={12} class="icon star" />
           </Show>
           <SnoozeMark until={props.t.snoozedUntil} />
         </span>

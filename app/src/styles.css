@@ -791,7 +791,7 @@ body.resizing iframe {
   gap: 4px;
   color: var(--rs-muted, var(--text-3));
 }
-.row-icons .flag {
+.row-icons .star {
   color: var(--flag);
 }
 .row-date {
@@ -1002,6 +1002,12 @@ body.resizing iframe {
 }
 .remote-banner .dot-sep {
   margin: 0;
+}
+/* Why "Always load…" isn't offered: plain text, its reason on hover. */
+.remote-unverified {
+  cursor: help;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
 }
 .link-btn {
   color: var(--accent);

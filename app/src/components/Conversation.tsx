@@ -205,6 +205,7 @@ function ExpandedCard(props: { m: MessageSummary; me: Me; folderTag?: string; ac
           <AlwaysLoad
             addr={props.m.fromAddr}
             domain={body.shown()?.d.senderDomain ?? null}
+            unverified={body.shown()?.d.senderUnverified}
             onPick={(who) => (who === 'domain' ? body.alwaysFromDomain() : body.alwaysFromSender())}
           />
         </div>

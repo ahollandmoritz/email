@@ -655,6 +655,15 @@ export function createMockBackend(): Backend {
     if (!d.includes('.') || /^(gmail|googlemail|outlook|hotmail|live|yahoo|icloud|me|hey)\.com$/.test(d)) return null;
     return d.split('.').slice(-2).join('.');
   };
+  /** Senders the (pretend) server couldn't vouch for, as the core's `from_believed`: for tests,
+   *  `mock.unverifiedSenders` in localStorage (a JSON list of addresses). */
+  const unverified = (addr: string): boolean => {
+    try {
+      return (JSON.parse(localStorage.getItem('mock.unverifiedSenders') ?? '[]') as string[]).includes(addr.toLowerCase());
+    } catch {
+      return false;
+    }
+  };
   /** Images always load from this address: it, or "@" its domain (or a parent of it). */
   const remoteFromSender = (addr: string): boolean => {
     const a = addr.toLowerCase();
@@ -1188,8 +1197,9 @@ export function createMockBackend(): Backend {
       text,
       attachments: (md?.attachments ?? []).map((a) => ({ ...a })),
       hasRemoteContent,
-      remoteAllowed: remoteAllowed.has(m.id) || remoteFromSender(m.fromAddr),
-      senderDomain: senderDomainOf(m.fromAddr),
+      remoteAllowed: remoteAllowed.has(m.id) || (!unverified(m.fromAddr) && remoteFromSender(m.fromAddr)),
+      senderDomain: unverified(m.fromAddr) ? null : senderDomainOf(m.fromAddr),
+      senderUnverified: unverified(m.fromAddr),
     };
   }
 

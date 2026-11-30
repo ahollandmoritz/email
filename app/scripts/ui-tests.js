@@ -574,6 +574,22 @@ describe('compose', () => {
 });
 
 describe('reader', () => {
+  test('a starred message shows a star in the list', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const row = page.locator('.folder-layer .row').first();
+      await row.click();
+      assert.equal(await row.locator('.row-icons .star').count(), 0, 'not starred yet');
+      await page.locator('.reader [aria-label="Star"]').first().click();
+      await row.locator('.row-icons .star').waitFor();
+      await page.locator('.reader [aria-label="Unstar"]').first().click();
+      await row.locator('.row-icons .star').waitFor({ state: 'detached' });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('pointing at a link shows where it goes, and text that pretends to be another site is called out', async () => {
     const { page, errors, close } = await open({ threaded: false, query: '&picture' });
     try {
@@ -1533,7 +1549,8 @@ describe('accounts', () => {
       await line.getByRole('button', { name: 'Compact…' }).click();
       await ask.waitFor();
       const go = ask.locator('.btn.primary');
-      await page.waitForTimeout(300); // the dialog's entrance done
+      // The dialog's entrance done (the animations that end finished, however long that takes).
+      await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished)));
       const box = await go.boundingBox();
       await ask.getByRole('button', { name: 'Compact now' }).click();
       // Running: says so, counts the time; nothing closes it, nothing moves.
@@ -2399,6 +2416,7 @@ describe('sender pane', () => {
       await page.waitForFunction(() => document.querySelectorAll('.sp-row.on').length > 1);
       await page.locator('.sender-pane [aria-label="Move to folder"]').click();
       await page.locator('.move-picker .mp-filter').fill('Receipts');
+      await page.locator('.move-picker .mp-row', { hasText: 'Receipts' }).first().waitFor();
       await page.keyboard.press('Enter');
       // All of the sender's mail is picked (not only the rows shown); those already in Receipts
       // stay as they are and aren't counted.
@@ -2408,17 +2426,26 @@ describe('sender pane', () => {
       const moved = Number((await toast.textContent()).match(/Moved ([\d,]+)/)[1].replace(/,/g, ''));
       assert.ok(moved > 0 && moved < total, `moved ${moved} of ${total}: the ones in Receipts already left out`);
       assert.match(await toast.textContent(), new RegExp(`\\(${(total - moved).toLocaleString('en-US')} already there\\)`), 'and it says how many');
-      await page.waitForFunction(() => [...document.querySelectorAll('.sp-row .sp-folder')].every((e) => e.textContent === 'Receipts'));
-      // One Undo puts them all back where they were.
+      // One Undo puts them all back where they were (at once: it's offered only while the
+      // moves can still be undone).
       await page.locator('.toast button', { hasText: 'Undo' }).click();
       await page.waitForFunction((was) => {
         const rows = [...document.querySelectorAll('.sp-row')].filter((r) => r.dataset.id in was);
         return rows.length > 0 && rows.every((r) => r.querySelector('.sp-folder')?.textContent === was[r.dataset.id]);
       }, wasIn);
       // One that's in Receipts already: nothing to move, and it says so.
-      await page.locator('.sp-row', { has: page.locator('.sp-folder', { hasText: /^Receipts$/ }) }).first().click();
+      // (One that was there before the move: others may still say Receipts until the pane has
+      // looked again after the Undo.)
+      const wasReceipts = Object.keys(wasIn).find((id) => wasIn[id] === 'Receipts');
+      assert.ok(wasReceipts, 'one in Receipts before');
+      const inReceipts = page.locator(`.sp-row[data-id="${wasReceipts}"]`);
+      const subject = (await inReceipts.locator('.sp-subject').textContent()).trim();
+      await inReceipts.click();
+      // It opens in the reader (and its folder is the one it was in).
+      await hasText(page.locator('.reader h1'), subject, 'the one clicked is open');
       await page.locator('.sender-pane [aria-label="Move to folder"]').click();
       await page.locator('.move-picker .mp-filter').fill('Receipts');
+      await page.locator('.move-picker .mp-row', { hasText: 'Receipts' }).first().waitFor();
       await page.keyboard.press('Enter');
       await page.locator('.toast', { hasText: 'Already in Receipts' }).waitFor();
       assert.deepEqual(errors, []);
@@ -2573,6 +2600,38 @@ describe('images', () => {
       await page.locator('.reader .remote-banner').waitFor({ state: 'detached' });
       assert.equal(await quoteAllows('r'), true, 'reply');
       assert.equal(await quoteAllows('f'), true, 'forward');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test("a sender nothing vouched for: rules don't apply, and the banner says so", async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const first = async () => {
+        await page.fill('.search-field input', 'from:lumengoods');
+        await page.waitForSelector('.search-layer .row');
+        await page.waitForTimeout(400);
+        await page.locator('.search-layer .row').first().click();
+      };
+      // A rule for the sender, made while it was believed.
+      await first();
+      const banner = page.locator('.reader .remote-banner');
+      await choose(banner.locator('.sel.remote-always'), 'From news@lumengoods.com');
+      await banner.waitFor({ state: 'detached' });
+      // Now the server can't vouch for it: images blocked again, no menu, the reason on hover.
+      await page.evaluate(() => localStorage.setItem('mock.unverifiedSenders', JSON.stringify(['news@lumengoods.com'])));
+      await page.reload();
+      await first();
+      await banner.waitFor();
+      assert.equal(await banner.locator('.sel.remote-always').count(), 0, 'no Always load…');
+      const note = banner.locator('.remote-unverified');
+      assert.equal((await note.textContent()).trim(), 'Sender not verified');
+      assert.match(await note.getAttribute('title'), /really comes from lumengoods\.com, so “Always load images” rules don’t apply/);
+      // This message's own Load images still works.
+      await banner.getByRole('button', { name: 'Load images' }).click();
+      await banner.waitFor({ state: 'detached' });
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -3070,7 +3129,7 @@ describe('sender pictures', () => {
       const pictureOf = async (who) => {
         await page.fill('.search-field input', who);
         const img = page.locator('.search-layer .row', { hasText: who }).first().locator('.row-avatar img');
-        await img.waitFor({ timeout: 3000 });
+        await img.waitFor();
         const src = await img.getAttribute('src');
         return /fill="(#[0-9a-f]{6})"/.exec(Buffer.from(src.split(',')[1], 'base64').toString())?.[1];
       };
@@ -3984,6 +4043,15 @@ describe('answering inline', () => {
     await w.locator('.qb iframe').first().waitFor();
     return { ...opened, w };
   }
+  /** `n` blocks in the editor, each frame's own document loaded (a new frame starts blank). */
+  const blocksIn = (w, n) =>
+    w.waitForFunction(
+      (n) => {
+        const fs = [...document.querySelectorAll('.cmp-editor .qb iframe')];
+        return fs.length === n && fs.every((f) => f.contentDocument?.URL === 'about:srcdoc' && f.contentDocument.readyState === 'complete' && f.contentDocument.body?.querySelector('[data-qb]'));
+      },
+      n,
+    );
   /** The message as it would go out (lib/compose.ts's own module, in the window). */
   const sent = (w) =>
     w.evaluate(async () => {
@@ -3997,7 +4065,7 @@ describe('answering inline', () => {
     try {
       const blocks = w.locator('.cmp-editor .qb');
       // Its rows: the header, the greeting, two stories, quick hits, the button, the footer.
-      assert.equal(await blocks.count(), 7);
+      await blocksIn(w, 7);
       assert.equal(await w.locator('.cmp-quote, .cmp-inline-btn').count(), 0, 'the quote is in the editor now');
       assert.match(await w.locator('.cmp-editor p', { hasText: 'wrote:' }).textContent(), /The Morning Brief <hello@morningbrief\.news> wrote:/);
       // Each shows as in the reader, in the original's styles: the card's background.
@@ -4041,7 +4109,7 @@ describe('answering inline', () => {
       await at(story, gap, false);
       const clickedAt = (await story.locator('iframe').boundingBox()).y + gap;
       await at(story, gap);
-      await w.waitForFunction(() => document.querySelectorAll('.cmp-editor .qb').length === 8);
+      await blocksIn(w, 8);
       await w.keyboard.type('On the markets: agreed.');
       // The line to write in opens where the click was, and stays there as the halves settle.
       await w.waitForTimeout(1200);
@@ -4063,7 +4131,7 @@ describe('answering inline', () => {
       });
       const whole = t[3];
       await at(text, lineGap);
-      await w.waitForFunction(() => document.querySelectorAll('.cmp-editor .qb').length === 9);
+      await blocksIn(w, 9);
       t = await texts();
       assert.ok(t[3].length > 10 && t[4].length > 10, t.join(' | '));
       assert.equal(`${t[3]} ${t[4]}`, whole);
@@ -4083,8 +4151,7 @@ describe('answering inline', () => {
       // Kept with the draft: opened again, the same parts and the answer.
       await w.waitForTimeout(1500);
       await w.reload();
-      await w.locator('.cmp-editor .qb iframe').first().waitFor();
-      assert.equal(await blocks.count(), 8);
+      await blocksIn(w, 8);
       assert.equal(await shape(), 'TQQTQTQQQQQ');
       assert.match(await blocks.nth(2).locator('iframe').evaluate((f) => f.contentDocument.body.innerHTML), /Markets/);
       assert.deepEqual(errors, []);

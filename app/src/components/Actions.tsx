@@ -23,7 +23,7 @@ export function placeNear(anchor: HTMLElement, w: number, h: number) {
   return { left, top: up ? Math.max(8, r.top - 6 - h) : r.bottom + 6, up };
 }
 
-/** Close on outside mousedown / scroll elsewhere / resize while mounted. */
+/** Close on outside mousedown / a scroll that moves the anchor / resize while mounted. */
 export function useDismiss(el: () => HTMLElement | undefined, anchor: HTMLElement, close: () => void, reposition: () => void) {
   onMount(() => {
     const onDown = (e: MouseEvent) => {
@@ -32,8 +32,13 @@ export function useDismiss(el: () => HTMLElement | undefined, anchor: HTMLElemen
       if ((t as Element).closest?.('.modal-backdrop')) return;
       close();
     };
+    // Only a scroll that carries the anchor away (the page, or a pane it's in): others (the
+    // reader going back to the top as a message opens, a list keeping its row in view) leave
+    // it where it was, and closing then would take the popup away from under the pointer.
     const onScroll = (e: Event) => {
-      if (!el()?.contains(e.target as Node)) close();
+      const t = e.target as Node;
+      if (el()?.contains(t)) return;
+      if (t === document || t.contains?.(anchor)) close();
     };
     // Clicks in an email body happen inside its iframe and never reach this document; the
     // window losing focus to the iframe (or another app) is the signal instead.

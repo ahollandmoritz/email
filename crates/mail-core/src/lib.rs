@@ -2110,6 +2110,7 @@ impl Core {
                     if !believed {
                         d.sender_domain = None;
                     }
+                    d.sender_unverified = !believed;
                     let domains = d.sender_domain.is_some() && self.store.domain_rules()?;
                     d.remote_allowed = self.store.allow_remote(id, domains, believed)?;
                     d.tags = self.store.message_tags(id)?;
