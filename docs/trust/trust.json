@@ -3,9 +3,8 @@
   "subject": {
     "name": "Email",
     "repository": "https://github.com/rickhall/email",
-    "commit": "a51e147 + uncommitted fixes",
-    "version": "0.1.183",
-    "date": "2026-11-24",
+    "commit": "5069dcc",
+    "date": "2026-11-29",
     "platforms": [
       "linux",
       "macos",
