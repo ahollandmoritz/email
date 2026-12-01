@@ -281,6 +281,12 @@ export const ClockIcon = (p: P) => (
   </Svg>
 );
 
+/** Search options: what a search looks through (a funnel, not View options' sliders). */
+export const FunnelIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M2.5 3.5h11l-4.25 5.25v3.5l-2.5 1.25V8.75z" />
+  </Svg>
+);
 export const SlidersIcon = (p: P) => (
   <Svg {...p}>
     <path d="M2.5 5h5.75M11.75 5h1.75M2.5 11h1.75M7.75 11h5.75" />

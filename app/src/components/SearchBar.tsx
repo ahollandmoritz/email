@@ -7,7 +7,7 @@ import { newMessage } from '../lib/compose';
 import { searchActive, searchQuery, setSearchQuery } from '../state';
 import { CloseIcon, ComposeIcon, HelpIcon, SearchIcon } from './Icons';
 import { DRAG } from '../lib/platform';
-import { SearchOptions } from './SearchOptions';
+import { SearchOptions, searchPlaceholder } from './SearchOptions';
 import { attachmentSearch } from '../lib/privacy';
 
 function isTypingTarget(t: EventTarget | null): boolean {
@@ -162,7 +162,7 @@ export function SearchBar() {
           spellcheck={false}
           autocomplete="off"
           autocapitalize="off"
-          placeholder="Search senders, recipients, subjects, text"
+          placeholder={searchPlaceholder()}
           aria-label="Search messages"
           value={searchQuery()}
           onInput={(e) => {

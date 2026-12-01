@@ -15,13 +15,13 @@ import {
 } from '../state';
 import { platform } from '../lib/platform';
 import { placeNear, useDismiss } from './Actions';
-import { CheckIcon, SlidersIcon } from './Icons';
+import { CheckIcon, FunnelIcon } from './Icons';
 
 // The search options, in one menu behind an icon after the search field: where to look (All
 // accounts, All folders, the current folder), what plain words are matched in (Match in: any
 // of them together; it stays open while ticking, ⌥/Alt-click ticks only that one, Everything
-// ticks them all or unticks them all). The icon turns the accent colour, with a dot, while
-// Match in narrows the search. (Unread, starred and with attachments only are View options › Show,
+// ticks them all or unticks them all). The funnel is accent-colored while Match in narrows
+// the search. (Unread, starred and with attachments only are View options › Show,
 // which the results' header has as a folder's does.)
 
 const MENU_W = 230;
@@ -30,9 +30,21 @@ const ALT = platform === 'macos' ? '⌥' : 'Alt';
 const multi = () => (accounts()?.length ?? 0) > 1;
 const scope = (): SearchScope => (searchScope() === 'accounts' && !multi() ? 'all' : searchScope());
 const folderName = () => folderById(selectedFolderId())?.displayName ?? 'This folder';
-const scopeLabel = () => (scope() === 'accounts' ? 'All accounts' : scope() === 'all' ? 'All folders' : folderName());
+export const scopeLabel = () => (scope() === 'accounts' ? 'All accounts' : scope() === 'all' ? 'All folders' : folderName());
 const allFields = () => searchFields().length === ALL_SEARCH_FIELDS.length;
-/** Anything other than the defaults: the button shows a dot. */
+/** What plain words are matched in: "Everything", the fields ticked ("Subject, Sender"), or
+ *  with most of them ticked, those that aren't ("All but Text"); "Nothing". */
+export const fieldsLabel = (): string => {
+  const on = SEARCH_FIELDS.filter((f) => searchFields().includes(f.field)).map((f) => f.label);
+  const off = SEARCH_FIELDS.filter((f) => !searchFields().includes(f.field)).map((f) => f.label);
+  if (!off.length) return 'Everything';
+  if (!on.length) return 'Nothing';
+  return on.length > off.length ? `All but ${off.join(', ')}` : on.join(', ');
+};
+/** The search field's placeholder: what a search will look through, before typing. */
+export const searchPlaceholder = () => `Search ${scope() === 'folder' ? folderName() : scopeLabel().toLowerCase()} · ${fieldsLabel().toLowerCase()}`;
+/** Match in narrows the search: the funnel is accent-colored (the line over the results and
+ *  the placeholder say how). */
 const narrowed = () => !allFields();
 
 export function SearchOptions() {
@@ -48,10 +60,7 @@ export function SearchOptions() {
         title={`Search options: ${scopeLabel()}${allFields() ? '' : ', some fields'}`}
         onClick={(e) => setAnchor(anchor() ? null : e.currentTarget)}
       >
-        <SlidersIcon />
-        <Show when={narrowed()}>
-          <span class="search-opts-dot" />
-        </Show>
+        <FunnelIcon />
       </button>
       <Show when={anchor()}>
         {(a) => (

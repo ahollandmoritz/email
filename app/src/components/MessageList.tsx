@@ -59,6 +59,7 @@ import { platform } from '../lib/platform';
 import { ClockIcon, ForwardIcon, PaperclipIcon, ReplyIcon, StarFilledIcon, TrashIcon } from './Icons';
 import { confirmDialog } from './Actions';
 import { openContextMenu } from './ContextMenu';
+import { fieldsLabel, scopeLabel } from './SearchOptions';
 import { openSource } from './SourceView';
 
 /** A clock among the row's markers while a snooze is waiting to go off (its time on hover). */
@@ -1093,6 +1094,15 @@ export function MessageList(props: {
           // As a folder's header, with the count where its name is (the query is in the search field).
           <header class="list-head search-head" data-tauri-drag-region={DRAG}>
             <div class="list-title" data-tauri-drag-region={DRAG}>
+              {/* What the search looks through, right under the field (set in Search options,
+                  the funnel beside it): always in sight while searching. */}
+              <div
+                class="list-sub search-scope"
+                data-tauri-drag-region={DRAG}
+                title={`${scopeLabel()} · Match in: ${fieldsLabel()} (change in Search options, the funnel beside the search field)`}
+              >
+                {scopeLabel()} · Match in: {fieldsLabel()}
+              </div>
               <h2 class="search-count" data-tauri-drag-region={DRAG}>
                 <span>
                   <Show when={model.state.total != null} fallback="Searching…">

@@ -1199,8 +1199,24 @@ describe('search', () => {
       assert.deepEqual(await pick('All folders'), ['All folders']);
       const one = await total();
       assert.equal(await page.locator('.search-layer .row .acct-dot').count(), 0, 'one account: no account markers');
+      // What it looks through is in sight: over the count, and in the empty field's placeholder.
+      const scope = () => page.locator('.search-scope').textContent();
+      assert.equal((await scope()).trim(), 'All folders · Match in: Everything');
       assert.deepEqual(await pick('All accounts'), ['All accounts']);
       const every = await total();
+      assert.equal((await scope()).trim(), 'All accounts · Match in: Everything');
+      const menu = await searchOptions(page);
+      await menu.getByRole('menuitemcheckbox', { name: 'Text' }).click();
+      await page.keyboard.press('Escape');
+      assert.equal((await scope()).trim(), 'All accounts · Match in: All but Text');
+      await page.fill('.search-field input', '');
+      assert.equal(await page.locator('.search-field input').getAttribute('placeholder'), 'Search all accounts · all but text');
+      await page.fill('.search-field input', 'Northwind');
+      await page.waitForSelector('.search-layer .row');
+      const menu2 = await searchOptions(page);
+      await menu2.getByRole('menuitemcheckbox', { name: 'Text' }).click();
+      await page.keyboard.press('Escape');
+      assert.equal(await total(), every, 'everything again');
       assert.ok(every > one, `more than one account's (${one} → ${every})`);
       // Each result shows its account and its folder.
       const marks = await page.locator('.search-layer .row .acct-dot').evaluateAll((els) => [...new Set(els.map((e) => e.getAttribute('aria-label')))]);

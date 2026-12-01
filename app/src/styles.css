@@ -1987,6 +1987,12 @@ body.resizing iframe {
 .list-title h2.search-count {
   white-space: nowrap;
 }
+/* What the search looks through, over the count: one line, cut with … in a narrow list. */
+.list-sub.search-scope {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .search-pending {
   visibility: hidden;
 }
@@ -4609,18 +4615,10 @@ html.macos .app.rail-mode .search-bar {
 .search-opts.menu-target {
   background: var(--bg-hover);
 }
-/* Match in or the attachments narrow the search: the icon in the accent colour, with a dot. */
+/* Match in narrows the search: the funnel in the accent colour (the words over the results say
+   how). */
 .search-opts.narrowed {
   color: var(--accent);
-}
-.search-opts-dot {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
 }
 .search-opts-menu .vm-check.radio {
   border-radius: 50%;
