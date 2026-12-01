@@ -27,6 +27,7 @@ import {
   saveAndClose,
   saveNow,
   send,
+  untouchedQuote,
   updateCompose,
   type ComposeState,
 } from '../lib/compose';
@@ -46,7 +47,7 @@ import { defaultSignature, loadSignatures, signatureById, sigs } from '../lib/si
 import { identities, identityById, loadIdentities } from '../lib/identities';
 import { AiPanel } from './AiPanel';
 import { Modal } from './Modal';
-import { QuoteBlock, blockId } from './QuoteBlock';
+import { QuoteBlock, blockId, quoteStart } from './QuoteBlock';
 import { splitQuote } from '../lib/quoteBlocks';
 
 /** The quoted original under the text: read-only, at the composer's margins. */
@@ -931,7 +932,6 @@ export function Composer() {
   const [editor, setEditor] = createSignal<Editor>();
   const [tick, setTick] = createSignal(0);
   const [linking, setLinking] = createSignal(false);
-  const [showQuote, setShowQuote] = createSignal(false);
   const [aiOpen, setAiOpen] = createSignal(false);
   const [dropping, setDropping] = createSignal(false);
   onMount(() => onFileDrop(setDropping, addFiles));
@@ -993,6 +993,8 @@ export function Composer() {
             const q = c().inlineQuote;
             if (q) updateCompose({ inlineQuote: { ...q, blocks: { ...q.blocks, ...blocks } } });
           },
+          attribution: () => c().inlineQuote?.attribution ?? null,
+          fold: () => void foldQuote(),
         }),
         // `# `, `## `, `### ` (⌥⌘1–3): headings, sized for a message, not a page.
         SizedHeading.configure({ levels: [1, 2, 3] }),
@@ -1104,6 +1106,8 @@ export function Composer() {
       !(e.target as Element).closest?.('.ai-panel') &&
       // an address field's Esc that closed its suggestions
       !(e.defaultPrevented && (e.target as Element).closest?.('.addr-field')) &&
+      // the editor's own (letting go of quote parts picked together)
+      !(e.defaultPrevented && (e.target as Element).closest?.('.cmp-editor')) &&
       !document.querySelector('.modal-backdrop')
     ) {
       e.preventDefault();
@@ -1154,9 +1158,10 @@ export function Composer() {
     updateCompose({ accountId, fromIdentity, signatureId: next?.id ?? null, signatureHtml: next?.html ?? null });
   };
 
-  /** Answer inline: the original moves into the editor, under what's written, as blocks to
-   *  answer between (lib/quoteBlocks.ts). For this draft, for good (not undone with ⌘Z). */
-  const answerInline = () => {
+  /** ••• under a reply: the original opens in the editor, under what's written, as blocks to
+   *  answer between (lib/quoteBlocks.ts). Left as it came, it's sent as the plain quote (see
+   *  `untouchedQuote`); ••• above it folds it again. Not undone with ⌘Z. */
+  const openQuote = () => {
     const ed = editor();
     const cur = c();
     if (!ed || !cur.quoteHtml) return;
@@ -1168,12 +1173,37 @@ export function Composer() {
     const ids = q.blocks.map(() => blockId());
     updateCompose({
       quoteHtml: null,
-      inlineQuote: { blocks: Object.fromEntries(ids.map((id, i) => [id, q.blocks[i]!])), css: q.css, source: cur.quoteHtml, attribution: q.attribution },
+      inlineQuote: { blocks: Object.fromEntries(ids.map((id, i) => [id, q.blocks[i]!])), css: q.css, source: cur.quoteHtml, attribution: q.attribution, ids },
     });
     const html = (q.attribution ? `<p>${q.attribution}</p>` : '') + ids.map((id) => `<blockquote data-quote-block="${id}"></blockquote>`).join('');
     ed.chain().setMeta('addToHistory', false).insertContentAt(ed.state.doc.content.size, html).run();
     // Back to the top, to write there or go down to a part to answer.
     ed.commands.focus('start');
+  };
+
+  /** ••• above the quote: fold it back under the message, as it came. Changed (answered in,
+   *  parts removed or cut), only after asking: what was written in it and after it goes. */
+  const foldQuote = async () => {
+    const ed = editor();
+    const q = c().inlineQuote;
+    if (!ed || !q) return;
+    const start = quoteStart(ed.state.doc, q.attribution);
+    if (start == null) return;
+    if (
+      untouchedQuote(ed.getHTML(), q) == null &&
+      !(await confirmDialog(
+        'Hide the quoted text again, as it came? What you wrote in it or under it is deleted, and the parts you left out come back.',
+        'Hide it',
+      ))
+    )
+      return;
+    const { state } = ed;
+    let tr = state.tr.setMeta('addToHistory', false);
+    // (The message must keep a line: all of it was the quote.)
+    tr = start === 0 ? tr.replaceWith(0, state.doc.content.size, state.schema.nodes.paragraph!.create()) : tr.delete(start, state.doc.content.size);
+    // Back to how it was before it opened: the quote in its own place, folded.
+    updateCompose({ quoteHtml: q.source, inlineQuote: null });
+    ed.view.dispatch(tr);
   };
 
   // Reply ⇄ Reply all: the recipients each would fill in, to switch between them.
@@ -1448,17 +1478,13 @@ export function Composer() {
                   content. A reply's can be answered inline. */}
               <Show when={c().mode !== 'forward'}>
                 <div class="cmp-quote-bar">
-                  <button class="cmp-inline-btn" title="Move the original into the message, to answer between its parts" onClick={answerInline}>
-                    Answer inline
+                  {/* Opens the quote in the message, to answer between its parts (or just to see it). */}
+                  <button class="quote-pill cmp-quote-pill" title="Show quoted text (and answer in it)" aria-label="Show quoted text" onClick={openQuote}>
+                    •••
                   </button>
-                  <Show when={!showQuote()}>
-                    <button class="quote-pill cmp-quote-pill" title="Show quoted text" aria-label="Show quoted text" onClick={() => setShowQuote(true)}>
-                      •••
-                    </button>
-                  </Show>
                 </div>
               </Show>
-              <Show when={c().mode === 'forward' || showQuote()}>
+              <Show when={c().mode === 'forward'}>
                 <div class="cmp-quote" aria-label={c().mode === 'forward' ? 'Forwarded message' : 'Quoted message'}>
                   {/* The original's remote pictures as the reader shows them: where they're allowed
                       (that message, its sender or domain), here too. */}

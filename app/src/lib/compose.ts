@@ -37,8 +37,9 @@ export interface ComposeState {
   quoteRemote?: boolean;
   /** answering inline (lib/quoteBlocks.ts): the original's blocks are in the editor, as
    *  placeholders; their HTML is here, by id, with the original's CSS. `source`: the quote as it
-   *  was (for the writing help). quoteHtml is null then. */
-  inlineQuote?: { blocks: Record<string, string>; css: string; source: string; attribution: string | null } | null;
+   *  was (for the writing help, and to fold it back). `ids`: its blocks as it came in, in
+   *  order (left as they are, it goes out as the plain quote). quoteHtml is null then. */
+  inlineQuote?: { blocks: Record<string, string>; css: string; source: string; attribution: string | null; ids?: string[] } | null;
   /** forward: the original's attachments still to send along */
   fwdAttachments: Attachment[];
   /** files attached from disk */
@@ -67,8 +68,9 @@ function request(c: ComposeState, draftId: number | null): SendRequest {
     bcc: c.bcc,
     subject: c.subject,
     // Top-posting: the new text and the signature, then the original. Answered inline: the
-    // text with the original's blocks put in, the signature under the last answer.
-    html: c.inlineQuote ? inlineHtml(c.html, c.signatureHtml, c.inlineQuote) : withSignature(c.html, c.signatureHtml) + (c.quoteHtml ?? ''),
+    // text with the original's blocks put in, the signature under the last answer. The quote
+    // opened but left as it came: as top-posting, the plain quote.
+    html: sentHtml(c),
     attachments: (c.files ?? []).map((f) => f.path),
     replyingTo: c.replyingTo,
     forwarding: c.forwarding,
@@ -79,6 +81,30 @@ function request(c: ComposeState, draftId: number | null): SendRequest {
     listed: !!c.edited,
     replaces: c.replaces ?? null,
   };
+}
+
+/** The message's HTML as it goes out. */
+export function sentHtml(c: ComposeState): string {
+  const q = c.inlineQuote;
+  if (!q) return withSignature(c.html, c.signatureHtml) + (c.quoteHtml ?? '');
+  const above = untouchedQuote(c.html, q);
+  return above != null ? withSignature(above, c.signatureHtml) + q.source : inlineHtml(c.html, c.signatureHtml, q);
+}
+
+const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The quote in the editor (opened with •••) left as it came in: its "On … wrote:" and its
+ *  blocks in order at the end, nothing written among or after them. Then what's above it (the
+ *  answer, as top-posting); else null. */
+export function untouchedQuote(html: string, q: NonNullable<ComposeState['inlineQuote']>): string | null {
+  if (!q.ids?.length) return null;
+  const attr = q.attribution ? `(?:<p>${escRe(q.attribution)}</p>)` : '';
+  const blocks = q.ids.map((id) => `<blockquote data-quote-block="${escRe(id)}"></blockquote>`).join('');
+  const m = new RegExp(`${attr}${blocks}(?:<p></p>)*$`).exec(html);
+  if (!m) return null;
+  const above = html.slice(0, m.index);
+  // (No other part of it left above, moved there.)
+  return /data-quote-block=/.test(above) ? null : above;
 }
 
 const BLOCK_RE = /<blockquote data-quote-block="([^"]*)"><\/blockquote>/g;

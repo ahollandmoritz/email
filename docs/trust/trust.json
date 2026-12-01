@@ -975,7 +975,7 @@
       },
       {
         "id": "untrusted-input.message-frame",
-        "claim": "A message is shown in a sandboxed frame whose content policy allows no scripts; links open in your browser, never in Email. So is the original in a reply answered inline, each of its parts in a frame of its own, where a click answers instead of following a link.",
+        "claim": "A message is shown in a sandboxed frame whose content policy allows no scripts; links open in your browser, never in Email. So is the original in a reply, opened in the message (•••), each of its parts in a frame of its own, where a click answers instead of following a link.",
         "level": "declared",
         "evidence": [
           {

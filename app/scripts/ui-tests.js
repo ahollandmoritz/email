@@ -3044,9 +3044,9 @@ describe('images', () => {
         await page.keyboard.press(key);
         const w = await popup;
         w.on('pageerror', (e) => errors.push(e.message));
-        // (A reply's quote is folded; a forward's shows.)
+        // (A reply's quote is folded, and opens in the message as parts; a forward's shows.)
         if (key === 'r') await w.locator('.cmp-quote-pill').click();
-        const frame = w.locator('.cmp-quote iframe');
+        const frame = w.locator(key === 'r' ? '.cmp-editor .qb iframe' : '.cmp-quote iframe').first();
         await frame.waitFor();
         const csp = await frame.evaluate((f) => /img-src [^;]*/.exec(f.srcdoc)?.[0] ?? '');
         await w.close();
@@ -3755,15 +3755,18 @@ describe('message source', () => {
       await frame.locator('body').click({ button: 'right', position: { x: 40, y: 8 } });
       assert.deepEqual(await labels(), ['Show source…']);
       await page.keyboard.press('Escape');
-      // A reply quotes it in a frame of its own: the picture's menu there too (no Show source).
+      // A reply quotes it in frames of its own (opened, its parts in the message): the picture's
+      // menu there too (no Show source).
       const popup = context.waitForEvent('page');
       await page.keyboard.press('r');
       const w = await popup;
       w.on('pageerror', (e) => errors.push(e.message));
       await w.locator('.cmp-quote-pill').click();
-      const quote = w.frameLocator('.cmp-quote iframe');
-      await quote.locator('img').waitFor();
-      await quote.locator('img').click({ button: 'right', position: { x: 30, y: 30 } });
+      await w.locator('.cmp-editor .qb iframe').first().waitFor();
+      await w.waitForFunction(() => [...document.querySelectorAll('.cmp-editor .qb iframe')].some((f) => f.contentDocument?.querySelector('img')));
+      const k = await w.evaluate(() => [...document.querySelectorAll('.cmp-editor .qb iframe')].findIndex((f) => f.contentDocument?.querySelector('img')));
+      const quote = w.frameLocator('.cmp-editor .qb iframe').nth(k);
+      await quote.locator('img').first().click({ button: 'right', position: { x: 30, y: 30 } });
       assert.deepEqual(await labels(w), ['Save image as…', 'Copy image']);
       assert.deepEqual(errors, []);
     } finally {
@@ -4500,7 +4503,7 @@ describe('answering inline', () => {
     await page.keyboard.press('r');
     const w = await popup;
     w.on('pageerror', (e) => errors.push(e.message));
-    await w.locator('.cmp-inline-btn').click();
+    await w.locator('.cmp-quote-pill').click();
     await w.locator('.qb iframe').first().waitFor();
     return { ...opened, w };
   }
@@ -4527,7 +4530,8 @@ describe('answering inline', () => {
       const blocks = w.locator('.cmp-editor .qb');
       // Its rows: the header, the greeting, two stories, quick hits, the button, the footer.
       await blocksIn(w, 7);
-      assert.equal(await w.locator('.cmp-quote, .cmp-inline-btn').count(), 0, 'the quote is in the editor now');
+      assert.equal(await w.locator('.cmp-quote, .cmp-quote-pill').count(), 0, 'the quote is in the editor now');
+      assert.equal(await w.locator('.cmp-editor .qb-fold-btn').count(), 1, 'with ••• above it, to hide it again');
       assert.match(await w.locator('.cmp-editor p', { hasText: 'wrote:' }).textContent(), /The Morning Brief <hello@morningbrief\.news> wrote:/);
       // Each shows as in the reader, in the original's styles: the card's background.
       const frame = blocks.nth(2).locator('iframe');
@@ -4550,7 +4554,7 @@ describe('answering inline', () => {
       await w.evaluate(() => document.querySelectorAll('.qb iframe').forEach((f) => (f.contentWindow.kept = true)));
       await w.keyboard.type('Thanks, good morning to you.');
       assert.equal(await w.evaluate(() => [...document.querySelectorAll('.qb iframe')].every((f) => f.contentWindow.kept)), true, 'no frame reloaded');
-      const shape = async () => (await w.locator('.cmp-editor .ProseMirror > *').evaluateAll((els) => els.map((e) => (e.classList.contains('qb') ? 'Q' : e.textContent.trim() ? 'T' : '_')))).filter((k) => k !== '_').join('');
+      const shape = async () => (await w.locator('.cmp-editor .ProseMirror > :not(.qb-fold)').evaluateAll((els) => els.map((e) => (e.classList.contains('qb') ? 'Q' : e.textContent.trim() ? 'T' : '_')))).filter((k) => k !== '_').join('');
       assert.equal(await shape(), 'TQQTQQQQQ');
       // Over a story, between its title and its text: the line shows where a click answers.
       const story = blocks.nth(2);
@@ -4615,6 +4619,239 @@ describe('answering inline', () => {
       await blocksIn(w, 8);
       assert.equal(await shape(), 'TQQTQTQQQQQ');
       assert.match(await blocks.nth(2).locator('iframe').evaluate((f) => f.contentDocument.body.innerHTML), /Markets/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('pruning: cut and leave out all above or below; several parts picked along the bar, removed at once', async () => {
+    const { w, errors, close } = await replyInline('morningbrief');
+    try {
+      const blocks = w.locator('.cmp-editor .qb');
+      await blocksIn(w, 7);
+      const texts = () => blocks.evaluateAll((els) => els.map((e) => e.querySelector('iframe').contentDocument.body.innerText.replace(/\s+/g, ' ').trim()));
+      const all = await texts();
+      // Over a story, between its title and its text: the line, with Remove above / below.
+      const story = blocks.nth(2);
+      const gap = await story.locator('iframe').evaluate((f) => {
+        const d = f.contentDocument;
+        return (d.querySelector('h2').getBoundingClientRect().bottom + d.querySelector('h2 + p').getBoundingClientRect().top) / 2;
+      });
+      const hover = async (block, y) => {
+        const box = await block.locator('iframe').boundingBox();
+        await w.mouse.move(box.x + 120, box.y + y);
+        await block.locator('.qb-cut:not([hidden])').waitFor();
+      };
+      await hover(story, gap);
+      await story.locator('.qb-cut-tools button', { hasText: 'Remove below' }).click();
+      await blocksIn(w, 3);
+      let t = await texts();
+      assert.deepEqual(t.slice(0, 2), all.slice(0, 2), 'what was above stays');
+      assert.match(t[2], /Stocks drift higher as rate fears ease$/, 'the story cut under its title');
+      // Undone with ⌘Z.
+      await w.keyboard.press('ControlOrMeta+z');
+      await blocksIn(w, 7);
+      assert.deepEqual(await texts(), all);
+      // Remove above: the rest of the story stays, where it was on screen.
+      await hover(blocks.nth(2), gap);
+      const lineAt = (await blocks.nth(2).locator('iframe').boundingBox()).y + gap;
+      await blocks.nth(2).locator('.qb-cut-tools button', { hasText: 'Remove above' }).click();
+      await blocksIn(w, 5);
+      t = await texts();
+      assert.match(t[0], /^Investors shrugged/);
+      assert.deepEqual(t.slice(1), all.slice(3));
+      await w.waitForTimeout(600);
+      const keptAt = (await blocks.first().boundingBox()).y;
+      // (Where the line was, as far as the pane can scroll: here it isn't scrolled, so it moves up.)
+      assert.ok(keptAt >= 0 && keptAt <= lineAt + 12, `kept part at ${keptAt}, the line was at ${lineAt}`);
+      assert.match(await w.locator('.cmp-editor p', { hasText: 'wrote:' }).textContent(), /wrote:/, 'the attribution stays');
+      // Drag along the bar from the second part to the fourth: three picked, removed at once.
+      const barOf = async (i) => {
+        const b = await blocks.nth(i).locator('.qb-bar').boundingBox();
+        return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+      };
+      const from = await barOf(1);
+      const to = await barOf(3);
+      await w.mouse.move(from.x, from.y);
+      await w.mouse.down();
+      await w.mouse.move(to.x, to.y, { steps: 5 });
+      await w.mouse.up();
+      assert.equal(await w.locator('.qb.qb-run').count(), 3);
+      // The tint says what's picked: no outline on the part the keyboard is at.
+      assert.equal(await w.locator('.qb.qb-run.ProseMirror-selectednode').evaluate((el) => getComputedStyle(el).outlineStyle), 'none');
+      // Nor the line to answer at while they're picked; Esc lets them go, and it's back.
+      const over = async (i) => {
+        const box = await blocks.nth(i).locator('iframe').boundingBox();
+        await w.mouse.move(box.x + 120, box.y + 8);
+        await w.mouse.move(box.x + 120, box.y + 12);
+      };
+      await over(2);
+      await w.waitForTimeout(150);
+      assert.equal(await w.locator('.qb-cut:not([hidden])').count(), 0, 'no line while picked');
+      await w.keyboard.press('Escape');
+      assert.equal(await w.locator('.qb.qb-run').count(), 0, 'Esc lets them go');
+      assert.equal(await w.locator('.modal-backdrop').count(), 0, "and that's all it does (the window isn't closing)");
+      // Picked with the keyboard: outlined (as a focus ring); a click letting a run go: not.
+      const outline = () => w.locator('.qb.ProseMirror-selectednode').evaluate((el) => getComputedStyle(el).outlineStyle);
+      assert.notEqual(await outline(), 'none', 'after a key');
+      // Over the next part: its bottom edge isn't hidden under that part's frame. (Outlines
+      // aren't hit-tested: the picked part is stacked above the others.)
+      const stacked = await w.locator('.qb.ProseMirror-selectednode').evaluate((el) => {
+        const z = (e) => Number(getComputedStyle(e).zIndex) || 0;
+        const next = el.nextElementSibling;
+        return z(el) > (next ? z(next) : 0) && getComputedStyle(el).position !== 'static';
+      });
+      assert.ok(stacked, 'the outline shows over the next part');
+      const from1 = await barOf(1);
+      const to1 = await barOf(3);
+      await w.mouse.move(from1.x, from1.y);
+      await w.mouse.down();
+      await w.mouse.move(to1.x, to1.y, { steps: 5 });
+      await w.mouse.up();
+      assert.equal(await w.locator('.qb.qb-run').count(), 3);
+      await over(2);
+      await w.mouse.down();
+      await w.mouse.up();
+      assert.equal(await w.locator('.qb.qb-run').count(), 0, 'a click lets them go');
+      assert.equal(await outline(), 'none', 'after the click');
+      await over(2);
+      await blocks.nth(2).locator('.qb-cut:not([hidden])').waitFor();
+      // Picked again along the bar, for the button (where the bars are now: the pane may
+      // have scrolled).
+      const from2 = await barOf(1);
+      const to2 = await barOf(3);
+      await w.mouse.move(from2.x, from2.y);
+      await w.mouse.down();
+      await w.mouse.move(to2.x, to2.y, { steps: 5 });
+      await w.mouse.up();
+      assert.equal(await w.locator('.qb.qb-run').count(), 3);
+      const btn = blocks.nth(3).locator('.qb-run-btn');
+      assert.equal((await btn.textContent()).trim(), 'Remove selected');
+      assert.match(await btn.getAttribute('title'), /the 3 selected parts/);
+      await btn.click();
+      await blocksIn(w, 2);
+      t = await texts();
+      assert.match(t[0], /^Investors shrugged/);
+      assert.equal(t[1], all[6], 'the footer, after the three removed');
+      // From the keyboard: the first part picked, ⇧↓ adds the next, Delete removes both.
+      await w.keyboard.press('ControlOrMeta+z');
+      await blocksIn(w, 5);
+      await blocks.nth(0).locator('.qb-bar').click();
+      await w.keyboard.press('Shift+ArrowDown');
+      assert.equal(await w.locator('.qb.qb-run').count(), 2);
+      await w.keyboard.press('Delete');
+      await blocksIn(w, 3);
+      // Insert reply is a button too: it answers where the line is, as a click on the part does.
+      const firstBox = await blocks.first().locator('iframe').boundingBox();
+      await w.mouse.move(firstBox.x + 120, firstBox.y + firstBox.height / 2);
+      await blocks.first().locator('.qb-cut:not([hidden])').waitFor();
+      await blocks.first().locator('.qb-cut-insert').click();
+      await w.keyboard.type('Answered with the button.');
+      assert.equal(await w.locator('.cmp-editor p', { hasText: 'Answered with the button.' }).count(), 1);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('dragging along the bar past the bottom scrolls on, and the selection follows', async () => {
+    const { w, errors, close } = await replyInline('morningbrief');
+    try {
+      await blocksIn(w, 7);
+      // A short window: most parts out of sight.
+      await w.setViewportSize({ width: 700, height: 420 });
+      await w.waitForTimeout(300);
+      const pane = w.locator('.cmp-scroll');
+      const blocks = w.locator('.cmp-editor .qb');
+      await blocks.first().scrollIntoViewIfNeeded();
+      const bar = await blocks.first().locator('.qb-bar').boundingBox();
+      const box = await pane.boundingBox();
+      const before = await pane.evaluate((p) => p.scrollTop);
+      await w.mouse.move(bar.x + bar.width / 2, bar.y + 10);
+      await w.mouse.down();
+      // Held past the pane's bottom edge.
+      await w.mouse.move(bar.x + bar.width / 2, box.y + box.height + 20, { steps: 4 });
+      await w.waitForFunction(() => {
+        const p = document.querySelector('.cmp-scroll');
+        return p.scrollTop + p.clientHeight >= p.scrollHeight - 2;
+      }, null, { timeout: 8000 });
+      await w.mouse.up();
+      assert.ok((await pane.evaluate((p) => p.scrollTop)) > before, 'it scrolled');
+      assert.equal(await w.locator('.qb.qb-run').count(), 7, 'down to the last part');
+      assert.match(await blocks.last().locator('.qb-run-btn').getAttribute('title'), /the 7 selected parts/);
+      // With the keyboard too: from the first part, ⇧↓ down to the last, each one shown.
+      await w.keyboard.press('Escape');
+      await pane.evaluate((p) => (p.scrollTop = 0));
+      await blocks.first().locator('.qb-bar').click();
+      for (let i = 0; i < 6; i++) await w.keyboard.press('Shift+ArrowDown');
+      assert.equal(await w.locator('.qb.qb-run').count(), 7);
+      const shown = await blocks.last().evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const p = el.closest('.cmp-scroll').getBoundingClientRect();
+        return r.bottom > p.top && r.top < p.bottom;
+      });
+      assert.ok(shown, 'the last part, the head, is in view');
+      // Esc, then ↑: straight to the part above (not to the gap between them first).
+      await w.keyboard.press('Escape');
+      const picked = () => w.evaluate(() => [...document.querySelectorAll('.cmp-editor .qb')].findIndex((e) => e.classList.contains('ProseMirror-selectednode')));
+      assert.equal(await picked(), 6);
+      await w.keyboard.press('ArrowUp');
+      assert.equal(await picked(), 5);
+      assert.equal(await w.locator('.ProseMirror-gapcursor').count(), 0, 'no gap cursor');
+      await w.keyboard.press('ArrowUp');
+      assert.equal(await picked(), 4);
+      await w.keyboard.press('ArrowDown');
+      assert.equal(await picked(), 5);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('••• opens the quote in the message and hides it again; left as it came, it goes out as the plain quote', async () => {
+    const { w, errors, close } = await replyInline('morningbrief');
+    try {
+      await blocksIn(w, 7);
+      const out = () =>
+        w.evaluate(async () => {
+          const m = await import('/src/lib/compose.ts');
+          return m.sentHtml(m.compose());
+        });
+      // Written above, the quote left as it came: as if it was never opened.
+      await w.locator('.cmp-editor .ProseMirror').click({ position: { x: 20, y: 8 } });
+      await w.keyboard.press('ControlOrMeta+Home');
+      await w.keyboard.type('Thanks!');
+      let html = await out();
+      assert.doesNotMatch(html, /data-quote-block|data-qb/);
+      assert.equal((html.match(/<blockquote class="gmail_quote"/g) ?? []).length, 1, 'one quote, the original');
+      assert.match(html, /^<p>Thanks!<\/p>[\s\S]*<div class="gmail_quote/);
+      // Hidden again (nothing changed in it: no question), and back.
+      await w.locator('.cmp-editor .qb-fold-btn').click();
+      await w.locator('.cmp-quote-bar .cmp-quote-pill').waitFor();
+      assert.equal(await w.locator('.cmp-editor .qb').count(), 0);
+      assert.equal(await w.locator('.confirm-backdrop').count(), 0, 'no question');
+      assert.match(await w.locator('.cmp-editor').textContent(), /Thanks!/, 'what was written stays');
+      assert.doesNotMatch(await w.locator('.cmp-editor').textContent(), /wrote:/);
+      await w.locator('.cmp-quote-pill').click();
+      await blocksIn(w, 7);
+      // Changed (a part left out): sent as answered inline, and hiding it asks first.
+      await w.locator('.cmp-editor .qb').last().hover();
+      await w.locator('.cmp-editor .qb').last().getByRole('button', { name: 'Remove this part' }).click();
+      await blocksIn(w, 6);
+      html = await out();
+      assert.equal((html.match(/<blockquote class="gmail_quote"/g) ?? []).length, 6);
+      await w.locator('.cmp-editor .qb-fold-btn').click();
+      await w.locator('.confirm-backdrop').waitFor();
+      await w.locator('.confirm-backdrop .btn.secondary').click();
+      assert.equal(await w.locator('.cmp-editor .qb').count(), 6, 'not hidden: kept as it is');
+      await w.locator('.cmp-editor .qb-fold-btn').click();
+      await w.locator('.confirm-backdrop .btn.danger').click();
+      await w.locator('.cmp-quote-bar .cmp-quote-pill').waitFor();
+      assert.equal(await w.locator('.cmp-editor .qb').count(), 0);
+      // Opened again: all of it, as it came.
+      await w.locator('.cmp-quote-pill').click();
+      await blocksIn(w, 7);
       assert.deepEqual(errors, []);
     } finally {
       await close();

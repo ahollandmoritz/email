@@ -76,7 +76,7 @@ nothing on the server. Your lists of senders and domains whose pictures always l
 - **Email can't run code that arrives in mail.** Messages are cleaned before they're shown, with
   scripts, event handlers, `javascript:` links and links to `data:` pages removed, and shown in a
   sandboxed frame whose content policy allows no scripts (`mime::sanitize_html`, `buildSrcdoc`).
-  The original in a reply you answer inline is shown the same way, a frame for each part.
+  The original in a reply, opened in the message, is shown the same way, a frame for each part.
 - **Remote content is blocked by default,** so senders can't tell you opened a message until you
   allow it. Where your mail service checks who mail is from (Gmail and Microsoft always do, and
   others that sign their check with their own name), a rule to always load a sender's pictures

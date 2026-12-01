@@ -7281,9 +7281,9 @@ body.dragging-message iframe {
   color: var(--text-3);
 }
 
-/* Answering inline: the quote's bar (Answer inline, •••), and the original's blocks in the
-   editor (components/QuoteBlock.tsx): each in its own frame, behind a quote line; its buttons
-   show on hover or when it's picked. */
+/* A reply's quote: folded behind ••• under the message; opened, in the editor as the original's
+   blocks (components/QuoteBlock.tsx), each in its own frame behind a quote line, its buttons
+   showing on hover or when it's picked, with the ••• that folds it again above it. */
 .cmp-quote-bar {
   display: flex;
   align-items: center;
@@ -7293,18 +7293,13 @@ body.dragging-message iframe {
 .cmp-quote-bar .cmp-quote-pill {
   margin: 0;
 }
-.cmp-inline-btn {
-  padding: 1px 10px;
-  border-radius: 9px;
-  background: transparent;
-  border: 1px solid var(--sep-strong);
-  color: var(--text-2);
-  font: 500 11.5px/18px var(--font);
-  cursor: pointer;
+/* (where the folded quote's ••• was: it stays in its place) */
+.qb-fold {
+  margin: 2px 0 8px;
+  user-select: none;
 }
-.cmp-inline-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text);
+.qb-fold .qb-fold-btn {
+  margin: 0;
 }
 .qb {
   position: relative;
@@ -7325,6 +7320,8 @@ body.dragging-message iframe {
   outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
   outline-offset: 2px;
   border-radius: 2px;
+  /* over the next part's frame, which would hide its bottom edge */
+  z-index: 3;
 }
 .qb-tools {
   position: absolute;
@@ -7339,8 +7336,8 @@ body.dragging-message iframe {
 .qb.ProseMirror-selectednode .qb-tools {
   opacity: 1;
 }
-/* where a click inserts a reply: a line across, a label above it at the left (a marker, not
-   a button: the click goes anywhere over the block) */
+/* where a click inserts a reply: a line across, with Insert reply at its left (what a click
+   anywhere over the block does too) and Remove above / below at its right */
 .qb-cut {
   position: absolute;
   left: 0;
@@ -7350,16 +7347,92 @@ body.dragging-message iframe {
   pointer-events: none;
   z-index: 1;
 }
-.qb-cut span {
+.qb-cut-insert {
   position: absolute;
   left: 0;
   bottom: 2px;
+  pointer-events: auto;
+}
+/* the quote bar's grip: drag along it to select several parts */
+.qb-bar {
+  position: absolute;
+  left: -4px;
+  top: 0;
+  bottom: 0;
+  width: 14px;
+  cursor: pointer;
+  z-index: 1;
+}
+.qb-bar:hover {
+  background: linear-gradient(to right, transparent 3px, var(--accent) 3px, var(--accent) 6px, transparent 6px);
+}
+/* parts selected together: tinted, their bar in the accent */
+.qb.qb-run {
+  border-left-color: var(--accent);
+}
+.qb.qb-run::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  pointer-events: none;
+}
+/* in a run the tint says what's picked, and after the pointer picked (a click, a drag) there's
+   no focus ring either: no outline on the part the keyboard is at, and its × (which leaves out
+   only that one) only on hover. A key in the editor brings them back. */
+.qb.qb-run.ProseMirror-selectednode,
+.qb-pointer .qb.ProseMirror-selectednode {
+  outline: none;
+}
+.qb.qb-run.ProseMirror-selectednode:not(:hover) .qb-tools,
+.qb-pointer .qb.ProseMirror-selectednode:not(:hover) .qb-tools {
+  opacity: 0;
+}
+/* while dragging along the bars, the frames let the pointer through */
+.qb-dragging .qb iframe {
+  pointer-events: none;
+}
+/* "Remove selected": at the bottom right of the last part selected, like Remove above / below */
+.qb-run-tools {
+  display: none;
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+}
+.qb.qb-run-last .qb-run-tools {
+  display: flex;
+}
+/* on the line, at its right: cut there and leave out the rest of the quote above or below */
+.qb-cut-tools {
+  position: absolute;
+  right: 0;
+  bottom: 2px;
+  display: flex;
+  gap: 4px;
+  pointer-events: auto;
+}
+.qb-cut-insert,
+.qb-cut-tools button,
+.qb-run-btn {
   padding: 1px 8px;
+  border: 0;
+  border-radius: 0;
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   backdrop-filter: blur(2px);
   color: var(--accent);
   font: 600 10.5px/16px var(--font);
   white-space: nowrap;
+  cursor: pointer;
+}
+.qb-cut-insert:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.qb-cut-tools button:hover,
+.qb-run-btn:hover {
+  background: var(--danger);
+  color: var(--on-accent);
 }
 .qb-close {
   display: grid;
