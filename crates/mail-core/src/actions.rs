@@ -227,6 +227,24 @@ pub enum ServerOp {
 }
 
 impl ServerOp {
+    /// What it does, for the log: the command, its folder and UID, never a message's content.
+    pub fn describe(&self) -> String {
+        match self {
+            ServerOp::Labels { folder, uid, add, remove } => format!("labels on UID {uid} in {folder:?} (add {add:?}, remove {remove:?})"),
+            ServerOp::Move { folder, uid, target } => format!("move UID {uid} from {folder:?} to {target:?}"),
+            ServerOp::Flags { folder, uid, flag, on } => format!("{} {flag} on UID {uid} in {folder:?}", if *on { "set" } else { "clear" }),
+            ServerOp::FlagsMany { folder, uids, flag, on } => {
+                format!("{} {flag} on {} UIDs in {folder:?}", if *on { "set" } else { "clear" }, uids.len())
+            }
+            ServerOp::Expunge { folder, uid } => format!("expunge UID {uid} in {folder:?}"),
+            ServerOp::Find { folder, gm_msgid, then } => format!("find X-GM-MSGID {gm_msgid} in {folder:?}, then {}", then.describe()),
+            ServerOp::FindByMessageId { then, .. } => format!("find by Message-ID, then {}", then.describe()),
+            ServerOp::Append { folder, raw } => format!("append {} bytes (base64) to {folder:?}", raw.len()),
+            ServerOp::Graph { keyword, on, .. } => format!("Graph: {} {keyword}", if *on { "set" } else { "clear" }),
+            ServerOp::GraphReport { junk, .. } => format!("Graph: report as {}", if *junk { "junk" } else { "not junk" }),
+        }
+    }
+
     /// The same command addressed to `uid` (for `Find`, once the UID is known).
     pub fn with_uid(&self, uid: u32) -> ServerOp {
         let mut op = self.clone();
@@ -692,6 +710,17 @@ pub fn quote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The log says which command failed, where, and never a message's content.
+    #[test]
+    fn a_command_is_described_for_the_log() {
+        let mv = ServerOp::Move { folder: "[Gmail]/All Mail".into(), uid: 42, target: "[Gmail]/Bin".into() };
+        assert_eq!(mv.describe(), r#"move UID 42 from "[Gmail]/All Mail" to "[Gmail]/Bin""#);
+        let find = ServerOp::Find { folder: "[Gmail]/All Mail".into(), gm_msgid: 7, then: Box::new(mv.with_uid(0)) };
+        assert_eq!(find.describe(), r#"find X-GM-MSGID 7 in "[Gmail]/All Mail", then move UID 0 from "[Gmail]/All Mail" to "[Gmail]/Bin""#);
+        let append = ServerOp::Append { folder: "Sent".into(), raw: "U2VjcmV0".into() };
+        assert!(!append.describe().contains("U2VjcmV0"), "no content");
+    }
     use crate::model::Provider;
     use crate::store::{HeaderRecord, ListedFolder};
 

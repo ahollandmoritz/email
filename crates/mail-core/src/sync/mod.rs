@@ -1678,6 +1678,7 @@ async fn run_outbox(shared: &Shared, conn: &mut Connection) -> Result<()> {
         let mut ops: Vec<ServerOp> = serde_json::from_str(&op.ops).unwrap_or_default();
         let folders: Vec<i64> = serde_json::from_str(&op.folders).unwrap_or_default();
         let mut failure: Option<anyhow::Error> = None;
+        let (count, mut done) = (ops.len(), 0usize);
         while !ops.is_empty() {
             let activity = conn.activity.clone();
             let sent = if let ServerOp::Graph { .. } | ServerOp::GraphReport { .. } = &ops[0] {
@@ -1688,9 +1689,21 @@ async fn run_outbox(shared: &Shared, conn: &mut Connection) -> Result<()> {
             match sent {
                 Ok(()) => {
                     ops.remove(0);
+                    done += 1;
                     shared.store.update_op(op.id, &serde_json::to_string(&ops)?)?;
                 }
                 Err(e) => {
+                    // Which command, so a server's refusal can be told apart: the others before
+                    // it were done on the server; it and those after it weren't sent.
+                    tracing::warn!(
+                        op = op.id,
+                        attempt = op.attempts,
+                        "action command {} of {count} failed ({done} done, {} not sent): {}: {}",
+                        done + 1,
+                        ops.len() - 1,
+                        ops[0].describe(),
+                        crate::imap::readable(&e)
+                    );
                     failure = Some(e);
                     break;
                 }
