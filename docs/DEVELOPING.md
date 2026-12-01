@@ -120,7 +120,10 @@ answer properly), nothing is saved. Once the item has been read or saved, or the
 a file in the data folder says so (`keychain-vault`, no secrets in it): from then on a missing
 item means a keychain that isn't answering, never "none yet". The first read waits up to 30 s
 for it (`vault_waited`: the app can start at login before the keychain is unlocked, and a locked
-item reads as missing); after that it's an error, and nothing is saved over the item. Before
+item reads as missing); after that it's an error, and nothing is saved over the item. Except
+when an account's older per-account item can be read meanwhile: then the keychain answers, and
+an item still missing was never made (an install updated from a version before it, whose
+accounts made the note), so it's made from the older items (`vault_after_older_read`). Before
 this, a start at login rebuilt the item from the older per-account items alone and lost the
 secrets that had none (a Gmail sign-in). Each save is logged with the secret's name, never its
 value or the account's address ("keychain: secret saved", "secret moved in from an older item").

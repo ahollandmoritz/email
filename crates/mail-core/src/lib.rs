@@ -142,6 +142,16 @@ fn vault_waited(
     }
 }
 
+/// The app's item read again once an older item has been read (so the keychain answers), when
+/// it hadn't shown before: still none means it was never made (true: start it from nothing),
+/// not a locked one.
+fn vault_after_older_read(read: Result<Option<HashMap<String, String>>>) -> (Result<Option<HashMap<String, String>>>, bool) {
+    match read {
+        Ok(None) => (Ok(None), true),
+        other => (other, false),
+    }
+}
+
 fn vault_entry() -> Result<keyring::Entry> {
     Ok(keyring::Entry::new(VAULT_SERVICE, VAULT_NAME)?)
 }
@@ -282,23 +292,52 @@ impl Secrets {
         match self {
             Secrets::Keyring(vault) => {
                 let mut vault = vault.lock().unwrap();
-                if let Some(s) = vault.loaded()?.get(email) {
-                    return Ok(s.clone());
+                // The app's item, waited for at first; one known to exist that doesn't show:
+                // `unanswered`, for now.
+                let mut unanswered = None;
+                match vault.loaded() {
+                    Ok(m) => {
+                        if let Some(s) = m.get(email) {
+                            return Ok(s.clone());
+                        }
+                    }
+                    Err(e) => unanswered = Some(e),
                 }
                 // Not in the copy read before: saved since, perhaps (by another copy of the app).
-                if let Some(fresh) = vault.fresh()? {
-                    let found = fresh.get(email).cloned();
-                    vault.cache = Some(fresh);
-                    if let Some(s) = found {
-                        return Ok(s);
+                if unanswered.is_none() {
+                    match vault.fresh() {
+                        Ok(Some(fresh)) => {
+                            let found = fresh.get(email).cloned();
+                            vault.cache = Some(fresh);
+                            if let Some(s) = found {
+                                return Ok(s);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => unanswered = Some(e),
                     }
                 }
                 // Saved by an earlier version (an item of its own): move it in, never over an
                 // item that's there but can't be read (`Vault::fresh` errs then).
-                let old = keyring::Entry::new(KEYRING_SERVICE, email)?
-                    .get_password()
-                    .context("reading password from the system keychain")?;
-                let fresh = vault.fresh();
+                let old = match keyring::Entry::new(KEYRING_SERVICE, email)?.get_password() {
+                    Ok(old) => old,
+                    Err(e) => return Err(unanswered.unwrap_or_else(|| anyhow::Error::new(e).context("reading password from the system keychain"))),
+                };
+                // The keychain answers (that older item was read), and the app's item still
+                // doesn't show after the wait: it was never made (an install from before it,
+                // updated; the note that it exists came from its accounts). A locked keychain
+                // would have kept the older item from being read too.
+                let fresh = match unanswered {
+                    Some(_) => {
+                        let (fresh, never_made) = vault_after_older_read(vault_read());
+                        if never_made {
+                            tracing::info!("keychain: the app's item isn't there yet; making it from the older items");
+                            vault.cache = Some(HashMap::new());
+                        }
+                        fresh
+                    }
+                    None => vault.fresh(),
+                };
                 match vault_updated(vault.cache.as_ref(), fresh, |m| {
                     m.insert(email.into(), old.clone());
                     true
@@ -471,6 +510,8 @@ impl Core {
         store.reset_started_ops()?;
         // Accounts mean their secrets are in the keychain: noted, so a keychain still locked
         // when the app starts is never taken for an empty one (installs from before the note).
+        // In older per-account items only, on an install updated from before the app's own
+        // item: that's made once one of them is read (`Secrets::get`).
         if !store.accounts()?.is_empty() {
             secrets.note_existing();
         }
@@ -2731,6 +2772,27 @@ mod vault_tests {
         });
         assert_eq!(got.unwrap(), some().unwrap());
         assert_eq!(reads, 3);
+    }
+
+    #[test]
+    fn an_item_never_made_is_made_once_the_keychain_answers() {
+        let m = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<HashMap<_, _>>();
+        // An install updated from before the app's item (its accounts' secrets in older items):
+        // once an older one is read, no item means none was made; start it.
+        let (fresh, never_made) = vault_after_older_read(Ok(None));
+        assert!(never_made && fresh.unwrap().is_none());
+        // It's there now (a keychain unlocked meanwhile): kept, nothing started over it.
+        let (fresh, never_made) = vault_after_older_read(Ok(Some(m(&[("a@example.com", "pw")]))));
+        assert!(!never_made);
+        assert_eq!(fresh.unwrap().unwrap().len(), 1);
+        let (fresh, never_made) = vault_after_older_read(Err(anyhow!("locked")));
+        assert!(!never_made && fresh.is_err());
+        // And moving the older secret in then saves only it, over nothing.
+        let saved = vault_updated(Some(&HashMap::new()), Ok(None), |map| {
+            map.insert("b@example.com".into(), "pw2".into());
+            true
+        });
+        assert_eq!(saved.unwrap().unwrap(), m(&[("b@example.com", "pw2")]));
     }
 
     #[test]
