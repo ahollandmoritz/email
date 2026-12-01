@@ -2580,6 +2580,103 @@ describe('subfolders of special folders', () => {
   });
 });
 
+describe('making and deleting folders', () => {
+  const account = (page, i) => page.locator('.sidebar .account').nth(i);
+  const folderIn = (page, i, name) => account(page, i).locator('.folder', { has: page.locator('.folder-name', { hasText: new RegExp(`^${name}$`) }) });
+  const menuItems = async (page) => (await page.locator('.ctx-menu .vm-item').allTextContents()).map((t) => t.trim());
+  const prompt = (page) => page.locator('.modal.prompt');
+  /** Right-click a row, scrolled into view first (scrolling closes a menu). */
+  const rightClick = async (page, row) => {
+    await row.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(150);
+    await row.click({ button: 'right' });
+  };
+
+  test('right-click an account for a folder, a folder for a subfolder; deleting asks only about mail and subfolders', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      // The account's menu: a new folder at the top.
+      await rightClick(page, account(page, 0).locator('.account-head'));
+      assert.deepEqual(await menuItems(page), ['New folder…']);
+      await page.locator('.ctx-menu .vm-item', { hasText: 'New folder…' }).click();
+      await prompt(page).locator('input').fill('receipts');
+      await prompt(page).getByRole('button', { name: 'Create' }).click();
+      await hasText(prompt(page).locator('.form-error'), 'There\'s already a folder called “Receipts” there.', 'a name taken');
+      await prompt(page).locator('input').fill('Tax 2026');
+      await prompt(page).locator('input').press('Enter');
+      await prompt(page).waitFor({ state: 'detached' });
+      await folderIn(page, 0, 'Tax 2026').waitFor();
+      assert.equal(await folderIn(page, 0, 'Tax 2026').getAttribute('aria-selected'), 'true', 'opens');
+      // A subfolder under it: shown, its parent unfolded, and open.
+      await rightClick(page, folderIn(page, 0, 'Tax 2026'));
+      await page.locator('.ctx-menu .vm-item', { hasText: 'New subfolder…' }).click();
+      await prompt(page).locator('input').fill('Q1');
+      await prompt(page).getByRole('button', { name: 'Create' }).click();
+      await folderIn(page, 0, 'Q1').waitFor();
+      assert.equal(await folderIn(page, 0, 'Q1').getAttribute('aria-selected'), 'true');
+      // Deleting it with its subfolder: asked (it has one), then both go, and the Inbox opens.
+      await rightClick(page, folderIn(page, 0, 'Tax 2026'));
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Delete folder…' }).click();
+      await hasText(page.locator('.modal.confirm .confirm-text'), 'Delete the folder “Tax 2026” and the 1 folder in it?', 'asked');
+      await page.locator('.modal.confirm').getByRole('button', { name: 'Delete' }).click();
+      await folderIn(page, 0, 'Tax 2026').waitFor({ state: 'detached' });
+      assert.equal(await folderIn(page, 0, 'Q1').count(), 0);
+      assert.match(await folderIn(page, 0, 'Inbox').first().getAttribute('class'), /\bselected\b/, 'the Inbox instead');
+      // An empty folder goes without asking.
+      await rightClick(page, account(page, 0).locator('.account-head'));
+      await page.locator('.ctx-menu .vm-item', { hasText: 'New folder…' }).click();
+      await prompt(page).locator('input').fill('Scratch');
+      await prompt(page).locator('input').press('Enter');
+      await folderIn(page, 0, 'Scratch').waitFor();
+      await rightClick(page, folderIn(page, 0, 'Scratch'));
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Delete folder…' }).click();
+      await folderIn(page, 0, 'Scratch').waitFor({ state: 'detached' });
+      assert.equal(await page.locator('.modal.confirm').count(), 0, 'not asked');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a folder with mail warns with its count, as Gmail or another server keeps it; Inbox and the like have no Delete', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      // Gmail: the messages stay in All Mail. Cancel keeps it.
+      await rightClick(page, folderIn(page, 0, 'Newsletters'));
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Delete folder…' }).click();
+      const text = (await page.locator('.modal.confirm .confirm-text').textContent()).trim();
+      assert.match(text, /^Delete the folder “Newsletters”\? The [\d,]+ messages in it lose this label and stay in All Mail\.$/);
+      await page.locator('.modal.confirm').getByRole('button', { name: 'Cancel' }).click();
+      assert.equal(await folderIn(page, 0, 'Newsletters').count(), 1, 'kept');
+      // Gmail's Inbox: neither a subfolder nor Delete.
+      await rightClick(page, folderIn(page, 0, 'Inbox'));
+      const inbox = await menuItems(page);
+      assert.ok(!inbox.includes('Delete folder…') && !inbox.includes('New subfolder…'), inbox.join(', '));
+      await page.keyboard.press('Escape');
+      // Another server: a container (no mail of its own) has only the folder items, and its
+      // folders' mail goes for good.
+      await rightClick(page, folderIn(page, 1, 'Projects'));
+      assert.deepEqual(await menuItems(page), ['New subfolder…', 'Delete folder…']);
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Delete folder…' }).click();
+      assert.match(
+        (await page.locator('.modal.confirm .confirm-text').textContent()).trim(),
+        /^Delete the folder “Projects” and the 2 folders in it\? All [\d,]+ messages in it will be deleted from the server for good, not moved to Trash\.$/,
+      );
+      await page.locator('.modal.confirm').getByRole('button', { name: 'Delete' }).click();
+      await folderIn(page, 1, 'Projects').waitFor({ state: 'detached' });
+      assert.equal(await folderIn(page, 1, 'Atlas').count(), 0);
+      // Sent there: a subfolder, but no Delete.
+      await rightClick(page, folderIn(page, 1, 'Sent'));
+      const sent = await menuItems(page);
+      assert.ok(sent.includes('New subfolder…') && !sent.includes('Delete folder…'), sent.join(', '));
+      await page.keyboard.press('Escape');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('dialogs over dialogs', () => {
   test('Esc in a confirmation over Settings closes the confirmation, not Settings', async () => {
     const { page, errors, close } = await open({ threaded: false });

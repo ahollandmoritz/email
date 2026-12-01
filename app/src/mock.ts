@@ -1885,6 +1885,39 @@ export function createMockBackend(): Backend {
         sizes: ms.map((m) => m.size ?? 0),
       };
     },
+    async create_folder({ accountId, parentId, name }) {
+      await sleep(250);
+      const parent = parentId == null ? null : folders.get(parentId);
+      if (parentId != null && !parent) throw new Error('no such folder');
+      const n = name.trim();
+      if (!n) throw new Error('Give the folder a name.');
+      if (n.includes('/')) throw new Error('A folder\'s name can\'t have "/" in it (it separates folders on this server).');
+      const base = parent?.path ?? [];
+      const clash = [...folders.values()].find(
+        (f) => f.accountId === accountId && f.path.length === base.length + 1 && base.every((p, i) => f.path[i] === p) && f.path[base.length]?.toLowerCase() === n.toLowerCase(),
+      );
+      if (clash) throw new Error(`There's already a folder called “${clash.path[base.length]}” there.`);
+      const f: Folder = { id: nextFolderId++, accountId, path: [...base, n], displayName: n, role: null, selectable: true, total: 0, unread: 0, syncedCount: 0 };
+      folders.set(f.id, f);
+      folderMsgs.set(f.id, []);
+      emit('folders-changed', { accountId });
+      return f.id;
+    },
+    async delete_folder({ folderId, seen }) {
+      await sleep(250);
+      const f = folders.get(folderId);
+      if (!f) throw new Error('no such folder');
+      if (f.role || f.path[0] === '[Gmail]') throw new Error(`${f.displayName} can't be deleted.`);
+      const doomed = [...folders.values()].filter((g) => g.accountId === f.accountId && g.path.length >= f.path.length && f.path.every((p, i) => g.path[i] === p));
+      const messages = doomed.reduce((n, g) => n + (folderMsgs.get(g.id)?.length ?? 0), 0);
+      if (messages > seen) return { deleted: false, messages };
+      for (const g of doomed) {
+        folders.delete(g.id);
+        folderMsgs.delete(g.id);
+      }
+      emit('folders-changed', { accountId: f.accountId });
+      return { deleted: true, messages };
+    },
     async mark_folder_read({ folderId }) {
       await sleep(3);
       const unread = (folderMsgs.get(folderId) ?? []).filter((m) => m.unread);

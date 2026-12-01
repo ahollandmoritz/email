@@ -858,6 +858,19 @@ async fn mark_folder_read(core: State<'_, Arc<Core>>, folder_id: i64) -> Res<usi
     core.mark_folder_read(folder_id).map_err(err)
 }
 
+/// Make a folder: under `parent_id`, or at the top of the account. Its id.
+#[tauri::command]
+async fn create_folder(core: State<'_, Arc<Core>>, account_id: i64, parent_id: Option<i64>, name: String) -> Res<i64> {
+    core.create_folder(account_id, parent_id, &name).await.map_err(err)
+}
+
+/// Delete a folder and its subfolders, unless the server has more than `seen` messages in them
+/// (then `deleted: false` and their count, to warn about).
+#[tauri::command]
+async fn delete_folder(core: State<'_, Arc<Core>>, folder_id: i64, seen: u32) -> Res<mail_core::FolderDeleted> {
+    core.delete_folder(folder_id, seen).await.map_err(err)
+}
+
 #[tauri::command]
 async fn undo_action(core: State<'_, Arc<Core>>, op_id: i64) -> Res<()> {
     core.undo_action(op_id).map_err(err)
@@ -1882,6 +1895,8 @@ pub fn run() {
             set_allow_remote,
             list_threads,
             mark_folder_read,
+            create_folder,
+            delete_folder,
             list_item_ids,
             selection_info,
             sender_folders,

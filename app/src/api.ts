@@ -41,6 +41,7 @@ import type {
   EventMap,
   EventName,
   Folder,
+  FolderDeleted,
   MessageDetail,
   MessagePage,
   SyncStatus,
@@ -135,6 +136,12 @@ export const api = {
   openFolder: (folderId: number): Promise<void> => call('open_folder', { folderId }),
   /** Mark every message in the folder read; how many were unread. */
   markFolderRead: (folderId: number): Promise<number> => call('mark_folder_read', { folderId }),
+  /** Make a folder under `parentId` (null: at the top of the account); its id. */
+  createFolder: (accountId: number, parentId: number | null, name: string): Promise<number> =>
+    call('create_folder', { accountId, parentId, name }),
+  /** Delete a folder and its subfolders, unless the server counts more than `seen` messages in
+   *  them: then `deleted: false` with that count, to warn about and ask again. */
+  deleteFolder: (folderId: number, seen: number): Promise<FolderDeleted> => call('delete_folder', { folderId, seen }),
   /** The list's row ids from `offset` in its order (⇧-click ranges, Select All). */
   listItemIds: (folderId: number, threaded: boolean, sort: ListSort, filter: ListFilter | undefined, offset: number, limit: number): Promise<number[]> =>
     call('list_item_ids', { folderId, threaded, sort, filter, offset, limit }),

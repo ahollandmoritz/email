@@ -79,6 +79,13 @@ export interface Folder {
   syncedCount: number;
 }
 
+/** What delete_folder did: not deleted when the folder has more messages than `seen`. */
+export interface FolderDeleted {
+  deleted: boolean;
+  /** messages in it and its subfolders, as the server counts them */
+  messages: number;
+}
+
 export interface MessageSummary {
   id: number;
   folderId: number;
@@ -775,6 +782,8 @@ export interface CommandMap {
   apply_action: { args: { action: Action; messageIds: number[]; folderId: number }; ret: ActionResult };
   undo_action: { args: { opId: number }; ret: void };
   mark_folder_read: { args: { folderId: number }; ret: number };
+  create_folder: { args: { accountId: number; parentId: number | null; name: string }; ret: number };
+  delete_folder: { args: { folderId: number; seen: number }; ret: FolderDeleted };
   list_item_ids: {
     args: { folderId: number; threaded: boolean; sort: ListSort; filter?: ListFilter; offset: number; limit: number };
     ret: number[];

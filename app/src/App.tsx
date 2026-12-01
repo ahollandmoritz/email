@@ -41,7 +41,7 @@ import { flyout, RAIL_W, setFlyout, sidebarMode, toggleSidebar } from './lib/lay
 import { api, errorMessage, events } from './api';
 import { showToast } from './components/Toast';
 import { ViewMenuPopover } from './components/ViewMenu';
-import { ConfirmHost } from './components/Actions';
+import { ConfirmHost, PromptHost } from './components/Actions';
 import { isTextInput, openShortcuts, ShortcutsHost } from './components/ShortcutsSheet';
 import { openSettings, SettingsHost } from './components/Settings';
 import { commandFor } from './lib/shortcuts';
@@ -390,6 +390,7 @@ export function App() {
           <ViewMenuPopover />
           <ManageTagsHost />
           <ConfirmHost />
+          <PromptHost />
           <AiAppsHost />
           <LinkPeek />
           <ContextMenuHost />

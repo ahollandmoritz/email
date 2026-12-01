@@ -165,6 +165,11 @@ top, above the accounts (it stays there while the folders scroll); drag favorite
 Alt+↑/↓, to change their order. Drag messages onto a folder to move them there (Undo in the message
 that follows).
 
+**Folders:** right-click an account › New folder…, or a folder › New subfolder…, to make one on the
+server; right-click a folder › Delete folder… to delete it with its subfolders. It asks first when
+there's mail in it: on Gmail that mail keeps its other labels and stays in All Mail, elsewhere it's
+deleted with the folder.
+
 ![The sidebar as a rail, with all folders slid out](docs/screenshots/rail.png)
 ![The folder switcher](docs/screenshots/goto.png)
 

@@ -320,6 +320,31 @@ enum Job {
     /// Sync this folder now (e.g. Sent right after sending), rather than in the headers task's
     /// turn.
     Refresh(i64),
+    Folder(FolderRequest),
+}
+
+/// Make or delete folders on the server (`Core::create_folder`, `Core::delete_folder`).
+pub enum FolderOp {
+    /// `name` (as typed) under `parent` (a raw name; None: at the top).
+    Create { parent: Option<String>, name: String },
+    /// These folders (raw name, selectable), deepest first, unless the server counts more than
+    /// `seen` messages in them: the number the user was warned about (0: not warned).
+    Delete { folders: Vec<(String, bool)>, seen: u32 },
+}
+
+/// What a [`FolderOp`] did.
+#[derive(Debug, PartialEq)]
+pub enum FolderDone {
+    /// Its raw name.
+    Created(String),
+    Deleted,
+    /// Not deleted: the folders have this many messages, more than the user was warned about.
+    HasMessages(u32),
+}
+
+pub struct FolderRequest {
+    pub op: FolderOp,
+    pub reply: tokio::sync::oneshot::Sender<Result<FolderDone>>,
 }
 
 /// Download one omitted attachment (a single MIME part) of a stored message, or with `whole`
@@ -477,6 +502,13 @@ impl AccountSync {
     /// A message was queued for sending (or taken back): re-check the send queue.
     pub fn wake_sender(&self) {
         self.shared.sender.notify_one();
+    }
+
+    /// Make or delete folders, on the interactive connection.
+    pub fn folder_op(&self, req: FolderRequest) {
+        if let Err(mpsc::error::SendError(Job::Folder(req))) = self.urgent_tx.send(Job::Folder(req)) {
+            let _ = req.reply.send(Err(anyhow::anyhow!("This account isn't connected.")));
+        }
     }
 
     /// Fetch an omitted attachment on the interactive connection.
@@ -1420,6 +1452,7 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
         let mut bodies = Vec::new();
         let mut parts = Vec::new();
         let mut refresh: Vec<i64> = Vec::new();
+        let mut folder_ops = Vec::new();
         for j in jobs {
             match j {
                 // Bodies may have landed via a background worker in the meantime.
@@ -1428,6 +1461,7 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
                 }
                 Job::Body(id) => bodies.push(id),
                 Job::Part(p) => parts.push(p),
+                Job::Folder(f) => folder_ops.push(f),
                 Job::Refresh(f) => {
                     if !refresh.contains(&f) {
                         refresh.push(f);
@@ -1507,6 +1541,34 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
             }
             let _ = part.reply.send(result);
         }
+        for req in folder_ops {
+            // A connection proven alive, then one try: a CREATE that landed before the
+            // connection broke would fail again as "already exists".
+            if let Some(c) = conn.as_mut() {
+                if c.session.noop().await.is_err() {
+                    conn = None;
+                }
+            }
+            if conn.is_none() {
+                match shared.connect().await {
+                    Ok(c) => conn = Some(c),
+                    Err(e) => {
+                        let _ = req.reply.send(Err(e));
+                        continue;
+                    }
+                }
+            }
+            let c = conn.as_mut().unwrap();
+            let activity = c.activity.clone();
+            let result = imap::stall_timeout(&activity, Duration::from_secs(60), "changing folders", folder_job(&shared, c, &req.op))
+                .await
+                .and_then(|r| r);
+            if let Err(e) = &result {
+                tracing::warn!("folder change failed: {}", crate::imap::readable(e));
+                conn = None;
+            }
+            let _ = req.reply.send(result);
+        }
         for folder_id in refresh {
             if conn.is_none() {
                 match shared.connect().await {
@@ -1534,6 +1596,47 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
             }
         }
     }
+}
+
+/// Do a [`FolderOp`], then list the folders again (also after a failure partway: some may have
+/// gone), so the sidebar shows what the server has.
+async fn folder_job(shared: &Shared, c: &mut Connection, op: &FolderOp) -> Result<FolderDone> {
+    let done = async {
+        match op {
+            FolderOp::Create { parent, name } => {
+                let sep = c.separator(parent.as_deref()).await?;
+                let raw = imap::new_folder_raw(parent.as_deref(), name, &sep).map_err(|m| anyhow::anyhow!(m))?;
+                c.create_folder(&raw).await?;
+                tracing::info!(folder = raw, "folder created");
+                Ok(FolderDone::Created(raw))
+            }
+            FolderOp::Delete { folders, seen } => {
+                // Counted on the server: the app may not have caught up with a folder yet, and
+                // outside Gmail its messages go with it.
+                let mut n = 0u32;
+                for (raw, selectable) in folders {
+                    if *selectable {
+                        n += c.status(raw).await?.0;
+                    }
+                }
+                if n > *seen {
+                    return Ok(FolderDone::HasMessages(n));
+                }
+                for (raw, _) in folders {
+                    c.delete_folder(raw).await?;
+                    tracing::info!(folder = raw, messages = n, "folder deleted");
+                }
+                Ok(FolderDone::Deleted)
+            }
+        }
+    }
+    .await;
+    if done.is_ok() || c.session.noop().await.is_ok() {
+        let listed = c.list_folders().await?;
+        shared.store.sync_folder_list(shared.account.id, &listed)?;
+        shared.emit(CoreEvent::FoldersChanged { account_id: shared.account.id });
+    }
+    done
 }
 
 /// Outgoing mail. Waits for each queued message's send time (the undo window), sends it over

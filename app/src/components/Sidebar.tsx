@@ -1,6 +1,6 @@
 import { batch, createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, untrack } from 'solid-js';
 import { favoriteFolders, favoriteIndex, moveFavorite, pinFavorites } from '../lib/favorites';
-import { folderMenu } from './ContextMenu';
+import { accountMenu, folderMenu } from './ContextMenu';
 import { hint } from '../lib/shortcuts';
 import { createStore } from 'solid-js/store';
 import { api, errorMessage, type Account, type Folder, type FolderRole, type SyncStatus } from '../api';
@@ -57,6 +57,12 @@ export function toggleAccount(id: number) {
 export const isAccountCollapsed = (id: number) => !!ui.collapsedAccounts[id];
 function isExpanded(n: TreeNode) {
   return ui.expanded[n.key] ?? n.depth === 0;
+}
+/** Unfold the account and the folders above `f`, so it shows (a folder just made). */
+export function revealFolder(f: Folder) {
+  if (ui.collapsedAccounts[f.accountId]) toggleAccount(f.accountId);
+  for (let i = 1; i < f.path.length; i++) setUi('expanded', `${f.accountId}/${f.path.slice(0, i).join('\u0001')}`, true);
+  savePref('ui.expanded', ui.expanded);
 }
 function toggleNode(n: TreeNode) {
   setUi('expanded', n.key, !isExpanded(n));
@@ -485,7 +491,7 @@ function TreeItem(props: { node: TreeNode }) {
         }}
         onContextMenu={(e) => {
           const f = n().folder;
-          if (f?.selectable) folderMenu(e, f);
+          if (f) folderMenu(e, f);
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
@@ -725,6 +731,7 @@ function AccountSection(props: { account: Account; index: number }) {
           }
           toggleAccount(props.account.id);
         }}
+        onContextMenu={(e) => accountMenu(e, props.account)}
         aria-expanded={!collapsed()}
         title={`${accountTitle(props.account)}\nDrag (or ${platform === 'macos' ? '⌥' : 'Alt'}+↑/↓) to reorder`}
       >

@@ -627,3 +627,40 @@ async fn deleting_a_draft_that_replaced_a_server_draft_leaves_that_in_trash() {
     in_trash().await;
     assert!(a.subjects(FolderRole::Drafts).is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folders_are_made_and_deleted_with_a_warning_for_their_mail() {
+    let Some(s) = servers() else { return };
+    let user = new_user("folders");
+    let mut other = other_client(&s, &user).await;
+    let a = app(&s, &user).await;
+    folders_listed(&a).await;
+    let listed = |path: &[&str]| a.core.folders(a.account.id).unwrap().into_iter().find(|f| f.path == path);
+
+    // At the top, then one under it, its name with characters IMAP encodes.
+    let work = a.core.create_folder(a.account.id, None, "Work & Play").await.expect("a top folder");
+    assert_eq!(listed(&["Work & Play"]).map(|f| f.id), Some(work));
+    let sub = a.core.create_folder(a.account.id, Some(work), "Entwürfe").await.expect("a subfolder");
+    assert_eq!(listed(&["Work & Play", "Entwürfe"]).map(|f| f.id), Some(sub));
+    let names: Vec<_> = other.session.list(Some(""), Some("*")).await.unwrap().try_collect::<Vec<_>>().await.unwrap();
+    assert!(names.iter().any(|n| imap::decode_mutf7(n.name()) == format!("Work & Play{}Entwürfe", n.delimiter().unwrap_or("/"))));
+    // Not twice, nor with the separator in its name.
+    assert!(a.core.create_folder(a.account.id, None, "work & play").await.is_err());
+    assert!(a.core.create_folder(a.account.id, None, "a/b").await.is_err());
+    // Inbox and the like stay.
+    assert!(a.core.delete_folder(a.folder(FolderRole::Inbox).id, 0).await.is_err());
+
+    // A message in the subfolder, put there by another client (the app hasn't seen it): the
+    // server's count stops the delete, and nothing goes.
+    let raw_sub = names.iter().map(|n| n.name().to_string()).find(|n| n.contains("Entw")).unwrap();
+    append(&mut other, &raw_sub, &raw_message("Jane Doe <jane@example.test>", &user, "Keep me", 1), None).await;
+    let r = a.core.delete_folder(work, 0).await.expect("asked");
+    assert_eq!(r, mail_core::FolderDeleted { deleted: false, messages: 1 });
+    assert!(listed(&["Work & Play"]).is_some() && listed(&["Work & Play", "Entwürfe"]).is_some());
+    // Warned about it: the folder and its subfolder go.
+    let r = a.core.delete_folder(work, 1).await.expect("deleted");
+    assert!(r.deleted);
+    assert!(listed(&["Work & Play"]).is_none() && listed(&["Work & Play", "Entwürfe"]).is_none());
+    let names: Vec<_> = other.session.list(Some(""), Some("*")).await.unwrap().try_collect::<Vec<_>>().await.unwrap();
+    assert!(!names.iter().any(|n| n.name().starts_with("Work")), "gone on the server");
+}

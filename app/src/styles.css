@@ -3181,6 +3181,18 @@ html.macos .sidebar-title {
   max-width: 380px;
   padding: 22px 24px 20px;
 }
+/* name prompt (a new folder's) */
+.modal.prompt {
+  width: 380px;
+}
+.prompt-title {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.modal.prompt .form-error {
+  margin-top: 10px;
+}
 .confirm-text {
   margin: 0 0 18px;
   font-size: 14px;
