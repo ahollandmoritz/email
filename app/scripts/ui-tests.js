@@ -4329,8 +4329,10 @@ describe('drafts', () => {
       await page.locator('.sidebar .account .folder', { hasText: 'Trash' }).first().click();
       await page.locator('.folder-layer .row', { hasText: subject }).first().waitFor({ timeout: 5000 });
       await page.locator('.sidebar .account .folder', { hasText: 'Drafts' }).first().click();
-      await page.waitForTimeout(400);
-      assert.equal(await page.locator('.folder-layer .row', { hasText: subject }).count(), 1, 'one copy in Drafts: the one written here');
+      // (Once the list has caught up: it may show the server's copy a moment longer.)
+      const copies = () => page.locator('.folder-layer .row', { hasText: subject }).count();
+      await page.waitForFunction((s) => [...document.querySelectorAll('.folder-layer .row')].filter((r) => r.textContent.includes(s)).length === 1, subject, { timeout: 5000 }).catch(() => {});
+      assert.equal(await copies(), 1, 'one copy in Drafts: the one written here');
       await w.close();
       assert.deepEqual(errors, []);
     } finally {
