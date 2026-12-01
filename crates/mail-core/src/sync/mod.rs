@@ -1318,6 +1318,30 @@ async fn download(
     Ok(stored)
 }
 
+/// When to try connecting again after a failure: at once at first, then after `wait`, which
+/// doubles with each failure up to 30 s.
+struct Retry {
+    at: std::time::Instant,
+    wait: Duration,
+}
+
+impl Default for Retry {
+    fn default() -> Retry {
+        Retry { at: std::time::Instant::now(), wait: Duration::from_secs(1) }
+    }
+}
+
+impl Retry {
+    fn due(&self) -> bool {
+        std::time::Instant::now() >= self.at
+    }
+
+    fn failed(&mut self) {
+        self.at = std::time::Instant::now() + self.wait;
+        self.wait = (self.wait * 2).min(Duration::from_secs(30));
+    }
+}
+
 /// Dedicated connection for work the user is waiting on (opened messages, flag changes).
 /// Connected up front and kept alive, never busy with background downloads, and it fetches
 /// from the folder on screen (already selected, small) rather than Gmail's huge All Mail.
@@ -1325,11 +1349,21 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
     const KEEPALIVE: Duration = Duration::from_secs(4 * 60);
     let mut conn: Option<Connection> = None;
     let mut woke = imap::wake_watch();
+    // After a failed connect, the next waits a while (1 s, doubling to 30 s), however many
+    // messages are asked for meanwhile: with no network yet (just started, just woken) each
+    // one tried again at once, hundreds a second.
+    let mut retry = Retry::default();
     loop {
-        if conn.is_none() {
+        if conn.is_none() && retry.due() {
             match shared.connect().await {
-                Ok(c) => conn = Some(c),
-                Err(e) => tracing::warn!("interactive connect failed: {e:#}"),
+                Ok(c) => {
+                    conn = Some(c);
+                    retry = Retry::default();
+                }
+                Err(e) => {
+                    tracing::warn!(retry_in_s = retry.wait.as_secs(), "interactive connect failed: {e:#}");
+                    retry.failed();
+                }
             }
         }
         // Pre-select the folder on screen so the first click doesn't pay for SELECT.
@@ -1363,6 +1397,7 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
             // The connection didn't survive the sleep: a new one, ready before the first click.
             _ = woke.changed() => {
                 conn = None;
+                retry = Retry::default();
                 continue;
             }
             // Couldn't connect (no network yet after waking): try again soon, so queued actions
@@ -1405,10 +1440,17 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
         for attempt in 0..(if pending_messages { 2 } else { 0 }) {
             let started = std::time::Instant::now();
             if conn.is_none() {
+                if !retry.due() {
+                    break;
+                }
                 match shared.connect().await {
-                    Ok(c) => conn = Some(c),
+                    Ok(c) => {
+                        conn = Some(c);
+                        retry = Retry::default();
+                    }
                     Err(e) => {
-                        tracing::warn!("interactive connect failed: {}", crate::imap::readable(&e));
+                        tracing::warn!(retry_in_s = retry.wait.as_secs(), "interactive connect failed: {}", crate::imap::readable(&e));
+                        retry.failed();
                         break;
                     }
                 }
@@ -1898,3 +1940,23 @@ pub fn strategy_by_name(name: &str, chunk: u32) -> Option<Arc<dyn HeaderSync>> {
 }
 
 pub const STRATEGIES: &[&str] = &["chunked"];
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_connect_waits_longer_each_time_up_to_30_s() {
+        let mut r = Retry::default();
+        assert!(r.due(), "at once at first");
+        let waits: Vec<u64> = (0..7)
+            .map(|_| {
+                let w = r.wait.as_secs();
+                r.failed();
+                w
+            })
+            .collect();
+        assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30]);
+        assert!(!r.due(), "not again at once");
+    }
+}
