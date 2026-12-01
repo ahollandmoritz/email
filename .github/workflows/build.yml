@@ -270,6 +270,12 @@ jobs:
         run: |
           base=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
           v="${base%.*}.$(git rev-list --count HEAD)"
+          # What changed since the build before (the tag still points at it): for the notes.
+          prev=$(git rev-parse -q --verify 'refs/tags/latest^{commit}' || true)
+          if [ -n "$prev" ] && git merge-base --is-ancestor "$prev" "$GITHUB_SHA"; then
+            git log --first-parent --format='%H%x09%s' "$prev..$GITHUB_SHA" > "$RUNNER_TEMP/changes.tsv"
+            echo "PREV_VERSION=${base%.*}.$(git rev-list --count "$prev")" >> "$GITHUB_ENV"
+          fi
           git push --force origin "$GITHUB_SHA:refs/tags/latest"
           # The date in the title: GitHub shows when the release was first published, which
           # editing it doesn't change.
@@ -296,8 +302,9 @@ jobs:
           cat "$RUNNER_TEMP/latest.json"
           gh release upload latest "$RUNNER_TEMP/latest.json" --clobber
 
-      # The notes: a download table grouped by system, from the files now on the release
-      # (GitHub lists the assets flat and alphabetically; the notes show above them).
+      # The notes: what's new since the build before (from the commits along main), then a
+      # download table grouped by system, from the files now on the release (GitHub lists the
+      # assets flat and alphabetically; the notes show above them).
       - name: Release notes
         # Cosmetic, after the release is published: a failure keeps the plain notes, and
         # doesn't fail the build.
@@ -307,6 +314,6 @@ jobs:
           REPO: ${{ github.repository }}
           MAC_SIGNED: ${{ secrets.APPLE_CERTIFICATE != '' }}
         run: |
-          gh release view latest --json assets | node .github/release-notes.js "$APP_VERSION" "$GITHUB_SHA" "$REPO" "$MAC_SIGNED" "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          gh release view latest --json assets | node .github/release-notes.js "$APP_VERSION" "$GITHUB_SHA" "$REPO" "$MAC_SIGNED" "$GITHUB_REF_NAME" "$RUNNER_TEMP/changes.tsv" "${PREV_VERSION:-}" > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
           gh release edit latest --notes-file "$RUNNER_TEMP/notes.md"
