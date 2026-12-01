@@ -1971,13 +1971,6 @@ body.resizing iframe {
   padding-top: 8px;
   padding-bottom: 9px;
 }
-.search-head-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-width: 0;
-}
 /* No results: what the options limit the search to */
 .search-hint-fields {
   margin-bottom: 4px;
@@ -1985,20 +1978,14 @@ body.resizing iframe {
 }
 
 /* search header: count + reserved pending spinner slot (no layout shift) */
-.search-head-row .list-title {
-  min-width: 0;
-}
 .search-count {
   display: flex;
   align-items: center;
   gap: 6px;
   font-variant-numeric: tabular-nums;
 }
-/* With the query shown only in the search field, the count is the header's main line. */
-.search-head .search-count {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
+.list-title h2.search-count {
+  white-space: nowrap;
 }
 .search-pending {
   visibility: hidden;
@@ -2328,15 +2315,14 @@ body.resizing iframe {
   max-height: calc(var(--pane-head-h) - var(--search-bar-h));
   overflow: hidden;
 }
+/* Search results: a folder's header, with the count where the folder's name is. */
 .list-head.search-head {
-  justify-content: center;
-  gap: 6px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   padding-top: 0;
   padding-bottom: 0;
-  /* Only the count's line (the options are behind the search field's icon): no taller. */
-  height: 34px;
-  min-height: 34px;
-  max-height: 34px;
 }
 
 /* no folder selected yet: still draw the band's line */

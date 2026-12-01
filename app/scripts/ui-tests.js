@@ -1220,7 +1220,7 @@ describe('search', () => {
     }
   });
 
-  test('Only with attachments keeps the results that have attachments, and is kept', async () => {
+  test("View options' Show and Sort by apply to the results, from the results' own header", async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
       const total = async () => {
@@ -1228,33 +1228,61 @@ describe('search', () => {
         await page.waitForFunction(() => /\d+ results?$|No results/.test(document.querySelector('.search-count span')?.textContent?.trim() ?? ''));
         return Number((await page.locator('.search-count span').first().textContent()).replace(/[^\d]/g, '') || 0);
       };
+      const viewMenu = async () => {
+        await page.locator('.search-layer .view-menu-btn').click();
+        const menu = page.locator('.view-menu[role="menu"]');
+        await menu.waitFor();
+        // Under the results' button, not the hidden folder list's.
+        const btn = await page.locator('.search-layer .view-menu-btn').boundingBox();
+        const box = await menu.boundingBox();
+        assert.ok(box.y > btn.y && box.y < btn.y + btn.height + 20, 'opens under the button');
+        return menu;
+      };
       await page.fill('.search-field input', 'Northwind');
       await page.waitForSelector('.search-layer .row');
       const all = await total();
-      const icon = page.getByRole('button', { name: 'Search options' });
-      const toggle = async () => {
-        const menu = await searchOptions(page);
-        await menu.getByRole('menuitemcheckbox', { name: 'Only with attachments' }).click();
-        const on = await menu.getByRole('menuitemcheckbox', { name: 'Only with attachments' }).getAttribute('aria-checked');
-        await page.keyboard.press('Escape');
-        return on;
-      };
-      assert.equal(await toggle(), 'true');
+      // The count is the header's title, beside View options.
+      assert.equal(await page.locator('.search-layer .list-head h2.search-count').count(), 1);
+      // With attachments only: fewer, each with a paperclip, and the bar says so.
+      let menu = await viewMenu();
+      await menu.getByRole('menuitemcheckbox', { name: 'With attachments only' }).click();
+      // Conversations don't apply to results.
+      assert.equal(await menu.getByRole('menuitemcheckbox', { name: /Group by conversation/ }).getAttribute('aria-disabled'), 'true');
+      await page.keyboard.press('Escape');
       const some = await total();
       assert.ok(some > 0 && some < all, `fewer: ${all} → ${some}`);
-      // Every one shown has a paperclip; the icon says the search is narrowed.
       const rows = page.locator('.search-layer .row');
       const n = Math.min(await rows.count(), 8);
       for (let i = 0; i < n; i++) assert.equal(await rows.nth(i).locator('.clip').count(), 1, `row ${i} has an attachment`);
-      assert.match(await icon.getAttribute('class'), /narrowed/);
-      // Kept after a reload, and off again.
-      await page.reload();
-      await page.fill('.search-field input', 'Northwind');
-      await page.waitForSelector('.search-layer .row');
-      assert.equal(await total(), some);
-      assert.equal(await toggle(), 'false');
+      await hasText(page.locator('.search-layer .filter-bar .filter-what'), 'Showing: With attachments', 'the bar');
+      // The search options have no attachments choice of their own any more.
+      const opts = await searchOptions(page);
+      assert.equal(await opts.getByRole('menuitemcheckbox', { name: /with attachments/i }).count(), 0);
+      await page.keyboard.press('Escape');
+      // Show all, from the bar.
+      await page.locator('.search-layer .filter-clear').click();
       assert.equal(await total(), all);
-      assert.doesNotMatch(await icon.getAttribute('class'), /narrowed/);
+      // Unread only: a result opened (and so read) stays.
+      menu = await viewMenu();
+      await menu.getByRole('menuitemradio', { name: 'Unread only' }).click();
+      await page.keyboard.press('Escape');
+      const unread = await total();
+      assert.ok(unread > 0 && unread < all, `unread: ${unread} of ${all}`);
+      const subject = (await rows.first().locator('.row-subject').textContent()).trim();
+      await rows.first().click();
+      await hasText(reader(page), subject, 'opens');
+      await page.waitForTimeout(800);
+      assert.equal(await total(), unread, 'still there once read');
+      assert.equal((await rows.first().locator('.row-subject').textContent()).trim(), subject);
+      await page.locator('.search-layer .filter-clear').click();
+      // Sort by From: by sender.
+      menu = await viewMenu();
+      await menu.getByRole('menuitemradio', { name: 'From' }).click();
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(500);
+      const senders = await rows.locator('.row-from, .row-sender').evaluateAll((els) => els.slice(0, 12).map((e) => e.textContent.trim().toLowerCase()));
+      assert.deepEqual(senders, [...senders].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), `by sender: ${senders}`);
+      assert.equal(await total(), all);
       assert.deepEqual(errors, []);
     } finally {
       await close();

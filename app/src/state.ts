@@ -199,14 +199,6 @@ function loadFields(): SearchField[] {
 const [searchFields, setSearchFieldsSig] = createSignal<SearchField[]>(loadFields());
 export { searchQuery, searchScope, searchFields };
 
-/** Only mail with attachments (the search options' last choice); kept like the others. */
-const [searchAttachments, setSearchAttachmentsSig] = createSignal(loadPref<boolean>('ui.searchAttachments', false) === true);
-export { searchAttachments };
-export function setSearchAttachments(on: boolean): void {
-  setSearchAttachmentsSig(on);
-  savePref('ui.searchAttachments', on);
-}
-
 /** Fields for search_messages: null when all are on. */
 export const searchFieldsArg = (): SearchField[] | null =>
   searchFields().length === ALL_SEARCH_FIELDS.length ? null : searchFields();

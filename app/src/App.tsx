@@ -9,7 +9,6 @@ import {
   onAccountAdded,
   searchActive,
   searchQuery,
-  searchAttachments,
   searchScope,
   searchFieldsArg,
   selectedFolderId,
@@ -237,7 +236,9 @@ export function App() {
       folderId: searchScope() === 'folder' ? f.id : null,
       query: q,
       fields: searchFieldsArg(),
-      attachments: searchAttachments(),
+      // View options › Show applies to the results too (the same choice as the folder's).
+      filter: listFilter(),
+      sort: listSort(),
     };
     return JSON.stringify(spec);
   });

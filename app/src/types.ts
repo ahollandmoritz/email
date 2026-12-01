@@ -728,7 +728,7 @@ export interface CommandMap {
   list_groups: { args: { folderId: number; threaded: boolean; sort: ListSort; filter?: ListFilter; bounds: number[] }; ret: ListGroup[] };
   get_message: { args: { id: number; allowRemote: boolean }; ret: MessageDetail | null };
   search_index_of: {
-    args: { accountId: number | null; folderId: number | null; query: string; fields: SearchField[] | null; attachments?: boolean; id: number };
+    args: { accountId: number | null; folderId: number | null; query: string; fields: SearchField[] | null; filter?: ListFilter | null; sort?: ListSort; id: number };
     ret: number | null;
   };
   search_messages: {
@@ -739,7 +739,8 @@ export interface CommandMap {
       offset: number;
       limit: number;
       fields: SearchField[] | null;
-      attachments?: boolean;
+      filter?: ListFilter | null;
+      sort?: ListSort;
     };
     ret: MessagePage;
   };

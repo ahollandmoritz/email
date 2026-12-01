@@ -2242,7 +2242,7 @@ impl Core {
         self.store.search(account_id, folder_id, query, fields, offset, limit)
     }
 
-    /// `search`, `with_attachments`: only mail with attachments.
+    /// `search`, of only the mail `filter` shows (View options › Show), in `sort`'s order.
     #[allow(clippy::too_many_arguments)]
     pub fn search_with(
         &self,
@@ -2250,24 +2250,26 @@ impl Core {
         folder_id: Option<i64>,
         query: &str,
         fields: &[&str],
-        with_attachments: bool,
+        filter: &sort::ListFilter,
+        sort: sort::ListSort,
         offset: u32,
         limit: u32,
     ) -> Result<MessagePage> {
-        self.store.search_with(account_id, folder_id, query, fields, with_attachments, offset, limit)
+        self.store.search_with(account_id, folder_id, query, fields, filter, sort, offset, limit)
     }
 
-    /// `search_index_of`, `with_attachments`: among only mail with attachments.
+    /// `search_index_of`, among only the mail `filter` shows.
     pub fn search_index_of_with(
         &self,
         account_id: impl Into<Option<i64>>,
         folder_id: Option<i64>,
         query: &str,
         fields: &[&str],
-        with_attachments: bool,
+        filter: &sort::ListFilter,
+        sort: sort::ListSort,
         id: i64,
     ) -> Result<Option<u32>> {
-        self.store.search_index_of_with(account_id, folder_id, query, fields, with_attachments, id)
+        self.store.search_index_of_with(account_id, folder_id, query, fields, filter, sort, id)
     }
 
     /// Where message `id` is among a search's results, or None if it isn't one.

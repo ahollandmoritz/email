@@ -96,8 +96,9 @@ message count shows everything. In Sent and Drafts each message shows who it wen
 **Search** as you type, over senders, recipients, subjects, the text of your mail and its
 attachments (their names, and if you turn it on the text in PDFs and plain-text files on
 your computer), in every
-account, every folder or just the current one, matching in all of them or only some ("Match in"),
-and only mail with attachments if you like: all in the options next to the search field. It understands
+account, every folder or just the current one, matching in all of them or only some ("Match in"):
+both in the options next to the search field. The results sort and filter (unread, starred, with
+attachments) with View options, as a folder does. It understands
 `from:`, `to:`, `subject:`, `body:`, `attachment:`, `"exact phrases"` and `-exclusions`.
 
 ![Search results for "from:sarah roadmap"](docs/screenshots/search.png)

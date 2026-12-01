@@ -1360,9 +1360,13 @@ export function createMockBackend(): Backend {
     folderId: number | null,
     query: string,
     fields: SearchField[] | null,
-    /** only mail with attachments */
-    attachments = false,
+    /** View options › Show (the core's ListFilter) */
+    filter: ListFilter | null = null,
   ): MessageSummary[] {
+    const shown = (m: MessageSummary) =>
+      !filter ||
+      (filter.keep ?? []).includes(m.id) ||
+      ((filter.read == null || filter.read === !m.unread) && (!filter.flagged || m.flagged) && (!filter.attachments || m.hasAttachments));
     const inField = (f: SearchField) => !fields || fields.length === 0 || fields.includes(f);
     const terms: Term[] = parseQuery(query);
     if (terms.length === 0) return [];
@@ -1372,7 +1376,7 @@ export function createMockBackend(): Backend {
       const acc = accounts.find((a) => a.id === f.accountId);
       const toTokens = tokenize(`${acc?.displayName ?? ''} ${acc?.email ?? ''}`);
       for (const m of folderMsgs.get(f.id) ?? []) {
-        if (attachments && !m.hasAttachments) continue;
+        if (!shown(m)) continue;
         const fromT = tokenize(`${m.fromName} ${m.fromAddr}`);
         const subjT = tokenize(m.subject);
         // The demo's bodies are made from the snippet.
@@ -1484,7 +1488,10 @@ export function createMockBackend(): Backend {
   }
   /** The folder's messages in `sort`'s order (by date: as kept, newest first). */
   function sortedIn(folderId: number, sort: ListSort, f?: ListFilter): MessageSummary[] {
-    const list = filteredIn(folderId, f, false);
+    return sortResults(filteredIn(folderId, f, false), sort);
+  }
+  /** Messages (newest first) in `sort`'s order, newest first within each key. */
+  function sortResults(list: MessageSummary[], sort: ListSort): MessageSummary[] {
     if (sort === 'received') return list;
     if (sort === 'size') {
       return list
@@ -1889,16 +1896,16 @@ export function createMockBackend(): Backend {
         messages: list.slice(offset, offset + limit).map((m) => ({ ...m })),
       };
     },
-    async search_messages({ accountId, folderId, query, offset, limit, fields, attachments }) {
+    async search_messages({ accountId, folderId, query, offset, limit, fields, filter, sort }) {
       await latency();
-      const key = `${accountId}|${folderId}|${query}|${fields?.join(',') ?? ''}|${attachments ? 1 : 0}`;
-      if (searchCache?.key !== key) searchCache = { key, results: runSearch(accountId, folderId, query, fields, !!attachments) };
+      const key = `${accountId}|${folderId}|${query}|${fields?.join(',') ?? ''}|${JSON.stringify(filter ?? null)}|${sort ?? 'received'}`;
+      if (searchCache?.key !== key) searchCache = { key, results: sortResults(runSearch(accountId, folderId, query, fields, filter ?? null), sort ?? 'received') };
       const results = searchCache.results;
       return { total: results.length, messages: results.slice(offset, offset + limit).map((m) => ({ ...m })) };
     },
-    async search_index_of({ accountId, folderId, query, fields, attachments, id }) {
+    async search_index_of({ accountId, folderId, query, fields, filter, sort, id }) {
       await latency();
-      const i = runSearch(accountId, folderId, query, fields, !!attachments).findIndex((m) => m.id === id);
+      const i = sortResults(runSearch(accountId, folderId, query, fields, filter ?? null), sort ?? 'received').findIndex((m) => m.id === id);
       return i < 0 ? null : i;
     },
     async list_threads({ folderId, offset, limit, scope, includeTrash, filter }) {

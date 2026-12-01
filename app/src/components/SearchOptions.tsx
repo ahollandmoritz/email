@@ -5,11 +5,9 @@ import {
   ALL_SEARCH_FIELDS,
   folderById,
   SEARCH_FIELDS,
-  searchAttachments,
   searchFields,
   searchScope,
   selectedFolderId,
-  setSearchAttachments,
   setSearchFields,
   setSearchScope,
   toggleSearchField,
@@ -22,8 +20,9 @@ import { CheckIcon, SlidersIcon } from './Icons';
 // The search options, in one menu behind an icon after the search field: where to look (All
 // accounts, All folders, the current folder), what plain words are matched in (Match in: any
 // of them together; it stays open while ticking, ⌥/Alt-click ticks only that one, Everything
-// ticks them all or unticks them all), and only mail with attachments. The icon turns the
-// accent colour, with a dot, while Match in or the attachments narrow the search.
+// ticks them all or unticks them all). The icon turns the accent colour, with a dot, while
+// Match in narrows the search. (Unread, starred and with attachments only are View options › Show,
+// which the results' header has as a folder's does.)
 
 const MENU_W = 230;
 const ALT = platform === 'macos' ? '⌥' : 'Alt';
@@ -34,7 +33,7 @@ const folderName = () => folderById(selectedFolderId())?.displayName ?? 'This fo
 const scopeLabel = () => (scope() === 'accounts' ? 'All accounts' : scope() === 'all' ? 'All folders' : folderName());
 const allFields = () => searchFields().length === ALL_SEARCH_FIELDS.length;
 /** Anything other than the defaults: the button shows a dot. */
-const narrowed = () => !allFields() || searchAttachments();
+const narrowed = () => !allFields();
 
 export function SearchOptions() {
   const [anchor, setAnchor] = createSignal<HTMLElement | null>(null);
@@ -46,7 +45,7 @@ export function SearchOptions() {
         aria-label="Search options"
         aria-haspopup="menu"
         aria-expanded={!!anchor()}
-        title={`Search options: ${scopeLabel()}${allFields() ? '' : ', some fields'}${searchAttachments() ? ', with attachments' : ''}`}
+        title={`Search options: ${scopeLabel()}${allFields() ? '' : ', some fields'}`}
         onClick={(e) => setAnchor(anchor() ? null : e.currentTarget)}
       >
         <SlidersIcon />
@@ -138,8 +137,6 @@ function OptionsMenu(props: { anchor: HTMLElement; onClose: (refocus: boolean) =
             )
           }
         </For>
-        <div class="vm-sep" />
-        {check(searchAttachments, 'Only with attachments', 'Only mail with attachments', () => setSearchAttachments(!searchAttachments()))}
       </div>
     </Portal>
   );

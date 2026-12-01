@@ -182,18 +182,20 @@ export const api = {
     limit: number,
     /** null = all fields */
     fields: SearchField[] | null,
-    /** only mail with attachments */
-    attachments = false,
-  ): Promise<MessagePage> => call('search_messages', { accountId, folderId, query, offset, limit, fields, attachments }),
+    /** View options › Show (null: all), with the results opened since kept */
+    filter: ListFilter | null = null,
+    sort: ListSort = 'received',
+  ): Promise<MessagePage> => call('search_messages', { accountId, folderId, query, offset, limit, fields, filter, sort }),
   /** Where a message is among a search's results; null if it isn't one. */
   searchIndexOf: (
     accountId: number | null,
     folderId: number | null,
     query: string,
     fields: SearchField[] | null,
-    attachments: boolean,
+    filter: ListFilter | null,
+    sort: ListSort,
     id: number,
-  ): Promise<number | null> => call('search_index_of', { accountId, folderId, query, fields, attachments, id }),
+  ): Promise<number | null> => call('search_index_of', { accountId, folderId, query, fields, filter, sort, id }),
   listThreads: (
     folderId: number,
     offset: number,
