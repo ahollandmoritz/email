@@ -1918,6 +1918,28 @@ export function createMockBackend(): Backend {
       emit('folders-changed', { accountId: f.accountId });
       return { deleted: true, messages };
     },
+    async rename_folder({ folderId, name }) {
+      await sleep(250);
+      const f = folders.get(folderId);
+      if (!f) throw new Error('no such folder');
+      if (f.role || f.path[0] === '[Gmail]') throw new Error(`${f.displayName} can't be renamed.`);
+      const n = name.trim();
+      if (!n) throw new Error('Give the folder a name.');
+      if (n.includes('/')) throw new Error('A folder\'s name can\'t have "/" in it (it separates folders on this server).');
+      const depth = f.path.length - 1;
+      const clash = [...folders.values()].find(
+        (g) => g.id !== f.id && g.accountId === f.accountId && g.path.length === f.path.length && f.path.slice(0, depth).every((p, i) => g.path[i] === p) && g.path[depth]?.toLowerCase() === n.toLowerCase(),
+      );
+      if (clash) throw new Error(`There's already a folder called “${clash.path[depth]}” there.`);
+      const old = [...f.path];
+      for (const g of folders.values()) {
+        if (g.accountId === f.accountId && g.path.length >= old.length && old.every((p, i) => g.path[i] === p)) {
+          g.path = [...g.path.slice(0, depth), n, ...g.path.slice(depth + 1)];
+          if (!g.role) g.displayName = g.path[g.path.length - 1] ?? g.displayName;
+        }
+      }
+      emit('folders-changed', { accountId: f.accountId });
+    },
     async mark_folder_read({ folderId }) {
       await sleep(3);
       const unread = (folderMsgs.get(folderId) ?? []).filter((m) => m.unread);

@@ -2638,6 +2638,35 @@ describe('making and deleting folders', () => {
     }
   });
 
+  test('rename a folder: its subfolders move along, it stays open, a taken name is refused', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      // Open Work, then rename it.
+      await folderIn(page, 0, 'Work').click();
+      await rightClick(page, folderIn(page, 0, 'Work'));
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Rename folder…' }).click();
+      const input = prompt(page).locator('input');
+      assert.equal(await input.inputValue(), 'Work', 'starts with its name');
+      await input.fill('receipts');
+      await prompt(page).getByRole('button', { name: 'Rename' }).click();
+      await hasText(prompt(page).locator('.form-error'), 'There\'s already a folder called “Receipts” there.', 'a name taken');
+      await input.fill('Job');
+      await input.press('Enter');
+      await prompt(page).waitFor({ state: 'detached' });
+      await folderIn(page, 0, 'Job').waitFor();
+      assert.equal(await folderIn(page, 0, 'Work').count(), 0);
+      assert.equal(await folderIn(page, 0, 'Job').getAttribute('aria-selected'), 'true', 'still open');
+      // Its subfolders came along.
+      const job = folderIn(page, 0, 'Job');
+      if ((await job.getAttribute('aria-expanded')) === 'false') await job.locator('.disclosure').click();
+      await folderIn(page, 0, 'Clients').waitFor();
+      assert.equal(await folderIn(page, 0, 'Clients').getAttribute('title'), 'Job / Clients');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a folder with mail warns with its count, as Gmail or another server keeps it; Inbox and the like have no Delete', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
@@ -2656,7 +2685,7 @@ describe('making and deleting folders', () => {
       // Another server: a container (no mail of its own) has only the folder items, and its
       // folders' mail goes for good.
       await rightClick(page, folderIn(page, 1, 'Projects'));
-      assert.deepEqual(await menuItems(page), ['New subfolder…', 'Delete folder…']);
+      assert.deepEqual(await menuItems(page), ['New subfolder…', 'Rename folder…', 'Delete folder…']);
       await page.locator('.ctx-menu .vm-item', { hasText: 'Delete folder…' }).click();
       assert.match(
         (await page.locator('.modal.confirm .confirm-text').textContent()).trim(),
@@ -2668,7 +2697,7 @@ describe('making and deleting folders', () => {
       // Sent there: a subfolder, but no Delete.
       await rightClick(page, folderIn(page, 1, 'Sent'));
       const sent = await menuItems(page);
-      assert.ok(sent.includes('New subfolder…') && !sent.includes('Delete folder…'), sent.join(', '));
+      assert.ok(sent.includes('New subfolder…') && !sent.includes('Delete folder…') && !sent.includes('Rename folder…'), sent.join(', '));
       await page.keyboard.press('Escape');
       assert.deepEqual(errors, []);
     } finally {

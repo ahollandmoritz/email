@@ -6,7 +6,7 @@ import { confirmDialog, promptDialog } from './Actions';
 import { revealFolder } from './Sidebar';
 import { favoriteFolders, favoriteIndex, isFavorite, moveFavorite, toggleFavorite } from '../lib/favorites';
 import { fmtNum } from '../lib/format';
-import { showToast } from './Toast';
+import { hideToast, showToast } from './Toast';
 import { CheckIcon } from './Icons';
 
 // A right-click menu: the webview's own (Reload, Inspect…) is replaced by the app's, at the
@@ -92,6 +92,35 @@ export function newFolder(accountId: number, parent: Folder | null): void {
   });
 }
 
+/** Ask for a new name and rename the folder where it is (its subfolders move along). It keeps
+ *  its id, so it stays open if it was; favourites follow it. */
+export function renameFolder(f: Folder): void {
+  const moved = withSubfolders(f).map((g) => ({ id: g.id, fav: isFavorite(g), was: { ...g, path: [...g.path] } }));
+  promptDialog({
+    title: 'Rename folder',
+    label: 'Name',
+    ok: 'Rename',
+    value: f.displayName,
+    submit: async (name) => {
+      try {
+        await api.renameFolder(f.id, name.trim());
+        const list = await refreshFolders(f.accountId);
+        for (const m of moved) {
+          const now = list.find((g) => g.id === m.id);
+          if (!m.fav || !now) continue;
+          if (isFavorite(m.was)) toggleFavorite(m.was);
+          if (!isFavorite(now)) toggleFavorite(now);
+        }
+        const now = list.find((g) => g.id === f.id);
+        if (now) revealFolder(now);
+        return null;
+      } catch (err) {
+        return errorMessage(err);
+      }
+    },
+  });
+}
+
 /** Delete a folder and its subfolders: asked first when it has mail (or subfolders). What the
  *  server counts decides: when it has more than the app knew of, it asks again with that. */
 export async function deleteFolder(f: Folder): Promise<void> {
@@ -116,12 +145,15 @@ export async function deleteFolder(f: Folder): Promise<void> {
       if (inbox) selectFolder(inbox.id);
     }
     let r;
+    // It's done on the server, which can take a moment: say so meanwhile.
+    const busy = showToast({ kind: 'ok', text: `Deleting “${f.displayName}”…`, ms: 150_000 });
     try {
       r = await api.deleteFolder(f.id, known);
     } catch (err) {
       showToast({ kind: 'error', text: errorMessage(err) });
       return;
     }
+    hideToast(busy);
     if (r.deleted) {
       for (const g of doomed) if (isFavorite(g)) toggleFavorite(g);
       showToast({ kind: 'ok', text: `Deleted “${f.displayName}”`, ms: 3000 });
@@ -160,7 +192,12 @@ export function folderMenu(e: MouseEvent, f: Folder): void {
     );
   }
   if (takesSubfolder(f)) items.push({ label: 'New subfolder…', separatorBefore: items.length > 0, run: () => newFolder(f.accountId, f) });
-  if (deletableFolder(f)) items.push({ label: 'Delete folder…', separatorBefore: !takesSubfolder(f) && items.length > 0, run: () => void deleteFolder(f) });
+  if (deletableFolder(f)) {
+    items.push(
+      { label: 'Rename folder…', separatorBefore: !takesSubfolder(f) && items.length > 0, run: () => renameFolder(f) },
+      { label: 'Delete folder…', run: () => void deleteFolder(f) },
+    );
+  }
   if (items.length) openContextMenu(e, items);
 }
 

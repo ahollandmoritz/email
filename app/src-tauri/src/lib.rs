@@ -871,6 +871,12 @@ async fn delete_folder(core: State<'_, Arc<Core>>, folder_id: i64, seen: u32) ->
     core.delete_folder(folder_id, seen).await.map_err(err)
 }
 
+/// Rename a folder (its subfolders move along); it keeps its id.
+#[tauri::command]
+async fn rename_folder(core: State<'_, Arc<Core>>, folder_id: i64, name: String) -> Res<()> {
+    core.rename_folder(folder_id, &name).await.map_err(err)
+}
+
 #[tauri::command]
 async fn undo_action(core: State<'_, Arc<Core>>, op_id: i64) -> Res<()> {
     core.undo_action(op_id).map_err(err)
@@ -1897,6 +1903,7 @@ pub fn run() {
             mark_folder_read,
             create_folder,
             delete_folder,
+            rename_folder,
             list_item_ids,
             selection_info,
             sender_folders,

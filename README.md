@@ -166,7 +166,7 @@ Alt+↑/↓, to change their order. Drag messages onto a folder to move them the
 that follows).
 
 **Folders:** right-click an account › New folder…, or a folder › New subfolder…, to make one on the
-server; right-click a folder › Delete folder… to delete it with its subfolders. It asks first when
+server; right-click a folder › Rename folder… or Delete folder… (its subfolders go along). It asks first when
 there's mail in it: on Gmail that mail keeps its other labels and stays in All Mail, elsewhere it's
 deleted with the folder.
 

@@ -1100,7 +1100,7 @@ impl Core {
             Some(s) => s.folder_op(sync::FolderRequest { op, reply: tx }),
             None => bail!("This account isn't connected."),
         }
-        let raw = match rx.await.map_err(|_| anyhow!("the account stopped syncing"))?? {
+        let raw = match folder_reply(rx).await? {
             sync::FolderDone::Created(raw) => raw,
             other => bail!("unexpected: {other:?}"),
         };
@@ -1132,11 +1132,41 @@ impl Core {
             Some(s) => s.folder_op(sync::FolderRequest { op, reply: tx }),
             None => bail!("This account isn't connected."),
         }
-        Ok(match rx.await.map_err(|_| anyhow!("the account stopped syncing"))?? {
+        Ok(match folder_reply(rx).await? {
             sync::FolderDone::Deleted => FolderDeleted { deleted: true, messages: seen },
             sync::FolderDone::HasMessages(messages) => FolderDeleted { deleted: false, messages },
             other => bail!("unexpected: {other:?}"),
         })
+    }
+
+    /// Rename a folder (its subfolders move along), keeping it where it is. Not Inbox, Sent,
+    /// Trash and the like. Its id, messages and sync state are kept.
+    pub async fn rename_folder(&self, folder_id: i64, name: &str) -> Result<()> {
+        let (account_id, _) = self.store.folder(folder_id)?.ok_or_else(|| anyhow!("no such folder"))?;
+        let folders = self.store.folders(account_id)?;
+        let f = folders.iter().find(|f| f.id == folder_id).ok_or_else(|| anyhow!("no such folder"))?;
+        if !folder_rules::deletable(f) {
+            bail!("{} can't be renamed.", f.display_name);
+        }
+        let parent_path = &f.path[..f.path.len().saturating_sub(1)];
+        let parent = folders.iter().find(|p| p.path == parent_path);
+        if let Some(clash) = folder_rules::sibling_named(&folders, parent, name).filter(|c| c.id != f.id) {
+            bail!("There's already a folder called “{}” there.", clash.path.last().cloned().unwrap_or_default());
+        }
+        if f.path.last().is_some_and(|l| l == name.trim()) {
+            return Ok(());
+        }
+        let subfolders = folder_rules::with_subfolders(&folders, f).into_iter().filter(|g| g.id != f.id).map(|g| g.raw_name.clone()).collect();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let op = sync::FolderOp::Rename { raw: f.raw_name.clone(), subfolders, name: name.to_string() };
+        match self.running.lock().unwrap().get(&account_id) {
+            Some(s) => s.folder_op(sync::FolderRequest { op, reply: tx }),
+            None => bail!("This account isn't connected."),
+        }
+        match folder_reply(rx).await? {
+            sync::FolderDone::Renamed(_) => Ok(()),
+            other => bail!("unexpected: {other:?}"),
+        }
     }
 
     pub fn open_folder(&self, folder_id: i64) -> Result<()> {
@@ -2665,6 +2695,16 @@ fn not_suggested(store: &Store) -> Result<Vec<String>> {
     let mut out: Vec<String> = store.accounts()?.into_iter().map(|a| a.email.to_ascii_lowercase()).collect();
     out.extend(store.forgotten_addresses()?);
     Ok(out)
+}
+
+/// A folder change's answer, waited for at most two minutes (the connection gives up on a
+/// stalled server after one).
+async fn folder_reply(rx: tokio::sync::oneshot::Receiver<Result<sync::FolderDone>>) -> Result<sync::FolderDone> {
+    match tokio::time::timeout(std::time::Duration::from_secs(120), rx).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(_)) => Err(anyhow!("the account stopped syncing")),
+        Err(_) => Err(anyhow!("The server didn't answer. Try again in a moment.")),
+    }
 }
 
 /// What `Core::delete_folder` did.

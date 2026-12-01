@@ -142,6 +142,8 @@ export const api = {
   /** Delete a folder and its subfolders, unless the server counts more than `seen` messages in
    *  them: then `deleted: false` with that count, to warn about and ask again. */
   deleteFolder: (folderId: number, seen: number): Promise<FolderDeleted> => call('delete_folder', { folderId, seen }),
+  /** Rename a folder where it is (its subfolders move along); it keeps its id. */
+  renameFolder: (folderId: number, name: string): Promise<void> => call('rename_folder', { folderId, name }),
   /** The list's row ids from `offset` in its order (⇧-click ranges, Select All). */
   listItemIds: (folderId: number, threaded: boolean, sort: ListSort, filter: ListFilter | undefined, offset: number, limit: number): Promise<number[]> =>
     call('list_item_ids', { folderId, threaded, sort, filter, offset, limit }),

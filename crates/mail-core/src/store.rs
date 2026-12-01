@@ -1287,6 +1287,30 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// A folder renamed on the server from `from` to `to` (raw names; `sep` the server's
+    /// separator), its subfolders with it: their rows take the new names and paths, keeping their
+    /// ids, messages and sync state.
+    pub fn rename_folder_rows(&self, account_id: i64, from: &str, to: &str, sep: &str) -> Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let rows: Vec<(i64, String)> = {
+            let mut stmt = tx.prepare("SELECT id, raw_name FROM folders WHERE account_id=?1")?;
+            stmt.query_map([account_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        for (id, raw) in rows {
+            let under = !sep.is_empty() && raw.strip_prefix(from).is_some_and(|rest| rest.starts_with(sep));
+            if raw != from && !under {
+                continue;
+            }
+            let new_raw = format!("{to}{}", &raw[from.len()..]);
+            let decoded = crate::imap::decode_mutf7(&new_raw);
+            let path: Vec<String> = if sep.is_empty() { vec![decoded] } else { decoded.split(sep).map(str::to_string).collect() };
+            tx.execute("UPDATE folders SET raw_name=?2, path=?3 WHERE id=?1", params![id, new_raw, serde_json::to_string(&path)?])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn folder(&self, folder_id: i64) -> Result<Option<(i64, String)>> {
         Ok(self
             .db()

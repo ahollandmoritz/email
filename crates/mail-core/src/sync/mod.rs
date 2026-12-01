@@ -330,6 +330,8 @@ pub enum FolderOp {
     /// These folders (raw name, selectable), deepest first, unless the server counts more than
     /// `seen` messages in them: the number the user was warned about (0: not warned).
     Delete { folders: Vec<(String, bool)>, seen: u32 },
+    /// `raw` to `name` (as typed), under the same parent; `subfolders` (raw names) move along.
+    Rename { raw: String, subfolders: Vec<String>, name: String },
 }
 
 /// What a [`FolderOp`] did.
@@ -338,6 +340,8 @@ pub enum FolderDone {
     /// Its raw name.
     Created(String),
     Deleted,
+    /// Its new raw name.
+    Renamed(String),
     /// Not deleted: the folders have this many messages, more than the user was warned about.
     HasMessages(u32),
 }
@@ -1410,7 +1414,9 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
 
         // Queued user actions go first: they're what the user is waiting on.
         if let Some(c) = conn.as_mut() {
-            if let Err(e) = run_outbox(&shared, c).await {
+            // It steps aside for what the user asked for meanwhile (an opened message, a folder
+            // change), and goes on after it.
+            if let Err(e) = run_outbox(&shared, c, Some(&rx)).await {
                 tracing::debug!("outbox: {}", crate::imap::readable(&e));
                 conn = None;
                 tokio::time::sleep(Duration::from_secs(2)).await;
@@ -1421,6 +1427,9 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
         let until_due = next_due.map(|t| Duration::from_millis((t - now_ms()).max(0) as u64)).unwrap_or(KEEPALIVE);
 
         let first = tokio::select! {
+            // What the user asked for first (the outbox may have stepped aside for it, its next
+            // command already due).
+            biased;
             job = rx.recv() => match job {
                 Some(j) => j,
                 None => return,
@@ -1542,10 +1551,20 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
             let _ = part.reply.send(result);
         }
         for req in folder_ops {
+            match &req.op {
+                FolderOp::Create { parent, name } => tracing::info!(?parent, name, "folder change: create"),
+                FolderOp::Delete { folders, seen } => {
+                    tracing::info!(folders = ?folders.iter().map(|f| &f.0).collect::<Vec<_>>(), seen, "folder change: delete")
+                }
+                FolderOp::Rename { raw, name, .. } => tracing::info!(raw, name, "folder change: rename"),
+            }
             // A connection proven alive, then one try: a CREATE that landed before the
             // connection broke would fail again as "already exists".
+            // Bounded: a connection the server dropped quietly can leave a NOOP unanswered for
+            // many minutes (and every folder change after it waiting).
             if let Some(c) = conn.as_mut() {
-                if c.session.noop().await.is_err() {
+                if !matches!(tokio::time::timeout(Duration::from_secs(10), c.session.noop()).await, Ok(Ok(_))) {
+                    tracing::info!("folder change: the connection didn't answer; a new one");
                     conn = None;
                 }
             }
@@ -1585,7 +1604,7 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
             // Actions queued just before (replied/forwarded markers) go first: the folder sync
             // waits for them, and this task is the one that sends them.
             let synced = async {
-                run_outbox(&shared, c).await?;
+                run_outbox(&shared, c, None).await?;
                 sync_pushed_folder(&shared, c, folder_id).await
             };
             if let Err(e) = synced.await {
@@ -1628,10 +1647,25 @@ async fn folder_job(shared: &Shared, c: &mut Connection, op: &FolderOp) -> Resul
                 }
                 Ok(FolderDone::Deleted)
             }
+            FolderOp::Rename { raw, subfolders, name } => {
+                let sep = c.separator(Some(raw)).await?;
+                let to = imap::renamed_raw(raw, name, &sep).map_err(|m| anyhow::anyhow!(m))?;
+                c.rename_folder(raw, &to).await?;
+                for sub in subfolders {
+                    if let Some(rest) = sub.strip_prefix(raw.as_str()) {
+                        c.resubscribe(sub, &format!("{to}{rest}")).await;
+                    }
+                }
+                // Before the list is read again: as new names, they'd be new folders (their
+                // messages dropped and downloaded again).
+                shared.store.rename_folder_rows(shared.account.id, raw, &to, &sep)?;
+                tracing::info!(from = raw, to, "folder renamed");
+                Ok(FolderDone::Renamed(to))
+            }
         }
     }
     .await;
-    if done.is_ok() || c.session.noop().await.is_ok() {
+    if done.is_ok() || matches!(tokio::time::timeout(Duration::from_secs(10), c.session.noop()).await, Ok(Ok(_))) {
         let listed = c.list_folders().await?;
         shared.store.sync_folder_list(shared.account.id, &listed)?;
         shared.emit(CoreEvent::FoldersChanged { account_id: shared.account.id });
@@ -1828,7 +1862,12 @@ fn is_rejection(e: &anyhow::Error) -> bool {
 /// puts back just that message (its other commands aren't sent) and the rest go on; one that
 /// can't be tied to its messages rolls the whole action back. Either way the user is told.
 /// Connection trouble retries with backoff.
-async fn run_outbox(shared: &Shared, conn: &mut Connection) -> Result<()> {
+///
+/// With `yield_to`, it stops between two commands when a job is waiting there (the user's: an
+/// opened message, a folder change), leaving the rest queued (the commands sent so far are
+/// recorded as each goes, and the action stays started, so it can't be undone halfway); the
+/// next call goes on from there. A batch of hundreds of label changes takes minutes on Gmail.
+async fn run_outbox(shared: &Shared, conn: &mut Connection, yield_to: Option<&mpsc::UnboundedReceiver<Job>>) -> Result<()> {
     use crate::actions::ServerOp;
     while let Some(op) = shared.store.claim_due_op(shared.account.id, now_ms())? {
         let mut ops: Vec<ServerOp> = serde_json::from_str(&op.ops).unwrap_or_default();
@@ -1839,7 +1878,13 @@ async fn run_outbox(shared: &Shared, conn: &mut Connection) -> Result<()> {
         let mut refused: Vec<i64> = Vec::new();
         let mut first_refusal: Option<anyhow::Error> = None;
         let (count, mut done) = (ops.len(), 0usize);
+        let mut paused = false;
         while !ops.is_empty() {
+            if yield_to.is_some_and(|rx| !rx.is_empty()) {
+                tracing::info!(op = op.id, done, left = ops.len(), "queued action steps aside for the user's request");
+                paused = true;
+                break;
+            }
             let activity = conn.activity.clone();
             let sent = if let ServerOp::Graph { .. } | ServerOp::GraphReport { .. } = &ops[0] {
                 run_graph_op(shared, &ops[0]).await
@@ -1919,6 +1964,10 @@ async fn run_outbox(shared: &Shared, conn: &mut Connection) -> Result<()> {
                 },
             });
             shared.emit(CoreEvent::FoldersChanged { account_id: shared.account.id });
+        }
+        // Stepped aside: the rest stays queued (said above what was put back so far).
+        if paused {
+            return Ok(());
         }
         match failure {
             None => {

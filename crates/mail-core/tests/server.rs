@@ -664,3 +664,40 @@ async fn folders_are_made_and_deleted_with_a_warning_for_their_mail() {
     let names: Vec<_> = other.session.list(Some(""), Some("*")).await.unwrap().try_collect::<Vec<_>>().await.unwrap();
     assert!(!names.iter().any(|n| n.name().starts_with("Work")), "gone on the server");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renamed_folder_keeps_its_mail_and_takes_its_subfolders_along() {
+    let Some(s) = servers() else { return };
+    let user = new_user("rename");
+    let mut other = other_client(&s, &user).await;
+    let a = app(&s, &user).await;
+    folders_listed(&a).await;
+    let by_id = |id: i64| a.core.folders(a.account.id).unwrap().into_iter().find(|f| f.id == id);
+
+    let projects = a.core.create_folder(a.account.id, None, "Projects").await.unwrap();
+    let year = a.core.create_folder(a.account.id, Some(projects), "2026").await.unwrap();
+    a.core.create_folder(a.account.id, None, "Done").await.unwrap();
+    let raw_year = by_id(year).unwrap().raw_name;
+    append(&mut other, &raw_year, &raw_message("Jane Doe <jane@example.test>", &user, "Plans", 1), None).await;
+    a.core.open_folder(year).unwrap();
+    until("the message in Projects/2026", 30, || a.core.list_messages(year, 0, 10).map(|p| p.total == 1).unwrap_or(false)).await;
+
+    // Not to a name beside it already.
+    assert!(a.core.rename_folder(projects, "done").await.is_err());
+    // Renamed: the same folders (ids), new names, here and on the server; the message stays.
+    a.core.rename_folder(projects, "Archive & Old").await.expect("renamed");
+    assert_eq!(by_id(projects).unwrap().path, vec!["Archive & Old"]);
+    assert_eq!(by_id(year).unwrap().path, vec!["Archive & Old", "2026"]);
+    assert_eq!(a.core.list_messages(year, 0, 10).unwrap().total, 1, "kept, not dropped");
+    let names: Vec<String> =
+        other.session.list(Some(""), Some("*")).await.unwrap().try_collect::<Vec<_>>().await.unwrap().iter().map(|n| imap::decode_mutf7(n.name())).collect();
+    assert!(names.iter().any(|n| n == "Archive & Old") && names.iter().any(|n| n.starts_with("Archive & Old") && n.ends_with("2026")), "{names:?}");
+    assert!(!names.iter().any(|n| n.starts_with("Projects")));
+    // Still in sync afterwards: mail put there now arrives.
+    let raw_year = by_id(year).unwrap().raw_name;
+    append(&mut other, &raw_year, &raw_message("Jane Doe <jane@example.test>", &user, "More plans", 2), None).await;
+    a.core.open_folder(year).unwrap();
+    until("new mail in the renamed folder", 30, || a.core.list_messages(year, 0, 10).map(|p| p.total == 2).unwrap_or(false)).await;
+    // Inbox and the like keep their names.
+    assert!(a.core.rename_folder(a.folder(FolderRole::Inbox).id, "Post").await.is_err());
+}

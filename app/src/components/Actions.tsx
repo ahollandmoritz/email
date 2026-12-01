@@ -109,6 +109,8 @@ export interface PromptReq {
   text?: string;
   label: string;
   ok: string;
+  /** What the field starts with (selected, to type over). */
+  value?: string;
   submit: (value: string) => Promise<string | null>;
 }
 const [promptReq, setPromptReq] = createSignal<PromptReq | null>(null);
@@ -117,6 +119,7 @@ export function promptDialog(req: PromptReq): void {
 }
 export function PromptHost() {
   const [value, setValue] = createSignal('');
+  createEffect(() => setValue(promptReq()?.value ?? ''));
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
   const close = () => {
@@ -156,7 +159,12 @@ export function PromptHost() {
                   setError(null);
                 }}
                 disabled={busy()}
-                ref={(el) => queueMicrotask(() => el.focus())}
+                ref={(el) =>
+                  queueMicrotask(() => {
+                    el.focus();
+                    el.select();
+                  })
+                }
               />
             </label>
             <Show when={error()}>

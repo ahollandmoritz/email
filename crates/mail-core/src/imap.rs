@@ -529,6 +529,26 @@ impl Connection {
         Ok(())
     }
 
+    /// Rename the folder `from` to `to` (raw names); its subfolders move along (RFC 3501). The
+    /// subscription follows it, best effort.
+    pub async fn rename_folder(&mut self, from: &str, to: &str) -> Result<()> {
+        if self.selected.as_deref() == Some(from) {
+            self.session.close().await.with_context(|| format!("closing {from}"))?;
+            self.selected = None;
+        }
+        self.session.rename(from, to).await.with_context(|| format!("renaming {from} to {to}"))?;
+        self.resubscribe(from, to).await;
+        Ok(())
+    }
+
+    /// Move a subscription from a folder's old name to its new one (a rename), best effort.
+    pub async fn resubscribe(&mut self, from: &str, to: &str) {
+        let _ = self.session.unsubscribe(from).await;
+        if let Err(e) = self.session.subscribe(to).await {
+            tracing::warn!("subscribing to the renamed folder {to}: {}", readable(&anyhow::Error::from(e)));
+        }
+    }
+
     /// The fetch query for header sync.
     pub fn header_query(&self) -> String {
         let gm = if self.caps.gmail { " X-GM-MSGID X-GM-LABELS" } else { "" };
@@ -1071,6 +1091,13 @@ pub fn new_folder_raw(parent: Option<&str>, name: &str, sep: &str) -> std::resul
     })
 }
 
+/// A folder's raw name after renaming it to `name`: the same parent (the part before its last
+/// separator `sep`), the new last part.
+pub fn renamed_raw(raw: &str, name: &str, sep: &str) -> std::result::Result<String, String> {
+    let parent = if sep.is_empty() { None } else { raw.rsplit_once(sep).map(|(p, _)| p) };
+    new_folder_raw(parent, name, sep)
+}
+
 /// Server settings for any address: well-known domains first, then the domain's MX records,
 /// which reveal Google Workspace and Microsoft 365 custom domains.
 pub async fn discover_server(email: &str) -> Option<(&'static str, u16, crate::model::Provider)> {
@@ -1153,6 +1180,14 @@ mod tests {
         assert_eq!(encode_mutf7("Tom & Jerry"), "Tom &- Jerry");
         assert_eq!(encode_mutf7("Entwürfe"), "Entw&APw-rfe");
         assert_eq!(encode_mutf7("日本語"), "&ZeVnLIqe-");
+    }
+
+    #[test]
+    fn a_renamed_folder_s_name() {
+        assert_eq!(renamed_raw("Work/Clients", "Customers", "/").unwrap(), "Work/Customers");
+        assert_eq!(renamed_raw("Receipts", "Bills & Receipts", "/").unwrap(), "Bills &- Receipts");
+        assert_eq!(renamed_raw("INBOX.Work", "Job", ".").unwrap(), "INBOX.Job");
+        assert!(renamed_raw("Work", "a/b", "/").is_err());
     }
 
     #[test]
