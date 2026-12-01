@@ -2229,9 +2229,10 @@ impl Core {
         self.store.list_threads_filtered(folder_id, scope, filter, offset, limit)
     }
 
+    /// `account_id` None: every account.
     pub fn search(
         &self,
-        account_id: i64,
+        account_id: impl Into<Option<i64>>,
         folder_id: Option<i64>,
         query: &str,
         fields: &[&str],
@@ -2241,8 +2242,38 @@ impl Core {
         self.store.search(account_id, folder_id, query, fields, offset, limit)
     }
 
+    /// `search`, of only the mail `filter` shows (View options › Show), in `sort`'s order.
+    #[allow(clippy::too_many_arguments)]
+    pub fn search_with(
+        &self,
+        account_id: impl Into<Option<i64>>,
+        folder_id: Option<i64>,
+        query: &str,
+        fields: &[&str],
+        filter: &sort::ListFilter,
+        sort: sort::ListSort,
+        offset: u32,
+        limit: u32,
+    ) -> Result<MessagePage> {
+        self.store.search_with(account_id, folder_id, query, fields, filter, sort, offset, limit)
+    }
+
+    /// `search_index_of`, among only the mail `filter` shows.
+    pub fn search_index_of_with(
+        &self,
+        account_id: impl Into<Option<i64>>,
+        folder_id: Option<i64>,
+        query: &str,
+        fields: &[&str],
+        filter: &sort::ListFilter,
+        sort: sort::ListSort,
+        id: i64,
+    ) -> Result<Option<u32>> {
+        self.store.search_index_of_with(account_id, folder_id, query, fields, filter, sort, id)
+    }
+
     /// Where message `id` is among a search's results, or None if it isn't one.
-    pub fn search_index_of(&self, account_id: i64, folder_id: Option<i64>, query: &str, fields: &[&str], id: i64) -> Result<Option<u32>> {
+    pub fn search_index_of(&self, account_id: impl Into<Option<i64>>, folder_id: Option<i64>, query: &str, fields: &[&str], id: i64) -> Result<Option<u32>> {
         self.store.search_index_of(account_id, folder_id, query, fields, id)
     }
 

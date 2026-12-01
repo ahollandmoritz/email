@@ -1939,15 +1939,17 @@ impl Store {
         Ok(view)
     }
 
-    /// A search's condition on `messages m` and its parameters: ?1 account, ?2 folder, ?3 limit,
-    /// ?4 offset, then each term's expressions and each tag. None when it finds nothing.
-    #[allow(clippy::type_complexity)]
+    /// A search's condition on `messages m` and its parameters: ?1 account (NULL: every
+    /// account), ?2 folder, ?3 limit, ?4 offset, then each term's expressions and each tag. None
+    /// when it finds nothing. `filter`: View options › Show (unread, starred, with attachments).
+    #[allow(clippy::type_complexity, clippy::too_many_arguments)]
     fn search_scope(
         &self,
-        account_id: i64,
+        account_id: Option<i64>,
         folder_id: Option<i64>,
         query: &str,
         fields: &[&str],
+        filter: &ListFilter,
         limit: u32,
         offset: u32,
     ) -> Result<Option<(String, Vec<Box<dyn rusqlite::ToSql>>)>> {
@@ -1961,10 +1963,11 @@ impl Store {
         let mut args: Vec<Box<dyn rusqlite::ToSql>> =
             vec![Box::new(account_id), Box::new(folder_id), Box::new(limit), Box::new(offset)];
         let mut scope = String::from(
-            "m.account_id = ?1
+            "(?1 IS NULL OR m.account_id = ?1)
              AND (?2 IS NULL OR EXISTS (SELECT 1 FROM entries e WHERE e.message_id = m.id AND e.folder_id = ?2))
              AND EXISTS (SELECT 1 FROM entries e WHERE e.message_id = m.id)",
         );
+        scope.push_str(&filter.sql_keeping("m.id"));
         // A term matches in the header index or in the text: the union of the two.
         for t in terms.into_iter().flatten() {
             let mut sets = Vec::new();
@@ -1987,34 +1990,78 @@ impl Store {
 
     /// Where message `id` is among a search's results (newest first), or None if it isn't one:
     /// so a list can keep it selected before its page has loaded.
-    pub fn search_index_of(&self, account_id: i64, folder_id: Option<i64>, query: &str, fields: &[&str], id: i64) -> Result<Option<u32>> {
-        let Some((scope, mut args)) = self.search_scope(account_id, folder_id, query, fields, 0, 0)? else { return Ok(None) };
+    pub fn search_index_of(&self, account_id: impl Into<Option<i64>>, folder_id: Option<i64>, query: &str, fields: &[&str], id: i64) -> Result<Option<u32>> {
+        self.search_index_of_with(account_id, folder_id, query, fields, &ListFilter::default(), ListSort::Received, id)
+    }
+
+    /// `search_index_of`, among only the mail `filter` shows, in `sort`'s order.
+    pub fn search_index_of_with(
+        &self,
+        account_id: impl Into<Option<i64>>,
+        folder_id: Option<i64>,
+        query: &str,
+        fields: &[&str],
+        filter: &ListFilter,
+        sort: ListSort,
+        id: i64,
+    ) -> Result<Option<u32>> {
+        let Some((scope, mut args)) = self.search_scope(account_id.into(), folder_id, query, fields, filter, 0, 0)? else { return Ok(None) };
         args.push(Box::new(id));
         let n = args.len();
         // ?3/?4 unused here but kept, so the numbering is the same as the search's.
-        let sql = format!(
-            "SELECT (SELECT count(*) FROM messages m WHERE {scope}
-                       AND (m.date > t.date OR (m.date = t.date AND m.id > t.id)))
-             FROM messages t WHERE t.id = ?{n} AND ?3 IS NOT NULL AND ?4 IS NOT NULL
-               AND EXISTS (SELECT 1 FROM messages m WHERE {scope} AND m.id = ?{n})"
-        );
+        let sql = match sort.key_sql() {
+            None => format!(
+                "SELECT (SELECT count(*) FROM messages m WHERE {scope}
+                           AND (m.date > t.date OR (m.date = t.date AND m.id > t.id)))
+                 FROM messages t WHERE t.id = ?{n} AND ?3 IS NOT NULL AND ?4 IS NOT NULL
+                   AND EXISTS (SELECT 1 FROM messages m WHERE {scope} AND m.id = ?{n})"
+            ),
+            // By a key: its place among the results in the same order as the page's.
+            Some(k) => format!(
+                "SELECT i FROM (SELECT m.id, row_number() OVER (ORDER BY {k}, m.date DESC, m.id DESC) - 1 AS i
+                                FROM messages m WHERE {scope} AND ?3 IS NOT NULL AND ?4 IS NOT NULL)
+                 WHERE id = ?{n}"
+            ),
+        };
         let db = self.rdb();
         Ok(db.query_row(&sql, rusqlite::params_from_iter(args.iter().map(|b| b.as_ref())), |r| r.get(0)).optional()?)
     }
 
     /// Quick search over sender, recipients, subject and the text of messages whose body is
     /// here (see `crate::search`), newest first.
-    /// `folder_id` restricts to one folder; otherwise the whole account.
+    /// `folder_id` restricts to one folder; otherwise the whole account; `account_id` None:
+    /// every account.
     pub fn search(
         &self,
-        account_id: i64,
+        account_id: impl Into<Option<i64>>,
         folder_id: Option<i64>,
         query: &str,
         fields: &[&str],
         offset: u32,
         limit: u32,
     ) -> Result<MessagePage> {
-        let Some((scope, args)) = self.search_scope(account_id, folder_id, query, fields, limit, offset)? else {
+        self.search_with(account_id, folder_id, query, fields, &ListFilter::default(), ListSort::Received, offset, limit)
+    }
+
+    /// `search`, of only the mail `filter` shows, in `sort`'s order (newest first within each
+    /// sender, recipient or size).
+    #[allow(clippy::too_many_arguments)]
+    pub fn search_with(
+        &self,
+        account_id: impl Into<Option<i64>>,
+        folder_id: Option<i64>,
+        query: &str,
+        fields: &[&str],
+        filter: &ListFilter,
+        sort: ListSort,
+        offset: u32,
+        limit: u32,
+    ) -> Result<MessagePage> {
+        let order = match sort.key_sql() {
+            None => "m.date DESC, m.id DESC".to_string(),
+            Some(k) => format!("{k}, m.date DESC, m.id DESC"),
+        };
+        let Some((scope, args)) = self.search_scope(account_id.into(), folder_id, query, fields, filter, limit, offset)? else {
             return Ok(MessagePage { total: 0, messages: vec![] });
         };
         let db = self.rdb();
@@ -2034,7 +2081,7 @@ impl Store {
                     m.subject, m.from_name, m.from_addr, m.date, m.snippet, m.flags,
                     m.has_attachments, m.has_body, m.keywords,
                     (SELECT o.failed IS NOT NULL FROM outgoing o WHERE o.id = m.pending_send), m.draft_id, m.size, m.to_addrs
-             FROM {from} WHERE {scope} ORDER BY m.date DESC, m.id DESC LIMIT ?3 OFFSET ?4"
+             FROM {from} WHERE {scope} ORDER BY {order} LIMIT ?3 OFFSET ?4"
         ))?;
         let rows = stmt.query_map(rusqlite::params_from_iter(args.iter().map(|b| b.as_ref())), placed_summary)?;
         Ok(MessagePage { total, messages: rows.collect::<rusqlite::Result<_>>()? })
@@ -5471,6 +5518,59 @@ mod tests {
         let draft = store.search(acct.id, None, "draft", &[], 0, 50).unwrap().messages[0].id;
         assert_eq!(store.search_index_of(acct.id, None, "ada", &[], draft).unwrap(), None, "not one of them");
         assert_eq!(store.search_index_of(acct.id, None, "", &[], draft).unwrap(), None);
+        // Every account: another account's mail too, each in its own folder, newest first.
+        let other = store.insert_account("y@example.org", "y", Provider::Imap, "h", 993).unwrap();
+        store
+            .sync_folder_list(other.id, &[ListedFolder { raw_name: "INBOX".into(), path: vec!["INBOX".into()], role: Some(FolderRole::Inbox), selectable: true }])
+            .unwrap();
+        let other_inbox = store.folders(other.id).unwrap()[0].id;
+        store.upsert_headers(other.id, other_inbox, &[mk(1, "Monthly report", ("Cy", "cy@example.org"), "y@example.org")], &HashMap::new()).unwrap();
+        assert_eq!(store.search(acct.id, None, "report", &[], 0, 50).unwrap().total, 2, "one account: its own");
+        let all = store.search(None, None, "report", &[], 0, 50).unwrap();
+        assert_eq!(all.total, 3);
+        let places: std::collections::BTreeSet<_> = all.messages.iter().map(|m| m.folder_id).collect();
+        assert_eq!(places, [inbox, other_inbox].into(), "each in its own account's folder");
+        let monthly = all.messages.iter().find(|m| m.subject == "Monthly report").unwrap();
+        let at = all.messages.iter().position(|m| m.id == monthly.id).unwrap() as u32;
+        assert_eq!(store.search_index_of(None, None, "report", &[], monthly.id).unwrap(), Some(at));
+        assert_eq!(store.search_index_of(acct.id, None, "report", &[], monthly.id).unwrap(), None, "not in this account");
+        // Only with attachments: the weekly report has one.
+        let weekly = store.search(acct.id, None, "\"weekly report\" -draft", &[], 0, 50).unwrap().messages[0].id;
+        store.db().execute("UPDATE messages SET has_attachments = 1 WHERE id = ?1", [weekly]).unwrap();
+        let shown = |f: &ListFilter| {
+            let page = store.search_with(None, None, "report", &[], f, ListSort::Received, 0, 50).unwrap();
+            assert_eq!(page.total as usize, page.messages.len());
+            page.messages.iter().map(|m| m.id).collect::<Vec<_>>()
+        };
+        let attachments = ListFilter { attachments: true, ..Default::default() };
+        assert_eq!(shown(&attachments), vec![weekly]);
+        assert_eq!(store.search_index_of_with(None, None, "report", &[], &attachments, ListSort::Received, weekly).unwrap(), Some(0));
+        assert_eq!(store.search_index_of_with(None, None, "report", &[], &attachments, ListSort::Received, monthly.id).unwrap(), None, "no attachments");
+        // Unread only and starred only: the monthly report is unread, the weekly one starred.
+        store.db().execute("UPDATE messages SET flags = 1", []).unwrap();
+        store.db().execute("UPDATE messages SET flags = 0 WHERE id = ?1", [monthly.id]).unwrap();
+        store.db().execute("UPDATE messages SET flags = 3 WHERE id = ?1", [weekly]).unwrap();
+        assert_eq!(shown(&ListFilter { read: Some(false), ..Default::default() }), vec![monthly.id]);
+        assert_eq!(shown(&ListFilter { flagged: true, ..Default::default() }), vec![weekly]);
+        // One opened from the results is kept, whatever the filter says.
+        let kept = ListFilter { flagged: true, keep: vec![monthly.id], ..Default::default() };
+        assert_eq!(shown(&kept).len(), 2);
+        assert!(store.search_index_of_with(None, None, "report", &[], &kept, ListSort::Received, monthly.id).unwrap().is_some());
+        // Sorted by sender (Ada, Bob, Cy) and largest first, each one's place as the page has it.
+        let all = ListFilter::default();
+        for sort in [ListSort::From, ListSort::Size] {
+            store.db().execute("UPDATE messages SET size = id * 1000", []).unwrap();
+            let page = store.search_with(None, None, "report", &[], &all, sort, 0, 50).unwrap().messages;
+            if sort == ListSort::Size {
+                assert!(page.windows(2).all(|w| w[0].size >= w[1].size), "largest first");
+            } else {
+                let senders: Vec<_> = page.iter().map(|m| m.from_name.to_lowercase()).collect();
+                assert!(senders.windows(2).all(|w| w[0] <= w[1]), "by sender: {senders:?}");
+            }
+            for (i, m) in page.iter().enumerate() {
+                assert_eq!(store.search_index_of_with(None, None, "report", &[], &all, sort, m.id).unwrap(), Some(i as u32));
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

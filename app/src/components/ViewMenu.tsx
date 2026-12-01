@@ -17,6 +17,7 @@ import {
   filterOn,
   threaded,
   threadedPref,
+  searchActive,
 } from '../state';
 
 const SORTS: { id: ListSort; label: string; title: string }[] = [
@@ -31,12 +32,18 @@ import { hint } from '../lib/shortcuts';
 import { openShortcuts } from './ShortcutsSheet';
 import { openSettings } from './Settings';
 
+/** Why the conversation choices are off while searching. */
+const SEARCH_ORDER = 'Search results are single messages';
+
 // Module-level so the menu stays open while the list remounts on "Group by conversation".
 const [open, setOpen] = createSignal(false);
 const [pos, setPos] = createSignal<{ top: number; right: number }>({ top: 0, right: 0 });
 
+/** The button it opened from: the folder's header or the search results' (the folder's stays
+ *  mounted, hidden, during a search). */
+let anchor: HTMLElement | null = null;
 function place() {
-  const btn = document.querySelector<HTMLElement>('.view-menu-btn');
+  const btn = anchor?.isConnected ? anchor : document.querySelector<HTMLElement>('.list-layer:not(.hidden) .view-menu-btn');
   if (!btn) return;
   const r = btn.getBoundingClientRect();
   setPos({ top: r.bottom + 6, right: Math.max(8, window.innerWidth - r.right) });
@@ -52,7 +59,8 @@ export function ViewMenuButton() {
       aria-expanded={open()}
       title="View options"
       aria-label="View options"
-      onClick={() => {
+      onClick={(e) => {
+        anchor = e.currentTarget;
         place();
         setOpen((v) => !v);
       }}
@@ -117,7 +125,7 @@ export function ViewMenuPopover() {
                 role="menuitemradio"
                 aria-checked={listSort() === s.id}
                 class="vm-item"
-                title={s.title}
+                title={searchActive() ? `${s.title.replace(/, grouped by .*/, '')} (search results aren't grouped)` : s.title}
                 onClick={() => setListSort(s.id)}
               >
                 <Check on={listSort() === s.id} radio />
@@ -179,11 +187,17 @@ export function ViewMenuPopover() {
           <button
             role="menuitemcheckbox"
             aria-checked={threaded()}
-            aria-disabled={listSort() !== 'received'}
+            aria-disabled={listSort() !== 'received' || searchActive()}
             class="vm-item"
-            classList={{ disabled: listSort() !== 'received' }}
-            title={listSort() !== 'received' ? 'Conversations are sorted by date: sort by Received to group them' : undefined}
-            onClick={() => listSort() === 'received' && setThreaded(!threadedPref())}
+            classList={{ disabled: listSort() !== 'received' || searchActive() }}
+            title={
+              searchActive()
+                ? SEARCH_ORDER
+                : listSort() !== 'received'
+                ? 'Conversations are sorted by date: sort by Received to group them'
+                : undefined
+            }
+            onClick={() => listSort() === 'received' && !searchActive() && setThreaded(!threadedPref())}
           >
             <Check on={threaded()} />
             <span class="vm-label">Group by conversation</span>
@@ -194,8 +208,11 @@ export function ViewMenuPopover() {
           <button
             role="menuitemradio"
             aria-checked={conversationScope() === 'folder'}
+            aria-disabled={searchActive()}
             class="vm-item"
-            onClick={() => setConversationScope('folder')}
+            classList={{ disabled: searchActive() }}
+            title={searchActive() ? SEARCH_ORDER : undefined}
+            onClick={() => !searchActive() && setConversationScope('folder')}
           >
             <Check on={conversationScope() === 'folder'} radio />
             <span class="vm-label">This folder</span>
@@ -204,8 +221,11 @@ export function ViewMenuPopover() {
           <button
             role="menuitemradio"
             aria-checked={conversationScope() === 'all'}
+            aria-disabled={searchActive()}
             class="vm-item"
-            onClick={() => setConversationScope('all')}
+            classList={{ disabled: searchActive() }}
+            title={searchActive() ? SEARCH_ORDER : undefined}
+            onClick={() => !searchActive() && setConversationScope('all')}
           >
             <Check on={conversationScope() === 'all'} radio />
             <span class="vm-label">All mail</span>
@@ -213,9 +233,11 @@ export function ViewMenuPopover() {
           <button
             role="menuitemcheckbox"
             aria-checked={includeTrash()}
+            aria-disabled={searchActive()}
             class="vm-item"
-            title="Also show messages from conversations that are in Trash or Spam"
-            onClick={() => setIncludeTrash(!includeTrash())}
+            classList={{ disabled: searchActive() }}
+            title={searchActive() ? SEARCH_ORDER : 'Also show messages from conversations that are in Trash or Spam'}
+            onClick={() => !searchActive() && setIncludeTrash(!includeTrash())}
           >
             <Check on={includeTrash()} />
             <span class="vm-label">Include Trash</span>

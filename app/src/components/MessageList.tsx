@@ -1,6 +1,6 @@
 import { type JSX, batch, on, createEffect, createMemo, createSelector, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { createVirtualizer } from '@tanstack/solid-virtual';
-import { api, type Addr, type Folder, type MessageSummary, type SearchField, type ThreadSummary } from '../api';
+import { api, type Account, type Addr, type Folder, type ListSort, type MessageSummary, type SearchField, type ThreadSummary } from '../api';
 import { createPagedList } from '../lib/messageList';
 import { senderPictures } from '../lib/senderIcons';
 import { Avatar } from './Avatar';
@@ -32,9 +32,7 @@ import {
   folderById,
   searchActive,
   searchQuery,
-  searchScope,
   setSearchQuery,
-  setSearchScope,
   selectedMessageId,
   selectedThreadId,
   selectMessage,
@@ -55,12 +53,12 @@ import {
   picked,
   setPicked,
   multiPicked,
+  type QuickFilter,
 } from '../state';
 import { platform } from '../lib/platform';
 import { ClockIcon, ForwardIcon, PaperclipIcon, ReplyIcon, StarFilledIcon, TrashIcon } from './Icons';
 import { confirmDialog } from './Actions';
 import { openContextMenu } from './ContextMenu';
-import { MatchIn } from './MatchIn';
 import { openSource } from './SourceView';
 
 /** A clock among the row's markers while a snooze is waiting to go off (its time on hover). */
@@ -75,7 +73,7 @@ function SnoozeMark(props: { until?: number | null }) {
 }
 import { ViewMenuButton } from './ViewMenu';
 import { TagDots, tintStyle } from './Tags';
-import { climbToParent, FolderCrumbs, folderPathLabel } from './FolderSwitcher';
+import { AccountDot, climbToParent, FolderCrumbs, folderPathLabel } from './FolderSwitcher';
 import { registerListNav, runAction, runShortcut } from '../lib/actions';
 import { startMessageDrag } from '../lib/messageDrag';
 import { commandFor, hint } from '../lib/shortcuts';
@@ -181,7 +179,22 @@ function ToLine(props: { to: Addr[]; re?: RegExp | null }) {
   );
 }
 
-function RowContent(props: { m: MessageSummary; re?: RegExp | null; subjRe?: RegExp | null; folderTag?: string; showSize?: boolean; spam?: boolean }) {
+/** The account a folder belongs to. */
+const accountOf = (folderId: number | null | undefined): Account | undefined => {
+  const f = folderById(folderId ?? null);
+  return f ? (accounts() ?? []).find((a) => a.id === f.accountId) : undefined;
+};
+
+function RowContent(props: {
+  m: MessageSummary;
+  re?: RegExp | null;
+  subjRe?: RegExp | null;
+  folderTag?: string;
+  /** a search of every account: the account it's in, as its marker */
+  account?: Account;
+  showSize?: boolean;
+  spam?: boolean;
+}) {
   const to = () => (oursFolder(props.m.folderId) && props.m.to?.length ? props.m.to : null);
   return (
     // A tag describes the message: shown as a bar in the first tag's colour beside the text
@@ -207,6 +220,7 @@ function RowContent(props: { m: MessageSummary; re?: RegExp | null; subjRe?: Reg
             {(t) => <ToLine to={t()} re={props.re} />}
           </Show>
         </span>
+        <Show when={props.account}>{(a) => <AccountDot account={a()} size={14} />}</Show>
         <Show when={props.folderTag}>
           <span class="folder-tag">{props.folderTag}</span>
         </Show>
@@ -246,12 +260,17 @@ function RowContent(props: { m: MessageSummary; re?: RegExp | null; subjRe?: Reg
 const FIELD_LABEL: Record<SearchField, string> = { sender: 'Sender', recipients: 'Recipients', subject: 'Subject', body: 'Text', attachments: 'Attachments' };
 
 export interface SearchSpec {
-  accountId: number;
+  /** null = every account */
+  accountId: number | null;
   /** null = all folders of the account */
   folderId: number | null;
   query: string;
   /** null = all fields */
   fields: SearchField[] | null;
+  /** View options › Show (unread, starred, with attachments) */
+  filter: QuickFilter;
+  /** View options › Sort by (no group headings in results) */
+  sort: ListSort;
 }
 
 function ThreadRowContent(props: { t: ThreadSummary; me: { name: string; email: string } | undefined; spam?: boolean }) {
@@ -348,11 +367,15 @@ export function MessageList(props: {
    *  limits only plain words: `from:ann` alone still searches.) */
   const noFields = (sp: SearchSpec | undefined) =>
     sp?.fields?.length === 0 && parseQuery(sp.query).some((t) => t.field === 'any' && !t.neg);
+  /** Results opened while a search is filtered (View options › Show): kept whatever the filter
+   *  says, as in a folder (see `kept` below). Begins again with each new search. */
+  const searchKept = new Set<number>();
+  const searchFilter = (sp: SearchSpec) => (filterOn(sp.filter) ? { ...sp.filter, keep: [...searchKept] } : null);
   const searchFetcher = (sp: SearchSpec) => (offset: number, limit: number) =>
     noFields(sp)
       ? Promise.resolve({ total: 0, items: [] as Item[] })
       : api
-          .searchMessages(sp.accountId, sp.folderId, sp.query, offset, limit, sp.fields)
+          .searchMessages(sp.accountId, sp.folderId, sp.query, offset, limit, sp.fields, searchFilter(sp), sp.sort ?? 'received')
           .then((r) => ({ total: r.total, items: r.messages as Item[] }));
   const selectedId = threaded ? selectedThreadId : selectedMessageId;
   const select = (it: Item) => (threaded ? selectThread(it as ThreadSummary) : selectMessage(it as MessageSummary));
@@ -507,9 +530,21 @@ export function MessageList(props: {
       const key = JSON.stringify(sp);
       if (!sp || key === lastKey) return;
       lastKey = key;
+      searchKept.clear();
       untrack(() => model.reset(searchFetcher(sp)));
       pendingSpec = sp;
     });
+    // One opened from the results stays when reading it (or unstarring it) takes it out of the
+    // filter.
+    createEffect(
+      on(
+        selectedId,
+        (id) => {
+          if (id != null && model.indexOfId(id) >= 0) searchKept.add(id);
+        },
+        { defer: true },
+      ),
+    );
     // The first results too (later ones go through onReset): the message open from before the
     // search stays only if it's among them; else the reader empties, not showing mail the
     // search didn't find.
@@ -530,7 +565,7 @@ export function MessageList(props: {
   function keepIfFound(sp: SearchSpec, id: number) {
     const g = ++lookGen;
     if (noFields(sp)) return void selectMessage(null);
-    void api.searchIndexOf(sp.accountId, sp.folderId, sp.query, sp.fields, id).then(
+    void api.searchIndexOf(sp.accountId, sp.folderId, sp.query, sp.fields, searchFilter(sp), sp.sort ?? 'received', id).then(
       (i) => {
         if (g !== lookGen || untrack(selectedId) !== id) return;
         if (i == null) selectMessage(null);
@@ -1055,32 +1090,10 @@ export function MessageList(props: {
     <section class="list" aria-label={search ? 'Search results' : 'Messages'}>
       <Show when={props.search}>
         {(sp) => (
+          // As a folder's header, with the count where its name is (the query is in the search field).
           <header class="list-head search-head" data-tauri-drag-region={DRAG}>
-            <div class="search-head-row" data-tauri-drag-region={DRAG}>
-              <MatchIn />
-              <div class="segmented" role="radiogroup" aria-label="Search scope">
-                <button
-                  role="radio"
-                  aria-checked={searchScope() === 'all'}
-                  classList={{ on: searchScope() === 'all' }}
-                  onClick={() => setSearchScope('all')}
-                >
-                  All folders
-                </button>
-                <button
-                  role="radio"
-                  aria-checked={searchScope() === 'folder'}
-                  classList={{ on: searchScope() === 'folder' }}
-                  onClick={() => setSearchScope('folder')}
-                  title={props.folder.displayName}
-                >
-                  {props.folder.displayName}
-                </button>
-              </div>
-            </div>
             <div class="list-title" data-tauri-drag-region={DRAG}>
-              {/* The query itself is already in the search field; show only the outcome. */}
-              <div class="list-sub search-count" data-tauri-drag-region={DRAG}>
+              <h2 class="search-count" data-tauri-drag-region={DRAG}>
                 <span>
                   <Show when={model.state.total != null} fallback="Searching…">
                     {model.state.total === 0
@@ -1098,10 +1111,19 @@ export function MessageList(props: {
                   }}
                   aria-hidden="true"
                 />
-              </div>
+              </h2>
             </div>
+            <ViewMenuButton />
           </header>
         )}
+      </Show>
+      <Show when={search && filterOn(applied()?.filter ?? NO_FILTER)}>
+        <div class="filter-bar" role="status">
+          <span class="filter-what">Showing: {filterLabel(applied()!.filter)}</span>
+          <button class="filter-clear" title="Show all results" aria-label="Show all results" onClick={() => setListFilter(NO_FILTER)}>
+            Show all
+          </button>
+        </div>
       </Show>
       <Show when={!search}>
       <header class="list-head" data-tauri-drag-region={DRAG}>
@@ -1200,6 +1222,9 @@ export function MessageList(props: {
                     <div class="search-hint-fields">
                       Only searching {applied()!.fields!.map((f) => FIELD_LABEL[f].toLowerCase()).join(' and ')}.
                     </div>
+                  </Show>
+                  <Show when={filterOn(applied()?.filter ?? NO_FILTER)}>
+                    <div class="search-hint-fields">Showing only: {filterLabel(applied()!.filter).toLowerCase()}.</div>
                   </Show>
                   Try <code>from:</code>, <code>to:</code>, <code>subject:</code>, <code>"exact phrase"</code> or{' '}
                   <code>-exclude</code>, <code>tag:work</code>
@@ -1320,6 +1345,7 @@ export function MessageList(props: {
                               ? folderById((it() as MessageSummary).folderId)?.displayName
                               : undefined
                           }
+                          account={search && applied()?.accountId == null ? accountOf((it() as MessageSummary).folderId) : undefined}
                           showSize={sort === 'size'}
                           spam={(folderById((it() as MessageSummary).folderId)?.role ?? props.folder.role) === 'junk'}
                         />

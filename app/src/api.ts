@@ -172,19 +172,30 @@ export const api = {
     call('list_groups', { folderId, threaded, sort, filter, bounds }),
   getMessage: (id: number, allowRemote: boolean): Promise<MessageDetail | null> =>
     call('get_message', { id, allowRemote }),
-  /** Quick search; `folderId: null` searches the whole account. Newest first. */
+  /** Quick search; `folderId: null` searches the whole account, `accountId: null` every
+   *  account. Newest first. */
   searchMessages: (
-    accountId: number,
+    accountId: number | null,
     folderId: number | null,
     query: string,
     offset: number,
     limit: number,
     /** null = all fields */
     fields: SearchField[] | null,
-  ): Promise<MessagePage> => call('search_messages', { accountId, folderId, query, offset, limit, fields }),
+    /** View options › Show (null: all), with the results opened since kept */
+    filter: ListFilter | null = null,
+    sort: ListSort = 'received',
+  ): Promise<MessagePage> => call('search_messages', { accountId, folderId, query, offset, limit, fields, filter, sort }),
   /** Where a message is among a search's results; null if it isn't one. */
-  searchIndexOf: (accountId: number, folderId: number | null, query: string, fields: SearchField[] | null, id: number): Promise<number | null> =>
-    call('search_index_of', { accountId, folderId, query, fields, id }),
+  searchIndexOf: (
+    accountId: number | null,
+    folderId: number | null,
+    query: string,
+    fields: SearchField[] | null,
+    filter: ListFilter | null,
+    sort: ListSort,
+    id: number,
+  ): Promise<number | null> => call('search_index_of', { accountId, folderId, query, fields, filter, sort, id }),
   listThreads: (
     folderId: number,
     offset: number,

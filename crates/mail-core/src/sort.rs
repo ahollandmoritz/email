@@ -79,6 +79,11 @@ impl ListFilter {
     /// SQL condition on `m` (messages) and `e` (entries): "" for all, else " AND (…)". The
     /// kept item is a message id, or with `threaded` a conversation id.
     pub fn sql(&self, threaded: bool) -> String {
+        self.sql_keeping(if threaded { "e.thread_id" } else { "e.message_id" })
+    }
+
+    /// `sql`, with the kept ids matched against `col` (a search has only `m`: "m.id").
+    pub fn sql_keeping(&self, col: &str) -> String {
         if self.is_all() {
             return String::new();
         }
@@ -99,7 +104,6 @@ impl ListFilter {
             return format!(" AND ({cond})");
         }
         let ids = self.keep.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
-        let col = if threaded { "e.thread_id" } else { "e.message_id" };
         format!(" AND (({cond}) OR {col} IN ({ids}))")
     }
 }

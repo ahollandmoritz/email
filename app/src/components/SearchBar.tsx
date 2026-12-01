@@ -7,6 +7,7 @@ import { newMessage } from '../lib/compose';
 import { searchActive, searchQuery, setSearchQuery } from '../state';
 import { CloseIcon, ComposeIcon, HelpIcon, SearchIcon } from './Icons';
 import { DRAG } from '../lib/platform';
+import { SearchOptions } from './SearchOptions';
 import { attachmentSearch } from '../lib/privacy';
 
 function isTypingTarget(t: EventTarget | null): boolean {
@@ -211,6 +212,7 @@ export function SearchBar() {
           </Show>
         </span>
       </label>
+      <SearchOptions />
       <button class="icon-btn search-compose" title={`New message (${hint('compose')})`} aria-label="New message" onClick={() => newMessage()}>
         <ComposeIcon />
       </button>

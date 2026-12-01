@@ -489,29 +489,37 @@ fn open_sign_in(app: &tauri::AppHandle, url: &str) {
 #[tauri::command]
 async fn search_messages(
     core: State<'_, Arc<Core>>,
-    account_id: i64,
+    account_id: Option<i64>,
     folder_id: Option<i64>,
     query: String,
     offset: u32,
     limit: u32,
     fields: Option<Vec<String>>,
+    filter: Option<ListFilter>,
+    sort: Option<ListSort>,
 ) -> Res<MessagePage> {
     let fields: Vec<&str> = fields.iter().flatten().map(String::as_str).collect();
-    timed("search", || core.search(account_id, folder_id, &query, &fields, offset, limit)).map_err(err)
+    let filter = filter.unwrap_or_default();
+    let sort = sort.unwrap_or_default();
+    timed("search", || core.search_with(account_id, folder_id, &query, &fields, &filter, sort, offset, limit)).map_err(err)
 }
 
 /// Where a message is among a search's results (None: not one of them).
 #[tauri::command]
 async fn search_index_of(
     core: State<'_, Arc<Core>>,
-    account_id: i64,
+    account_id: Option<i64>,
     folder_id: Option<i64>,
     query: String,
     fields: Option<Vec<String>>,
+    filter: Option<ListFilter>,
+    sort: Option<ListSort>,
     id: i64,
 ) -> Res<Option<u32>> {
     let fields: Vec<&str> = fields.iter().flatten().map(String::as_str).collect();
-    timed("search_index_of", || core.search_index_of(account_id, folder_id, &query, &fields, id)).map_err(err)
+    let filter = filter.unwrap_or_default();
+    let sort = sort.unwrap_or_default();
+    timed("search_index_of", || core.search_index_of_with(account_id, folder_id, &query, &fields, &filter, sort, id)).map_err(err)
 }
 
 #[tauri::command]
