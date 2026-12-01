@@ -67,8 +67,9 @@ const takesSubfolder = (f: Folder) => (providerOf(f) === 'gmail' ? deletableFold
 const withSubfolders = (f: Folder) =>
   (foldersByAccount[f.accountId] ?? []).filter((g) => g.path.length >= f.path.length && f.path.every((p, i) => g.path[i] === p));
 
-/** Ask for a name and make the folder: under `parent`, or at the top of the account. The new
- *  folder opens, its parents unfolded. */
+/** Ask for a name and make the folder: under `parent`, or at the top of the account. It shows,
+ *  its parents unfolded, but doesn't open: a folder is usually made to move mail into, from the
+ *  one on screen. */
 export function newFolder(accountId: number, parent: Folder | null): void {
   const account = (accounts() ?? []).find((a) => a.id === accountId);
   const where = parent ? `“${parent.displayName}”` : account ? accountName(account) : 'this account';
@@ -83,7 +84,6 @@ export function newFolder(accountId: number, parent: Folder | null): void {
         const list = await refreshFolders(accountId);
         const made = list.find((f) => f.id === id);
         if (made) revealFolder(made);
-        selectFolder(id);
         return null;
       } catch (err) {
         return errorMessage(err);

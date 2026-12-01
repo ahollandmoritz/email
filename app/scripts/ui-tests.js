@@ -2606,15 +2606,18 @@ describe('making and deleting folders', () => {
       await prompt(page).locator('input').press('Enter');
       await prompt(page).waitFor({ state: 'detached' });
       await folderIn(page, 0, 'Tax 2026').waitFor();
-      assert.equal(await folderIn(page, 0, 'Tax 2026').getAttribute('aria-selected'), 'true', 'opens');
+      assert.equal(await folderIn(page, 0, 'Tax 2026').getAttribute('aria-selected'), 'false', 'shown, not opened: the Inbox stays');
+      assert.match(await folderIn(page, 0, 'Inbox').first().getAttribute('class'), /\bselected\b/);
       // A subfolder under it: shown, its parent unfolded, and open.
       await rightClick(page, folderIn(page, 0, 'Tax 2026'));
       await page.locator('.ctx-menu .vm-item', { hasText: 'New subfolder…' }).click();
       await prompt(page).locator('input').fill('Q1');
       await prompt(page).getByRole('button', { name: 'Create' }).click();
       await folderIn(page, 0, 'Q1').waitFor();
-      assert.equal(await folderIn(page, 0, 'Q1').getAttribute('aria-selected'), 'true');
-      // Deleting it with its subfolder: asked (it has one), then both go, and the Inbox opens.
+      assert.equal(await folderIn(page, 0, 'Q1').getAttribute('aria-selected'), 'false', 'shown under it, its parent unfolded');
+      // Deleting it with its subfolder while one of them is open: asked (it has one), then both
+      // go, and the Inbox opens.
+      await folderIn(page, 0, 'Q1').click();
       await rightClick(page, folderIn(page, 0, 'Tax 2026'));
       await page.locator('.ctx-menu .vm-item', { hasText: 'Delete folder…' }).click();
       await hasText(page.locator('.modal.confirm .confirm-text'), 'Delete the folder “Tax 2026” and the 1 folder in it?', 'asked');
