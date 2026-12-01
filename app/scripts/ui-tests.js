@@ -959,6 +959,42 @@ describe('check for new mail', () => {
   });
 });
 
+describe('changes waiting to be sent', () => {
+  test('shown under the sync status while there are, per account in its popover; the check button stays on the status', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const ids = await page.locator('.sidebar .account').evaluateAll((els) => els.map((e) => Number(e.getAttribute('data-account-id'))));
+      const centre = async (sel) => {
+        const b = await page.locator(sel).boundingBox();
+        return b.y + b.height / 2;
+      };
+      const before = await centre('.sf-check');
+      assert.equal(await page.locator('.sf-queue').count(), 0, 'nothing waiting: no line');
+      await page.evaluate((id) => window.__pendingActions([{ accountId: id, commands: 1460 }]), ids[0]);
+      await hasTextWithin(page.locator('.sf-queue .sf-text'), '1,460 changes waiting to be sent', 4000, 'the line');
+      // Under the status, the check button still on it.
+      assert.ok((await centre('.sf-queue')) > (await centre('.sf-summary')), 'under the status');
+      assert.ok(Math.abs((await centre('.sf-check')) - (await centre('.sf-summary'))) < 2, 'the button on the status row');
+      assert.ok((await centre('.sf-check')) < before, 'moved up with the status');
+      // Per account, in the status popover.
+      await page.evaluate((list) => window.__pendingActions(list), [
+        { accountId: ids[0], commands: 1460 },
+        { accountId: ids[1], commands: 1 },
+      ]);
+      await hasTextWithin(page.locator('.sf-queue .sf-text'), '1,461 changes waiting to be sent', 4000, 'both');
+      await page.locator('.sf-summary').click();
+      assert.deepEqual(await page.locator('.sync-popover .sp-waiting').allTextContents(), ['1,460 changes to send', '1 change to send']);
+      await page.keyboard.press('Escape');
+      // All sent: gone.
+      await page.evaluate(() => window.__pendingActions([]));
+      await page.locator('.sf-queue').waitFor({ state: 'detached', timeout: 4000 });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('selected row colours', () => {
   test('a message body (its own frame) counts as the window: clicking in it stays blue, and brings the window back', async () => {
     const { page, errors, close } = await open({ threaded: false, query: '&picture' });

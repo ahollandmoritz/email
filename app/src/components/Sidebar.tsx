@@ -180,7 +180,7 @@ function ProgressTrack(props: { active: boolean; pct: number | null }) {
 }
 
 /** One account in the status popover: fixed-height row (+ the error text when failing). */
-function SyncPopoverRow(props: { account: Account; status: SyncStatus | undefined; onFix: () => void }) {
+function SyncPopoverRow(props: { account: Account; status: SyncStatus | undefined; waiting: number; onFix: () => void }) {
   const phase = () => props.status?.phase ?? 'idle';
   const active = () => ACTIVE_PHASES.has(phase());
   const pct = () => {
@@ -209,9 +209,36 @@ function SyncPopoverRow(props: { account: Account; status: SyncStatus | undefine
       <Show when={(phase() === 'error' || phase() === 'limited' || phase() === 'offline') && props.status?.message}>
         <div class="sp-error" classList={{ warn: phase() !== 'error' }}>{props.status?.message}</div>
       </Show>
+      <Show when={props.waiting > 0}>
+        <div class="sp-waiting">{`${fmtNum(props.waiting)} ${props.waiting === 1 ? 'change' : 'changes'} to send`}</div>
+      </Show>
     </div>
   );
 }
+
+/** Per account, the changes waiting to be sent (`pending_actions`), asked every 2 s while a
+ *  footer shows: a big batch of Gmail label changes goes at about one a second. */
+const [pending, setPending] = createSignal<Record<number, number>>({});
+let pendingUsers = 0;
+let pendingTimer: ReturnType<typeof setInterval> | undefined;
+function watchPending(): () => void {
+  const ask = () =>
+    api.pendingActions().then(
+      (list) => {
+        const next = Object.fromEntries(list.map((p) => [p.accountId, p.commands]));
+        if (JSON.stringify(next) !== JSON.stringify(pending())) setPending(next);
+      },
+      () => {},
+    );
+  if (pendingUsers++ === 0) {
+    void ask();
+    pendingTimer = setInterval(ask, 2000);
+  }
+  return () => {
+    if (--pendingUsers === 0) clearInterval(pendingTimer);
+  };
+}
+const changesLabel = (n: number) => `${fmtNum(n)} ${n === 1 ? 'change' : 'changes'} waiting to be sent`;
 
 /**
  * One fixed-height summary row pinned to the sidebar bottom; clicking it opens a popover
@@ -221,6 +248,8 @@ function SyncPopoverRow(props: { account: Account; status: SyncStatus | undefine
 export function SyncFooter(props: { compact?: boolean }) {
   const [open, setOpen] = createSignal(false);
   const [fixFor, setFixFor] = createSignal<Account | null>(null);
+  onCleanup(watchPending());
+  const waiting = () => Object.values(pending()).reduce((n, c) => n + c, 0);
   let rowEl!: HTMLButtonElement;
   let popEl: HTMLDivElement | undefined;
 
@@ -320,7 +349,7 @@ export function SyncFooter(props: { compact?: boolean }) {
             )}
           </Show>
           <For each={snap()}>
-            {(x) => <SyncPopoverRow account={x.account} status={x.status} onFix={() => setFixFor(x.account)} />}
+            {(x) => <SyncPopoverRow account={x.account} status={x.status} waiting={pending()[x.account.id] ?? 0} onFix={() => setFixFor(x.account)} />}
           </For>
           <div class="sp-version">{appVersion() ? `Email ${appVersion()}` : '\u00a0'}</div>
         </div>
@@ -344,6 +373,7 @@ export function SyncFooter(props: { compact?: boolean }) {
           </button>
         )}
       </Show>
+      <div class="sf-main">
       <button
         ref={rowEl}
         class="sf-row sf-summary"
@@ -375,6 +405,21 @@ export function SyncFooter(props: { compact?: boolean }) {
         >
           <RefreshIcon size={13} />
         </button>
+      </Show>
+      </div>
+      {/* Under the status: changes still to go to the server (shown only while there are). */}
+      <Show when={waiting() > 0}>
+        <div class="sf-row sf-queue" role="status" title={changesLabel(waiting())} aria-label={changesLabel(waiting())}>
+          <span class="sf-icon" aria-hidden="true">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 13V3" />
+              <path d="M4 7l4-4 4 4" />
+            </svg>
+          </span>
+          <Show when={!props.compact} fallback={<span class="sf-queue-n">{fmtNum(waiting())}</span>}>
+            <span class="sf-text">{changesLabel(waiting())}</span>
+          </Show>
+        </div>
       </Show>
       <Show when={fixFor()}>{(a) => <PasswordDialog account={a()} onClose={() => setFixFor(null)} />}</Show>
     </footer>

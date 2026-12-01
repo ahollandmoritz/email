@@ -3391,6 +3391,41 @@ html.macos .rail-top {
 .sync-footer.compact {
   padding: 4px 6px;
 }
+/* Changes waiting to be sent: under the status, in its columns; in the rail, the number. */
+.sf-queue {
+  grid-template-columns: 14px minmax(0, 1fr);
+  height: 26px;
+  padding: 0 10px;
+  font-variant-numeric: tabular-nums;
+}
+.sf-queue .sf-text {
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sf-queue-n {
+  display: none;
+}
+.sync-footer.compact .sf-queue {
+  grid-template-columns: auto;
+  justify-content: center;
+  padding: 0;
+  height: 22px;
+}
+.sync-footer.compact .sf-queue .sf-icon {
+  display: none;
+}
+.sync-footer.compact .sf-queue-n {
+  display: inline;
+  font-size: 10.5px;
+}
+.sp-waiting {
+  margin: -4px 12px 8px 34px;
+  font-size: 11.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
 .sync-footer.compact .sf-summary,
 .sync-footer.compact .sf-update {
   grid-template-columns: 14px;
@@ -7134,10 +7169,16 @@ body.dragging-message iframe {
 .sf-summary {
   grid-template-columns: 14px minmax(0, 1fr) 22px 14px;
 }
+/* The status row and its check button: the button sits over the row (a button can't hold a
+   button), centred on it, whatever shows under it. */
+.sf-main {
+  position: relative;
+}
 .sf-check {
   position: absolute;
   right: 38px;
-  bottom: 11px;
+  top: 50%;
+  transform: translateY(-50%);
   width: 22px;
   height: 22px;
   display: grid;

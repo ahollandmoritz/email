@@ -726,6 +726,8 @@ export function createMockBackend(): Backend {
   const statuses = new Map<number, SyncStatus>();
 
   let nextFolderId = 1;
+  /** Changes waiting to be sent (set by the UI tests; the demo's actions go at once). */
+  let pendingActions: { accountId: number; commands: number }[] = [];
   let nextMsgId = 1;
   let nextAccountId = 1;
 
@@ -1239,6 +1241,11 @@ export function createMockBackend(): Backend {
       __newInboxMail: () => string;
       __askClose: (quit: boolean) => boolean;
       __mcpAsk: (c: EventMap['mcp-confirm']) => Promise<boolean>;
+      __pendingActions: (list: { accountId: number; commands: number }[]) => void;
+    };
+    // Changes waiting to be sent, as the core would count them (the demo sends at once).
+    w.__pendingActions = (list) => {
+      pendingActions = list;
     };
     // An AI app asking (delete, send), as the core would: resolves with the user's answer.
     w.__mcpAsk = (c) =>
@@ -2351,6 +2358,9 @@ export function createMockBackend(): Backend {
         const name = n === 1 || dot < 0 ? a.name : `${a.name.slice(0, dot)} (${n - 1})${a.name.slice(dot)}`;
         return `/home/user/Downloads/${name}`;
       });
+    },
+    async pending_actions() {
+      return pendingActions.map((p) => ({ ...p }));
     },
     async app_version() {
       await sleep(3);

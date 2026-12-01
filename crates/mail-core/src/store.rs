@@ -3705,6 +3705,18 @@ impl Store {
         Ok(snap)
     }
 
+    /// Per account, the commands of queued actions still to go to the server: those under way or
+    /// due, and those waiting to try again; not those in their undo window (just made).
+    pub fn pending_action_counts(&self, now_ms: i64) -> Result<Vec<(i64, u32)>> {
+        let db = self.rdb();
+        let mut stmt = db.prepare_cached(
+            "SELECT account_id, sum(json_array_length(ops)) FROM pending_ops
+             WHERE started=1 OR attempts>0 OR not_before<=?1 GROUP BY account_id ORDER BY account_id",
+        )?;
+        let rows = stmt.query_map([now_ms], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The next due op for an account, marked started (no longer cancellable).
     pub fn claim_due_op(&self, account_id: i64, now_ms: i64) -> Result<Option<PendingOp>> {
         let db = self.db();
@@ -4865,6 +4877,28 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changes_waiting_to_be_sent_are_counted_per_account() {
+        let dir = std::env::temp_dir().join(format!("mail-core-pending-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let a = store.insert_account("a@example.com", "a", Provider::Imap, "h", 993).unwrap();
+        let b = store.insert_account("b@example.com", "b", Provider::Imap, "h", 993).unwrap();
+        let now = 1_000_000;
+        let three = r#"[{"op":"flags","folder":"INBOX","uid":1,"flag":"\\Seen","on":true},{"op":"flags","folder":"INBOX","uid":2,"flag":"\\Seen","on":true},{"op":"flags","folder":"INBOX","uid":3,"flag":"\\Seen","on":true}]"#;
+        let one = r#"[{"op":"flags","folder":"INBOX","uid":4,"flag":"\\Seen","on":true}]"#;
+        store.enqueue_ops(a.id, three, "{}", "[]", now - 1).unwrap();
+        store.enqueue_ops(a.id, one, "{}", "[]", now - 1).unwrap();
+        // In its undo window: not counted yet.
+        let undoable = store.enqueue_ops(b.id, one, "{}", "[]", now + 5_000).unwrap();
+        assert_eq!(store.pending_action_counts(now).unwrap(), vec![(a.id, 4)]);
+        // Waiting to try again after a failure: counted.
+        store.retry_op(undoable, now + 60_000).unwrap();
+        assert_eq!(store.pending_action_counts(now).unwrap(), vec![(a.id, 4), (b.id, 1)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use std::collections::HashMap;
 
     fn rec(uid: u32, gm: u64, labels: &[&str]) -> HeaderRecord {

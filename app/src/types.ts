@@ -785,6 +785,7 @@ export interface CommandMap {
   create_folder: { args: { accountId: number; parentId: number | null; name: string }; ret: number };
   delete_folder: { args: { folderId: number; seen: number }; ret: FolderDeleted };
   rename_folder: { args: { folderId: number; name: string }; ret: void };
+  pending_actions: { args: undefined; ret: { accountId: number; commands: number }[] };
   list_item_ids: {
     args: { folderId: number; threaded: boolean; sort: ListSort; filter?: ListFilter; offset: number; limit: number };
     ret: number[];

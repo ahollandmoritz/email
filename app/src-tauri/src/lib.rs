@@ -877,6 +877,12 @@ async fn rename_folder(core: State<'_, Arc<Core>>, folder_id: i64, name: String)
     core.rename_folder(folder_id, &name).await.map_err(err)
 }
 
+/// Per account, the changes waiting to be sent (the sidebar's status shows them).
+#[tauri::command]
+async fn pending_actions(core: State<'_, Arc<Core>>) -> Res<Vec<mail_core::PendingActions>> {
+    core.pending_actions().map_err(err)
+}
+
 #[tauri::command]
 async fn undo_action(core: State<'_, Arc<Core>>, op_id: i64) -> Res<()> {
     core.undo_action(op_id).map_err(err)
@@ -1904,6 +1910,7 @@ pub fn run() {
             create_folder,
             delete_folder,
             rename_folder,
+            pending_actions,
             list_item_ids,
             selection_info,
             sender_folders,

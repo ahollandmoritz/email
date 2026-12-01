@@ -1169,6 +1169,13 @@ impl Core {
         }
     }
 
+    /// Per account, how many changes (server commands) are waiting to be sent: a big batch of
+    /// label changes goes at about one a second on Gmail.
+    pub fn pending_actions(&self) -> Result<Vec<PendingActions>> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+        Ok(self.store.pending_action_counts(now)?.into_iter().map(|(account_id, commands)| PendingActions { account_id, commands }).collect())
+    }
+
     pub fn open_folder(&self, folder_id: i64) -> Result<()> {
         let (account_id, _) = self.store.folder(folder_id)?.ok_or_else(|| anyhow!("no such folder"))?;
         if let Some(s) = self.running.lock().unwrap().get(&account_id) {
@@ -2705,6 +2712,14 @@ async fn folder_reply(rx: tokio::sync::oneshot::Receiver<Result<sync::FolderDone
         Ok(Err(_)) => Err(anyhow!("the account stopped syncing")),
         Err(_) => Err(anyhow!("The server didn't answer. Try again in a moment.")),
     }
+}
+
+/// An account's changes waiting to be sent (`Core::pending_actions`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingActions {
+    pub account_id: i64,
+    pub commands: u32,
 }
 
 /// What `Core::delete_folder` did.
