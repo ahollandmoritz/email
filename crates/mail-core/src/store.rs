@@ -554,6 +554,22 @@ pub struct Snapshot {
     pub keywords: Vec<(i64, String)>,
 }
 
+impl Snapshot {
+    /// The part of it about these messages (to put back only those).
+    pub fn only(&self, ids: &[i64]) -> Snapshot {
+        Snapshot {
+            entries: self.entries.iter().filter(|e| ids.contains(&e.message_id)).cloned().collect(),
+            flags: self.flags.iter().filter(|(m, _)| ids.contains(m)).cloned().collect(),
+            keywords: self.keywords.iter().filter(|(m, _)| ids.contains(m)).cloned().collect(),
+        }
+    }
+
+    /// The messages it's about.
+    pub fn message_ids(&self) -> Vec<i64> {
+        self.flags.iter().map(|(m, _)| *m).collect()
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SnapEntry {
     pub folder_id: i64,
@@ -640,6 +656,13 @@ pub struct ListedFolder {
 }
 
 /// Message-IDs mentioned in In-Reply-To / References, without angle brackets.
+/// The folder a search result shows in (`m` the message), when the search isn't of one
+/// folder: its most specific, the Inbox first, then labels and folders, then Trash and Spam,
+/// and Gmail's All Mail last.
+const RESULT_FOLDER: &str = "(SELECT e.folder_id FROM entries e JOIN folders f ON f.id = e.folder_id
+     WHERE e.message_id = m.id
+     ORDER BY CASE f.role WHEN 'inbox' THEN 0 WHEN 'all' THEN 3 WHEN 'trash' THEN 2 WHEN 'junk' THEN 2 ELSE 1 END LIMIT 1)";
+
 /// Cross-folder identity of a message on servers without Gmail ids: the server's EMAILID
 /// (RFC 8474) when it has one, else Message-ID plus size (copies of a message are byte-for-byte
 /// identical). Gmail messages use `gm_msgid` instead; messages with neither stay per-folder.
@@ -1271,6 +1294,47 @@ impl Store {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .optional()?)
+    }
+
+    /// A message's Message-ID header as stored (to find it again if its row goes).
+    pub fn message_id_header(&self, id: i64) -> Result<Option<String>> {
+        Ok(self
+            .rdb()
+            .query_row("SELECT message_id FROM messages WHERE id=?1", [id], |r| r.get::<_, Option<String>>(0))
+            .optional()?
+            .flatten()
+            .filter(|m| !m.is_empty()))
+    }
+
+    /// Where message `id`, last seen in `folder_id`, is now: that folder if it's still there;
+    /// else another folder of its account (the Inbox first, the all-mail and flagged views
+    /// last); and if the message itself is gone (moved by another app, and its row made anew
+    /// in the folder it went to), the message with the same Message-ID header. None: nowhere.
+    pub fn whereabouts(&self, folder_id: i64, id: i64, header: Option<&str>) -> Result<Option<(i64, i64)>> {
+        let db = self.rdb();
+        let mut pick = db.prepare_cached(
+            "SELECT e.folder_id, e.message_id FROM entries e JOIN folders f ON f.id = e.folder_id
+             WHERE e.message_id = ?2
+             ORDER BY e.folder_id = ?1 DESC,
+                      CASE f.role WHEN 'inbox' THEN 0 WHEN 'all' THEN 2 WHEN 'flagged' THEN 3 WHEN 'important' THEN 3 ELSE 1 END,
+                      f.id
+             LIMIT 1",
+        )?;
+        if let Some(found) = pick.query_row(params![folder_id, id], |r| Ok((r.get(0)?, r.get(1)?))).optional()? {
+            return Ok(Some(found));
+        }
+        let Some(header) = header else { return Ok(None) };
+        let mut same = db.prepare_cached(
+            "SELECT m.id FROM messages m JOIN folders f ON f.account_id = m.account_id
+             WHERE f.id = ?1 AND m.message_id = ?2 ORDER BY m.id DESC",
+        )?;
+        let ids: Vec<i64> = same.query_map(params![folder_id, header], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        for other in ids {
+            if let Some(found) = pick.query_row(params![folder_id, other], |r| Ok((r.get(0)?, r.get(1)?))).optional()? {
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
     }
 
     pub fn set_folder_counts(&self, folder_id: i64, total: u32, unread: u32) -> Result<()> {
@@ -1939,6 +2003,51 @@ impl Store {
         Ok(view)
     }
 
+    /// The ids of a search's results from `offset` on (at most `limit`), in the order its pages
+    /// show them: for picking several (a range, or all of them) before their rows are loaded.
+    #[allow(clippy::too_many_arguments)]
+    pub fn search_ids_with(
+        &self,
+        account_id: impl Into<Option<i64>>,
+        folder_id: Option<i64>,
+        query: &str,
+        fields: &[&str],
+        filter: &ListFilter,
+        sort: ListSort,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<i64>> {
+        let order = match sort.key_sql() {
+            None => "m.date DESC, m.id DESC".to_string(),
+            Some(k) => format!("{k}, m.date DESC, m.id DESC"),
+        };
+        let Some((scope, args)) = self.search_scope(account_id.into(), folder_id, query, fields, filter, limit, offset)? else {
+            return Ok(vec![]);
+        };
+        let db = self.rdb();
+        let mut stmt = db.prepare(&format!("SELECT m.id FROM messages m WHERE {scope} ORDER BY {order} LIMIT ?3 OFFSET ?4"))?;
+        let ids = stmt.query_map(rusqlite::params_from_iter(args.iter().map(|b| b.as_ref())), |r| r.get(0))?;
+        Ok(ids.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The folder each search result shows in (the one a search started in, `folder_id`, or
+    /// else its most specific: see `RESULT_FOLDER`), for acting on several results at once:
+    /// (message, folder) pairs, in `ids`' order; a message in no folder anymore is left out.
+    pub fn result_folders(&self, ids: &[i64], folder_id: Option<i64>) -> Result<Vec<(i64, i64)>> {
+        let db = self.rdb();
+        let mut stmt = db.prepare_cached(&format!(
+            "SELECT coalesce(?2, {RESULT_FOLDER}) FROM messages m WHERE m.id = ?1
+               AND EXISTS (SELECT 1 FROM entries e WHERE e.message_id = m.id AND (?2 IS NULL OR e.folder_id = ?2))"
+        ))?;
+        let mut out = Vec::with_capacity(ids.len());
+        for &id in ids {
+            if let Some(Some(f)) = stmt.query_row(params![id, folder_id], |r| r.get::<_, Option<i64>>(0)).optional()? {
+                out.push((id, f));
+            }
+        }
+        Ok(out)
+    }
+
     /// A search's condition on `messages m` and its parameters: ?1 account (NULL: every
     /// account), ?2 folder, ?3 limit, ?4 offset, then each term's expressions and each tag. None
     /// when it finds nothing. `filter`: View options › Show (unread, starred, with attachments).
@@ -2071,13 +2180,8 @@ impl Store {
             let sql = format!("SELECT count(*) FROM {from} WHERE {scope} AND ?3 IS NOT NULL AND ?4 IS NOT NULL");
             db.query_row(&sql, rusqlite::params_from_iter(args.iter().map(|b| b.as_ref())), |r| r.get(0))?
         };
-        // Report each hit in its most specific folder: Inbox, then labels/folders, then
-        // Trash/Spam, and Gmail's All Mail last.
         let mut stmt = db.prepare_cached(&format!(
-            "SELECT m.id, coalesce(?2, (SELECT e.folder_id FROM entries e JOIN folders f ON f.id = e.folder_id
-                        WHERE e.message_id = m.id
-                        ORDER BY CASE f.role WHEN 'inbox' THEN 0 WHEN 'all' THEN 3
-                                 WHEN 'trash' THEN 2 WHEN 'junk' THEN 2 ELSE 1 END LIMIT 1), 0),
+            "SELECT m.id, coalesce(?2, {RESULT_FOLDER}, 0),
                     m.subject, m.from_name, m.from_addr, m.date, m.snippet, m.flags,
                     m.has_attachments, m.has_body, m.keywords,
                     (SELECT o.failed IS NOT NULL FROM outgoing o WHERE o.id = m.pending_send), m.draft_id, m.size, m.to_addrs
@@ -4140,6 +4244,50 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Which of `among` (an action's messages) a server command was for: by the folder and UID
+    /// it was addressed to (as they were before the action: `snap`), its Gmail id, or its
+    /// Message-ID. Empty when it can't be told (an append, or a message not among them).
+    pub fn messages_of_op(&self, account_id: i64, op: &crate::actions::ServerOp, snap: &Snapshot) -> Result<Vec<i64>> {
+        use crate::actions::ServerOp;
+        let among = snap.message_ids();
+        let db = self.rdb();
+        let by_uids = |folder: &str, uids: &[u32]| -> Result<Vec<i64>> {
+            let fid: Option<i64> = db
+                .query_row("SELECT id FROM folders WHERE account_id=?1 AND raw_name=?2", params![account_id, folder], |r| r.get(0))
+                .optional()?;
+            let Some(fid) = fid else { return Ok(vec![]) };
+            let mut out: Vec<i64> = snap
+                .entries
+                .iter()
+                .filter(|e| e.folder_id == fid && e.uid.is_some_and(|u| uids.contains(&u)))
+                .map(|e| e.message_id)
+                .collect();
+            out.dedup();
+            Ok(out)
+        };
+        let by_header = |header: &str| -> Result<Vec<i64>> {
+            let h = header.trim().trim_matches(['<', '>']);
+            let mut stmt = db.prepare_cached("SELECT id FROM messages WHERE account_id=?1 AND message_id=?2")?;
+            let ids: Vec<i64> = stmt.query_map(params![account_id, h], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            Ok(ids.into_iter().filter(|id| among.contains(id)).collect())
+        };
+        match op {
+            ServerOp::Labels { folder, uid, .. } | ServerOp::Move { folder, uid, .. } | ServerOp::Flags { folder, uid, .. } | ServerOp::Expunge { folder, uid } => {
+                by_uids(folder, &[*uid])
+            }
+            ServerOp::FlagsMany { folder, uids, .. } => by_uids(folder, uids),
+            ServerOp::Find { gm_msgid, .. } => {
+                let mut stmt = db.prepare_cached("SELECT id FROM messages WHERE account_id=?1 AND gm_msgid=?2")?;
+                let ids: Vec<i64> = stmt.query_map(params![account_id, *gm_msgid as i64], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+                Ok(ids.into_iter().filter(|id| among.contains(id)).collect())
+            }
+            ServerOp::FindByMessageId { message_id, .. } | ServerOp::Graph { message_id, .. } | ServerOp::GraphReport { message_id, .. } => {
+                by_header(message_id)
+            }
+            ServerOp::Append { .. } => Ok(vec![]),
+        }
+    }
+
     pub fn message_gm_msgid(&self, id: i64) -> Result<Option<u64>> {
         let v: Option<Option<i64>> =
             self.rdb().query_row("SELECT gm_msgid FROM messages WHERE id=?1", [id], |r| r.get(0)).optional()?;
@@ -5098,6 +5246,113 @@ mod tests {
         assert_eq!(store.body(moved).unwrap().as_deref(), Some(&b"Subject: b\r\n\r\nbody b"[..]));
         let page = store.list_messages(archive, 0, 10).unwrap();
         assert!(page.messages.iter().any(|m| m.id == moved && m.has_body && m.snippet.as_deref() == Some("body b")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_message_moved_elsewhere_is_found_where_it_went() {
+        let dir = std::env::temp_dir().join(format!("mail-core-whereabouts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("x@example.com", "x", Provider::Imap, "h", 993).unwrap();
+        let lf = |name: &str, role| ListedFolder { raw_name: name.into(), path: vec![name.into()], role, selectable: true };
+        store
+            .sync_folder_list(acct.id, &[lf("INBOX", Some(FolderRole::Inbox)), lf("Archive", Some(FolderRole::Archive))])
+            .unwrap();
+        let folders = store.folders(acct.id).unwrap();
+        let id = |n: &str| folders.iter().find(|f| f.raw_name == n).unwrap().id;
+        let (inbox, archive) = (id("INBOX"), id("Archive"));
+        let msg = |uid: u32, mid: &str| HeaderRecord { gm_msgid: None, gm_labels: None, message_id: Some(mid.into()), ..rec(uid, 0, &[]) };
+        let none = HashMap::new();
+
+        // Still where it was.
+        store.upsert_headers(acct.id, inbox, &[msg(1, "a@x")], &none).unwrap();
+        let a = store.message_ids_for_uids(inbox, &[1]).unwrap()[0];
+        assert_eq!(store.whereabouts(inbox, a, None).unwrap(), Some((inbox, a)));
+        // Moved, the copy in Archive seen first: the same row, now in Archive.
+        store.upsert_headers(acct.id, archive, &[msg(5, "a@x")], &none).unwrap();
+        store.remove_uids(inbox, &[1]).unwrap();
+        assert_eq!(store.whereabouts(inbox, a, None).unwrap(), Some((archive, a)));
+
+        // Moved, the Inbox expunge seen first: the row is made anew; found by its Message-ID.
+        store.upsert_headers(acct.id, inbox, &[msg(2, "b@x")], &none).unwrap();
+        let b = store.message_ids_for_uids(inbox, &[2]).unwrap()[0];
+        let header = store.message_id_header(b).unwrap();
+        assert_eq!(header.as_deref(), Some("b@x"));
+        store.remove_uids(inbox, &[2]).unwrap();
+        assert_eq!(store.whereabouts(inbox, b, header.as_deref()).unwrap(), None, "not synced anywhere yet");
+        store.upsert_headers(acct.id, archive, &[msg(6, "b@x")], &none).unwrap();
+        let moved = store.message_ids_for_uids(archive, &[6]).unwrap()[0];
+        assert_eq!(store.whereabouts(inbox, b, header.as_deref()).unwrap(), Some((archive, moved)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_refused_command_is_tied_to_its_messages() {
+        use crate::actions::ServerOp;
+        let dir = std::env::temp_dir().join(format!("mail-core-op-messages-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("x@example.com", "x", Provider::Imap, "h", 993).unwrap();
+        let lf = |name: &str, role| ListedFolder { raw_name: name.into(), path: vec![name.into()], role, selectable: true };
+        store.sync_folder_list(acct.id, &[lf("INBOX", Some(FolderRole::Inbox)), lf("Trash", Some(FolderRole::Trash))]).unwrap();
+        let inbox = store.folders(acct.id).unwrap().iter().find(|f| f.raw_name == "INBOX").unwrap().id;
+        let msg = |uid: u32, mid: &str| HeaderRecord { gm_msgid: None, gm_labels: None, message_id: Some(mid.into()), ..rec(uid, 0, &[]) };
+        store.upsert_headers(acct.id, inbox, &[msg(1, "a@x"), msg(2, "b@x"), msg(3, "c@x")], &HashMap::new()).unwrap();
+        let ids = store.message_ids_for_uids(inbox, &[1, 2]).unwrap();
+        let (a, b) = (ids[0], ids[1]);
+        // The action's messages: a and b (not c).
+        let snap = store.snapshot(&[a, b]).unwrap();
+        let of = |op: ServerOp| store.messages_of_op(acct.id, &op, &snap).unwrap();
+        let mv = |uid| ServerOp::Move { folder: "INBOX".into(), uid, target: "Trash".into() };
+        assert_eq!(of(mv(1)), vec![a]);
+        assert_eq!(of(mv(3)), Vec::<i64>::new(), "not one of the action's");
+        assert_eq!(of(ServerOp::Move { folder: "Elsewhere".into(), uid: 1, target: "Trash".into() }), Vec::<i64>::new());
+        let mut many = of(ServerOp::FlagsMany { folder: "INBOX".into(), uids: vec![1, 2], flag: "\\Seen".into(), on: true });
+        many.sort_unstable();
+        assert_eq!(many, vec![a.min(b), a.max(b)]);
+        assert_eq!(of(ServerOp::FindByMessageId { message_id: "<b@x>".into(), then: Box::new(mv(0)) }), vec![b]);
+        assert_eq!(of(ServerOp::Append { folder: "Sent".into(), raw: String::new() }), Vec::<i64>::new());
+        // Its part of the snapshot: only a.
+        let part = snap.only(&[a]);
+        assert_eq!(part.message_ids(), vec![a]);
+        assert!(part.entries.iter().all(|e| e.message_id == a) && !part.entries.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_results_picked_together_know_their_folders() {
+        let dir = std::env::temp_dir().join(format!("mail-core-result-folders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("x@example.com", "x", Provider::Imap, "h", 993).unwrap();
+        let lf = |name: &str, role| ListedFolder { raw_name: name.into(), path: vec![name.into()], role, selectable: true };
+        store
+            .sync_folder_list(acct.id, &[lf("INBOX", Some(FolderRole::Inbox)), lf("Archive", Some(FolderRole::Archive))])
+            .unwrap();
+        let folders = store.folders(acct.id).unwrap();
+        let id = |n: &str| folders.iter().find(|f| f.raw_name == n).unwrap().id;
+        let (inbox, archive) = (id("INBOX"), id("Archive"));
+        let msg = |uid: u32, mid: &str, subject: &str| HeaderRecord {
+            gm_msgid: None,
+            gm_labels: None,
+            message_id: Some(mid.into()),
+            subject: subject.into(),
+            ..rec(uid, 0, &[])
+        };
+        let none = HashMap::new();
+        store.upsert_headers(acct.id, inbox, &[msg(1, "a@x", "Invoice one"), msg(2, "c@x", "Lunch")], &none).unwrap();
+        store.upsert_headers(acct.id, archive, &[msg(5, "b@x", "Invoice two")], &none).unwrap();
+        let a = store.message_ids_for_uids(inbox, &[1]).unwrap()[0];
+        let b = store.message_ids_for_uids(archive, &[5]).unwrap()[0];
+
+        // The ids, in the pages' order (newest first: b's date is 5).
+        let ids = store.search_ids_with(None, None, "invoice", &[], &ListFilter::default(), ListSort::Received, 0, 100).unwrap();
+        assert_eq!(ids, vec![b, a]);
+        assert_eq!(store.search_ids_with(None, None, "invoice", &[], &ListFilter::default(), ListSort::Received, 1, 1).unwrap(), vec![a]);
+        // Each in its own folder; a search of one folder, that folder (and only what's in it).
+        assert_eq!(store.result_folders(&ids, None).unwrap(), vec![(b, archive), (a, inbox)]);
+        assert_eq!(store.result_folders(&ids, Some(inbox)).unwrap(), vec![(a, inbox)]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

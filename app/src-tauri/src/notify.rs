@@ -7,7 +7,9 @@
 //! path, the old NSUserNotification, is dropped by macOS without a word.) A build that isn't an
 //! app bundle (`tauri dev`) has no bundle identifier for it, and falls back to notify-rust.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use mail_core::Core;
 use mail_core::model::{FolderRole, NewMessage};
@@ -38,6 +40,28 @@ pub fn set_notifications(enabled: bool, while_in_use: Option<bool>, details: Opt
 struct OpenPayload {
     folder_id: i64,
     id: Option<i64>,
+    /// The message isn't in this app's copy anywhere now (moved or deleted elsewhere, and not
+    /// yet synced where it went): the folder opens, with a note.
+    gone: bool,
+}
+
+/// The Message-ID headers of messages notified about, newest last: a click finds the message
+/// by it if another app moved it in the meantime (its row here is then made anew where it
+/// went). In memory only: a notification from before a restart opens the old place or nothing.
+static HEADERS: Mutex<VecDeque<(i64, String)>> = Mutex::new(VecDeque::new());
+const MAX_HEADERS: usize = 256;
+
+fn remember_header(core: &Core, id: i64) {
+    let Ok(Some(header)) = core.message_id_header(id) else { return };
+    let mut h = HEADERS.lock().unwrap_or_else(|e| e.into_inner());
+    if h.len() >= MAX_HEADERS {
+        h.pop_front();
+    }
+    h.push_back((id, header));
+}
+
+fn header_of(id: i64) -> Option<String> {
+    HEADERS.lock().unwrap_or_else(|e| e.into_inner()).iter().rev().find(|(i, _)| *i == id).map(|(_, h)| h.clone())
 }
 
 pub fn init(app: &tauri::AppHandle) {
@@ -84,6 +108,9 @@ pub fn new_mail(app: &tauri::AppHandle, core: &Core, account_id: i64, folder_id:
         body = format!("{body}\n{}", account.email);
     }
     tracing::info!(account = account.email, count = messages.len(), "new mail notification");
+    if let Some(t) = target {
+        remember_header(core, t);
+    }
     show(app, summary, body, folder_id, target, "email.arrived");
 }
 
@@ -115,6 +142,9 @@ pub fn snooze_due(app: &tauri::AppHandle, core: &Core, account_id: i64, folder_i
         body = format!("{body}\n{}", account.email);
     }
     tracing::info!(account = account.email, count = messages.len(), "snooze notification");
+    if let Some(t) = target {
+        remember_header(core, t);
+    }
     show(app, summary, body, folder_id, target, "email");
 }
 
@@ -199,9 +229,32 @@ fn open(app: &tauri::AppHandle, folder_id: i64, id: Option<i64>) {
         let _ = w.set_focus();
     }
     // 0: a test notification, nothing to open.
-    if folder_id != 0 {
-        let _ = app.emit("open-message", OpenPayload { folder_id, id });
+    if folder_id == 0 {
+        return;
     }
+    // The message may have moved since (archived or deleted in another app): open it where it
+    // is now.
+    let core = app.try_state::<Arc<Core>>();
+    let payload = match (id, core) {
+        (Some(id), Some(core)) => match core.whereabouts(folder_id, id, header_of(id).as_deref()) {
+            Ok(Some((now_in, now_id))) => {
+                if (now_in, now_id) != (folder_id, id) {
+                    tracing::info!(folder_id, now_in, "notification click: the message moved since");
+                }
+                OpenPayload { folder_id: now_in, id: Some(now_id), gone: false }
+            }
+            Ok(None) => {
+                tracing::info!(folder_id, "notification click: the message isn't here anymore");
+                OpenPayload { folder_id, id: None, gone: true }
+            }
+            Err(e) => {
+                tracing::warn!("notification click: finding the message: {e:#}");
+                OpenPayload { folder_id, id: Some(id), gone: false }
+            }
+        },
+        _ => OpenPayload { folder_id, id, gone: false },
+    };
+    let _ = app.emit("open-message", payload);
 }
 
 #[cfg(target_os = "macos")]

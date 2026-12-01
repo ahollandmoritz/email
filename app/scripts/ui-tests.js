@@ -218,6 +218,18 @@ for (const threaded of [false, true]) {
         await close();
       }
     });
+
+    test('a notification click for a message gone since says so', async () => {
+      const { page, errors, close } = await open({ threaded });
+      try {
+        const subject = (await page.locator('.folder-layer .row .row-subject').nth(2).textContent()).trim();
+        assert.ok(await page.evaluate((s) => window.__clickNotification(s, true), subject));
+        await hasText(page.locator('.toast-text'), 'That message isn’t here anymore: it was moved or deleted, maybe in another app.', 'the note');
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    });
   });
 }
 
@@ -1230,6 +1242,148 @@ describe('search', () => {
       // Back to this account's.
       await pick('All folders');
       assert.equal(await total(), one);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test("the search's words are marked in the open message's text until the search is cleared", async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      // In the reader: marked in an HTML body's frame, painted over a plain one.
+      const marked = () =>
+        page.evaluate(() => {
+          const frames = [...document.querySelectorAll('.reader iframe')];
+          const inFrames = frames.reduce((n, f) => n + (f.contentDocument?.querySelectorAll('mark.search-hit').length ?? 0), 0);
+          return { inFrames, painted: CSS.highlights?.get('search-hit')?.size ?? 0, frame: frames.length > 0 };
+        });
+      await page.fill('.search-field input', 'body:launch');
+      await page.waitForSelector('.search-layer .row');
+      // A plain one and an HTML one among the results.
+      const seen = new Set();
+      const rows = page.locator('.search-layer .row');
+      for (let k = 0; k < Math.min(20, await rows.count()) && seen.size < 2; k++) {
+        await rows.nth(k).click();
+        await page.waitForFunction(() => document.querySelector('.reader iframe, .reader .plain'));
+        await page.waitForTimeout(500);
+        const on = await marked();
+        const kind = on.frame ? 'html' : 'plain';
+        if (seen.has(kind)) continue;
+        seen.add(kind);
+        assert.ok(on.frame ? on.inFrames > 0 : on.painted > 0, `${kind}: marked: ${JSON.stringify(on)}`);
+        if (on.frame) {
+          const words = await page.evaluate(() =>
+            [...document.querySelector('.reader iframe').contentDocument.querySelectorAll('mark.search-hit')].map((m) => m.textContent.toLowerCase()),
+          );
+          assert.ok(words.every((w) => w === 'launch'), `only the word: ${words}`);
+        }
+      }
+      assert.equal(seen.size, 2, `both kinds among the results: ${[...seen]}`);
+      // Cleared (the message stays open): no marks.
+      await page.fill('.search-field input', '');
+      await page.waitForTimeout(600);
+      const off = await marked();
+      assert.equal(off.inFrames + off.painted, 0, `unmarked: ${JSON.stringify(off)}`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('results deleted together from a search of one folder: the next one opens, or none', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.fill('.search-field input', 'from:sarah lisbon');
+      await page.waitForSelector('.search-layer .row');
+      const menu = await searchOptions(page);
+      await menu.getByRole('menuitemradio', { name: 'Inbox' }).click();
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(400);
+      const rows = page.locator('.search-layer .row');
+      // (In the order shown: the rows are placed, not in document order.)
+      const ids = () =>
+        rows.evaluateAll((rs) =>
+          rs.sort((x, y) => x.getBoundingClientRect().top - y.getBoundingClientRect().top).map((r) => r.getAttribute('data-id')),
+        );
+      const before = await ids();
+      assert.ok(before.length >= 3, `results: ${before.length}`);
+      // The first two, the open one among them.
+      const row = (id) => page.locator(`.search-layer .row[data-id="${id}"]`);
+      await row(before[0]).click();
+      await row(before[1]).click({ modifiers: ['Shift'] });
+      await hasText(page.locator('.multi-pane .reader-subject'), '2 messages selected', 'two picked');
+      await page.locator('.multi-pane [aria-label="Delete"]').click();
+      await page.locator('.confirm-backdrop .btn.danger').click();
+      await page.waitForFunction((gone) => {
+        const now = [...document.querySelectorAll('.search-layer .row')].map((r) => r.getAttribute('data-id'));
+        return now.length > 0 && !now.some((id) => gone.includes(id));
+      }, before.slice(0, 2));
+      // The one now first is open, not a deleted one.
+      await page.waitForFunction(() => document.querySelector('.search-layer .row.selected'));
+      assert.equal(await page.locator('.search-layer .row.selected').getAttribute('data-id'), before[2]);
+      assert.equal(await page.locator('.reader-empty').count(), 0, 'a message open');
+      // All the rest: none left, nothing open.
+      await page.keyboard.press('Control+a');
+      await page.locator('.multi-pane [aria-label="Delete"]').click();
+      await page.locator('.confirm-backdrop .btn.danger').click();
+      await page.locator('.reader-empty').waitFor({ timeout: 5000 });
+      assert.equal(await rows.count(), 0, 'no results left');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('all the results, picked together, are acted on each in its own folder and account', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      // A few, in both accounts.
+      await page.fill('.search-field input', 'from:sarah lisbon');
+      await page.waitForSelector('.search-layer .row');
+      const menu = await searchOptions(page);
+      await menu.getByRole('menuitemradio', { name: 'All accounts' }).click();
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(400);
+      await page.waitForFunction(() => /\d+ results?$/.test(document.querySelector('.search-count span')?.textContent?.trim() ?? ''));
+      const n = Number((await page.locator('.search-count span').first().textContent()).replace(/[^\d]/g, ''));
+      assert.ok(n >= 2 && n <= 200, `results: ${n}`);
+      const accounts = await page.locator('.search-layer .row .acct-dot').evaluateAll((els) => new Set(els.map((e) => e.getAttribute('aria-label'))).size);
+      assert.equal(accounts, 2, 'in both accounts');
+      const folders = () => page.locator('.search-layer .row .folder-tag').allTextContents();
+      const before = await folders();
+      assert.ok(before.some((f) => f.trim() !== 'Trash'), `some not in Trash: ${before}`);
+      // Select All in the results.
+      await page.locator('.search-layer .row').first().click();
+      await page.keyboard.press('Control+a');
+      const many = n.toLocaleString('en-US');
+      await hasText(page.locator('.multi-pane .reader-subject'), `${many} messages selected`, 'all picked');
+      // Moving takes one account's mail at a time.
+      await page.locator('.multi-pane [aria-label="Move to…"]').click();
+      await page.locator('.toast', { hasText: 'one account at a time' }).waitFor();
+      // Delete: each to its own account's Trash, and they're still found there.
+      await page.locator('.multi-pane [aria-label="Delete"]').click();
+      await page.locator('.confirm-backdrop .btn.danger').click();
+      await page.locator('.toast', { hasText: `Deleted ${many} messages` }).waitFor();
+      // (The rows on screen.)
+      await page.waitForFunction(
+        () => {
+          const tags = [...document.querySelectorAll('.search-layer .row .folder-tag')].map((e) => e.textContent.trim());
+          return tags.length > 0 && tags.every((t) => t === 'Trash');
+        },
+        null,
+        { timeout: 5000 },
+      );
+      // One Undo puts them all back.
+      await page.locator('.toast .toast-action', { hasText: 'Undo' }).click();
+      await page.waitForFunction(
+        (want) => {
+          const tags = [...document.querySelectorAll('.search-layer .row .folder-tag')].map((e) => e.textContent.trim()).sort();
+          return JSON.stringify(tags) === want;
+        },
+        JSON.stringify(before.map((t) => t.trim()).sort()),
+        { timeout: 5000 },
+      );
       assert.deepEqual(errors, []);
     } finally {
       await close();

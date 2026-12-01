@@ -522,6 +522,32 @@ async fn search_index_of(
     timed("search_index_of", || core.search_index_of_with(account_id, folder_id, &query, &fields, &filter, sort, id)).map_err(err)
 }
 
+/// The ids of a search's results from `offset` (at most `limit`), as its pages order them.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn search_ids(
+    core: State<'_, Arc<Core>>,
+    account_id: Option<i64>,
+    folder_id: Option<i64>,
+    query: String,
+    fields: Option<Vec<String>>,
+    filter: Option<ListFilter>,
+    sort: Option<ListSort>,
+    offset: u32,
+    limit: u32,
+) -> Res<Vec<i64>> {
+    let fields: Vec<&str> = fields.iter().flatten().map(String::as_str).collect();
+    let filter = filter.unwrap_or_default();
+    let sort = sort.unwrap_or_default();
+    timed("search_ids", || core.search_ids(account_id, folder_id, &query, &fields, &filter, sort, offset, limit)).map_err(err)
+}
+
+/// The folder each search result shows in: [message, folder] pairs.
+#[tauri::command]
+async fn result_folders(core: State<'_, Arc<Core>>, ids: Vec<i64>, folder_id: Option<i64>) -> Res<Vec<(i64, i64)>> {
+    core.result_folders(&ids, folder_id).map_err(err)
+}
+
 #[tauri::command]
 async fn message_in_folder(core: State<'_, Arc<Core>>, id: i64, folder_id: Option<i64>) -> Res<bool> {
     core.message_in_folder(id, folder_id).map_err(err)
@@ -1908,6 +1934,8 @@ pub fn run() {
             compact_storage,
             search_messages,
             search_index_of,
+            search_ids,
+            result_folders,
             message_in_folder,
             open_attachment,
             attachment_matches,

@@ -5,6 +5,7 @@ import { httpPictures } from '../lib/privacy';
 import { mailImageUrl } from '../api';
 import { watchFrameLinks } from './LinkPeek';
 import { watchFrameMenu } from './BodyMenu';
+import { watchBodyMarks } from '../lib/bodyMarks';
 
 /**
  * Sandboxed HTML body that grows to its content height.
@@ -12,8 +13,17 @@ import { watchFrameMenu } from './BodyMenu';
  * `allow-scripts` the app's own listeners run in it under WebKit (keys, quote toggles). The
  * email can't run code: it's sanitised and the document's CSP has script-src 'none' (see
  * `buildSrcdoc`). Built imperatively so sandbox + srcdoc are set before attachment.
+ * `marks`: a message's own text, where the search's words are marked while searching.
  */
-export function AutoHeightFrame(props: { doc: string; sender?: string; messageId?: number; remote?: boolean; floor?: number; onLoad?: (f: HTMLIFrameElement) => void }) {
+export function AutoHeightFrame(props: {
+  doc: string;
+  sender?: string;
+  messageId?: number;
+  remote?: boolean;
+  floor?: number;
+  marks?: boolean;
+  onLoad?: (f: HTMLIFrameElement) => void;
+}) {
   let host!: HTMLDivElement;
   createEffect(() => {
     const f = document.createElement('iframe');
@@ -46,6 +56,7 @@ export function AutoHeightFrame(props: { doc: string; sender?: string; messageId
       if (wide) card.style.width = `${card.offsetWidth + extra}px`;
     };
     let ro: ResizeObserver | undefined;
+    let unmark: (() => void) | undefined;
     let settleTimer: ReturnType<typeof setTimeout> | undefined;
     let last = -1;
     const measure = () => {
@@ -72,6 +83,8 @@ export function AutoHeightFrame(props: { doc: string; sender?: string; messageId
       watchFrameMenu(f, props.messageId ?? null);
       zoomableImages(doc, () => measure());
       if (props.remote && httpPictures()) rescueHttpImages(doc, mailImageUrl);
+      unmark?.();
+      if (props.marks) unmark = watchBodyMarks(f);
       props.onLoad?.(f);
       last = -1;
       measure();
@@ -107,6 +120,7 @@ export function AutoHeightFrame(props: { doc: string; sender?: string; messageId
     });
     host.replaceChildren(f);
     onCleanup(() => {
+      unmark?.();
       ro?.disconnect();
       clearTimeout(settleTimer);
     });

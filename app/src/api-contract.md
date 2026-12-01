@@ -144,6 +144,8 @@ interface SyncStatus {
 | `list_threads` | `{ folderId, offset, limit, scope, includeTrash }` | `{ total: number, threads: ThreadSummary[] }` newest first — threaded counterpart of `list_messages`. A conversation is listed if any of its messages is in `folderId`; summary fields (count, participants, unread, flagged, attachments, snippet, latestMessageId) cover only the messages `scope`/`includeTrash` select. |
 | `get_thread` | `{ threadId, folderId, scope, includeTrash }` | `ThreadView` — the conversation's messages selected by `scope`/`includeTrash`, oldest first, plus counts of hidden ones. A message's `folderId` is `folderId` when it's in that folder, else its most specific other folder (labels before All Mail) |
 | `search_messages` | `{ accountId, folderId, query, offset, limit, fields, filter?, sort? }` | `{ total, messages: MessageSummary[] }` in `sort`'s order (default `received`: newest first; by a key, newest first within it). `folderId: null` = whole account; `accountId: null` = every account (`search_index_of` the same). Each result's `folderId` is the most specific folder it's in (Inbox/label over All Mail). `fields: SearchField[] \| null` limits plain (unprefixed) terms to those fields; null or empty = all (`sender`, `recipients`, `subject`, `body`, `attachments`). `filter?: ListFilter \| null`: View options › Show, as `list_messages` (with `keep`, ids of results opened since); `search_index_of` takes `filter` and `sort` too. Query syntax below. |
+| `search_ids` | `{ accountId, folderId, query, fields, filter, sort, offset, limit }` | `number[]`: the results' ids from `offset` (at most `limit`), in the order `search_messages` pages them (picking a range, or all, of the results) |
+| `result_folders` | `{ ids, folderId }` | `[messageId, folderId][]`: the folder each result shows in (`folderId` if the search is of one folder, else as `search_messages` reports it); a message in no folder anymore is left out. Acting on several results goes folder by folder |
 | `attachment_matches` | `{ messageId, words }` | `number[]` — the `index` of each attachment with one of `words` (lowercase, no accents, matched at the start of a word) in its name or, with `attachment_search` on, its text; read when asked, PDFs through the helper. While a search is shown, the reader marks those chips |
 | `open_attachment` | `{ messageId, index }` | `void` — fetches if needed, writes to the app cache, opens in the default app. Rejects (string) for non-openable types or on failure |
 | `image_data` | `{ src }` | `string` — a picture in a message as a `data:` URL, got as `save_image_as` gets it (Copy image) |
@@ -198,7 +200,7 @@ interface SyncStatus {
 | `messages-changed` | `{ folderIds: number[] }` (throttled ~250ms) |
 | `message-ready` | `{ id }` |
 | `action-failed` | `{ message }` — a queued action was rejected by the server and rolled back locally |
-| `open-message` | `{ folderId, id: number \| null }` — a new-mail notification was clicked (the window is already up): show the folder and select message `id` (null: several messages, just the folder) |
+| `open-message` | `{ folderId, id: number \| null }` — a new-mail notification was clicked (the window is already up): show the folder and select message `id` (null: several messages, just the folder). The core finds the message where it is now if it moved since (`folderId`/`id` are then its new place); `gone: true` with `id: null` if it's nowhere here anymore |
 | `sync-status` | `SyncStatus` |
 
 ## Quick search query syntax

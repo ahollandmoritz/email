@@ -196,6 +196,20 @@ export const api = {
     sort: ListSort,
     id: number,
   ): Promise<number | null> => call('search_index_of', { accountId, folderId, query, fields, filter, sort, id }),
+  /** The ids of a search's results from `offset` (at most `limit`), as its pages order them. */
+  searchIds: (
+    accountId: number | null,
+    folderId: number | null,
+    query: string,
+    fields: SearchField[] | null,
+    filter: ListFilter | null,
+    sort: ListSort,
+    offset: number,
+    limit: number,
+  ): Promise<number[]> => call('search_ids', { accountId, folderId, query, fields, filter, sort, offset, limit }),
+  /** The folder each search result shows in (the search's folder, if it's of one): [message,
+   *  folder] pairs; a message in no folder anymore is left out. */
+  resultFolders: (ids: number[], folderId: number | null): Promise<[number, number][]> => call('result_folders', { ids, folderId }),
   listThreads: (
     folderId: number,
     offset: number,

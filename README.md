@@ -100,6 +100,9 @@ account, every folder or just the current one, matching in all of them or only s
 both in the options next to the search field. The results sort and filter (unread, starred, with
 attachments) with View options, as a folder does. It understands
 `from:`, `to:`, `subject:`, `body:`, `attachment:`, `"exact phrases"` and `-exclusions`.
+The words you searched for are marked in the message you open. Select several results, or all
+of them (Ctrl+A, ⌘A on a Mac), to archive, delete, tag or move them at once, each from the
+folder it's in.
 
 ![Search results for "from:sarah roadmap"](docs/screenshots/search.png)
 

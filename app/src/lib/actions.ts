@@ -114,7 +114,8 @@ function describe(a: Action, n: number, targetName?: string): string {
 }
 
 interface UndoEntry {
-  opId: number;
+  /** one per folder the action went to (several for search results from several folders) */
+  opIds: number[];
   /** selection before an auto-advance, and what we advanced to */
   prev: Selection;
   next: number | null;
@@ -136,6 +137,26 @@ export interface RunOpts {
   folderId: number;
   /** open the next older item first when this removes what's being viewed */
   advance: boolean;
+  /** several search results: the folder each is in, [folder, ids], as the action goes to each
+   *  folder in turn (`folderId` then only names one of them); ids not in `ids` are left out */
+  spread?: [number, number[]][];
+}
+
+/** The action applied: in `o.folderId`, or with `o.spread` in each folder its messages are in
+ *  (all at once: each can be undone only for a while after it's made). */
+async function applyAll(action: Action, o: RunOpts): Promise<{ opIds: number[]; changed: boolean; undoable: boolean }> {
+  if (!o.spread) {
+    const r = await api.applyAction(action, o.ids, o.folderId);
+    return { opIds: r.opId != null ? [r.opId] : [], changed: r.opId != null, undoable: r.undoable };
+  }
+  const want = new Set(o.ids);
+  const groups = o.spread
+    .map(([f, ids]) => [f, ids.filter((id) => want.has(id))] as const)
+    // (Moving: those already in the folder stay as they are.)
+    .filter(([f, ids]) => ids.length > 0 && !(action.kind === 'move' && action.targetFolderId === f));
+  const rs = await Promise.all(groups.map(([f, ids]) => api.applyAction(action, ids, f)));
+  const made = rs.filter((r) => r.opId != null);
+  return { opIds: made.map((r) => r.opId!), changed: made.length > 0, undoable: made.length > 0 && made.every((r) => r.undoable) };
 }
 
 /** Ids with an action in flight (buttons show a spinner, repeat presses are ignored). */
@@ -150,8 +171,10 @@ export async function runAction(action: Action, o: RunOpts): Promise<void> {
   let removed: Removed | null = null;
   const nav = activeNav();
   const many = removing && !!o.items?.length;
+  // Search results acted on still match (in their new folder): they stay, shown anew after.
+  const inSearch = searchActive();
   if (many) {
-    nav?.removeMany(o.items!);
+    if (!inSearch) nav?.removeMany(o.items!);
     setPicked([]);
   } else if (removing && o.advance) {
     // Own action: open the next older item right away (the "left this folder → blank pane"
@@ -174,7 +197,8 @@ export async function runAction(action: Action, o: RunOpts): Promise<void> {
   if (action.kind === 'read' || action.kind === 'unread') noteReadChange();
   setRunning((n) => n + 1);
   try {
-    const res = await api.applyAction(action, o.ids, o.folderId);
+    const res = await applyAll(action, o);
+    if (many && inSearch) nav?.refresh();
     if (action.kind === 'read' || action.kind === 'unread') {
       for (const id of o.ids) patchSelectedSummary(id, { unread: action.kind === 'unread' });
     } else if (action.kind === 'flag' || action.kind === 'unflag') {
@@ -187,14 +211,14 @@ export async function runAction(action: Action, o: RunOpts): Promise<void> {
       }
     }
     if (!removing) return;
-    if (res.opId == null) {
+    if (!res.changed) {
       // Nothing changed (e.g. Archive inside All Mail): stay on what was open.
       putBack();
       return;
     }
     if (res.undoable) {
       const target = action.kind === 'move' ? folderById(action.targetFolderId)?.displayName : undefined;
-      const entry: UndoEntry = { opId: res.opId, prev, next, removed, nav, toastId: 0, items: many ? o.items : undefined };
+      const entry: UndoEntry = { opIds: res.opIds, prev, next, removed, nav, toastId: 0, items: many ? o.items : undefined };
       entry.toastId = showToast({
         kind: 'ok',
         text: describe(action, o.ids.length, target),
@@ -215,7 +239,7 @@ async function undo(entry: UndoEntry) {
   if (lastUndo === entry) lastUndo = null;
   hideToast(entry.toastId);
   try {
-    await api.undoAction(entry.opId);
+    await Promise.all(entry.opIds.map((id) => api.undoAction(id)));
   } catch (e) {
     entry.nav?.refresh();
     showToast({ kind: 'error', text: errorMessage(e) });
@@ -239,7 +263,7 @@ export function registerSenderSelectAll(fn: (() => void) | null): void {
 }
 export function selectAllRows(): void {
   if (senderSelectAll && document.activeElement?.closest('.sender-pane')) senderSelectAll();
-  else if (!searchActive()) navs.folder?.pickAll();
+  else activeNav()?.pickAll();
 }
 
 /** `z`: undo the most recent undoable action. */

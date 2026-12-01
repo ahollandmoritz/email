@@ -1711,15 +1711,30 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
+/// A server's refusal (NO/BAD, or a refusal of ours or Graph's), not connection trouble.
+fn is_rejection(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| {
+        matches!(c.downcast_ref::<async_imap::error::Error>(), Some(async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_)))
+            || c.is::<imap::OpRejected>()
+            || c.is::<crate::graph::GraphRejected>()
+    })
+}
+
 /// Send every due queued action. Progress is saved after each command, so a dropped
-/// connection resumes where it stopped. A server rejection (NO/BAD) rolls the action back
-/// locally and tells the user; connection trouble retries with backoff.
+/// connection resumes where it stopped. A server rejection (NO/BAD) of one message's command
+/// puts back just that message (its other commands aren't sent) and the rest go on; one that
+/// can't be tied to its messages rolls the whole action back. Either way the user is told.
+/// Connection trouble retries with backoff.
 async fn run_outbox(shared: &Shared, conn: &mut Connection) -> Result<()> {
     use crate::actions::ServerOp;
     while let Some(op) = shared.store.claim_due_op(shared.account.id, now_ms())? {
         let mut ops: Vec<ServerOp> = serde_json::from_str(&op.ops).unwrap_or_default();
         let folders: Vec<i64> = serde_json::from_str(&op.folders).unwrap_or_default();
+        let snapshot: crate::store::Snapshot = serde_json::from_str(&op.snapshot).unwrap_or_default();
         let mut failure: Option<anyhow::Error> = None;
+        // Messages whose command the server refused (put back), and the first refusal.
+        let mut refused: Vec<i64> = Vec::new();
+        let mut first_refusal: Option<anyhow::Error> = None;
         let (count, mut done) = (ops.len(), 0usize);
         while !ops.is_empty() {
             let activity = conn.activity.clone();
@@ -1735,6 +1750,42 @@ async fn run_outbox(shared: &Shared, conn: &mut Connection) -> Result<()> {
                     shared.store.update_op(op.id, &serde_json::to_string(&ops)?)?;
                 }
                 Err(e) => {
+                    // Refused for one message (or a few): put those back, skip the rest of their
+                    // commands, and go on with the others.
+                    if is_rejection(&e) {
+                        let these = shared.store.messages_of_op(shared.account.id, &ops[0], &snapshot)?;
+                        if !these.is_empty() {
+                            tracing::warn!(
+                                op = op.id,
+                                "action command {} of {count} refused, its {} message(s) put back, the others go on: {}: {}",
+                                done + 1,
+                                these.len(),
+                                ops[0].describe(),
+                                crate::imap::readable(&e)
+                            );
+                            let mut changed = shared.store.restore(&snapshot.only(&these))?;
+                            changed.extend(snapshot.entries.iter().filter(|x| these.contains(&x.message_id)).map(|x| x.folder_id));
+                            changed.sort_unstable();
+                            changed.dedup();
+                            shared.emit(CoreEvent::MessagesChanged { folder_ids: changed });
+                            ops.remove(0);
+                            done += 1;
+                            let mut kept = Vec::with_capacity(ops.len());
+                            for o in ops {
+                                let of = shared.store.messages_of_op(shared.account.id, &o, &snapshot)?;
+                                if !of.is_empty() && of.iter().all(|m| these.contains(m)) {
+                                    done += 1;
+                                } else {
+                                    kept.push(o);
+                                }
+                            }
+                            ops = kept;
+                            shared.store.update_op(op.id, &serde_json::to_string(&ops)?)?;
+                            refused.extend(these);
+                            first_refusal.get_or_insert(e);
+                            continue;
+                        }
+                    }
                     // Which command, so a server's refusal can be told apart: the others before
                     // it were done on the server; it and those after it weren't sent.
                     tracing::warn!(
@@ -1751,7 +1802,21 @@ async fn run_outbox(shared: &Shared, conn: &mut Connection) -> Result<()> {
                 }
             }
         }
-        let snapshot: crate::store::Snapshot = serde_json::from_str(&op.snapshot).unwrap_or_default();
+        // Some put back: said now, unless the whole action is about to be undone (and says so).
+        let undoing_all = failure.as_ref().is_some_and(|e| is_rejection(e) || op.attempts >= 5);
+        if let (Some(e), false) = (&first_refusal, undoing_all) {
+            refused.sort_unstable();
+            refused.dedup();
+            let all = snapshot.flags.len();
+            shared.emit(CoreEvent::ActionFailed {
+                message: if refused.len() >= all {
+                    format!("The server didn't accept the change, so it was undone: {e:#}")
+                } else {
+                    format!("The server didn't accept the change for {} of the {all} messages, so those were put back: {e:#}", refused.len())
+                },
+            });
+            shared.emit(CoreEvent::FoldersChanged { account_id: shared.account.id });
+        }
         match failure {
             None => {
                 shared.store.finish_op(op.id)?;
@@ -1765,11 +1830,7 @@ async fn run_outbox(shared: &Shared, conn: &mut Connection) -> Result<()> {
                 shared.refresh.notify_one();
             }
             Some(e) => {
-                let rejected = e.chain().any(|c| {
-                    matches!(c.downcast_ref::<async_imap::error::Error>(), Some(async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_)))
-                        || c.is::<imap::OpRejected>()
-                        || c.is::<crate::graph::GraphRejected>()
-                });
+                let rejected = is_rejection(&e);
                 if rejected || op.attempts >= 5 {
                     tracing::warn!(op = op.id, "action failed, rolling back: {}", crate::imap::readable(&e));
                     shared.store.finish_op(op.id)?;

@@ -647,6 +647,8 @@ export interface ActionFailedPayload {
 export interface OpenMessagePayload {
   folderId: number;
   id: number | null;
+  /** the message isn't anywhere here now (moved or deleted in another app): just the folder */
+  gone?: boolean;
 }
 
 /** Native macOS menu bar commands. */
@@ -731,6 +733,11 @@ export interface CommandMap {
     args: { accountId: number | null; folderId: number | null; query: string; fields: SearchField[] | null; filter?: ListFilter | null; sort?: ListSort; id: number };
     ret: number | null;
   };
+  search_ids: {
+    args: { accountId: number | null; folderId: number | null; query: string; fields: SearchField[] | null; filter: ListFilter | null; sort: ListSort; offset: number; limit: number };
+    ret: number[];
+  };
+  result_folders: { args: { ids: number[]; folderId: number | null }; ret: [number, number][] };
   search_messages: {
     args: {
       accountId: number | null;

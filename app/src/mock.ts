@@ -1214,7 +1214,7 @@ export function createMockBackend(): Backend {
   // For the UI tests (scripts/ui-tests.js).
   if (typeof window !== 'undefined') {
     const w = window as unknown as {
-      __clickNotification: (subjectOrId: string | number) => boolean;
+      __clickNotification: (subjectOrId: string | number, gone?: boolean) => boolean;
       __olderInConversation: (role: FolderRole) => { id: number; subject: string } | null;
       __busySync: (listMs: number, everyMs: number) => void;
       __stopBusySync: () => void;
@@ -1256,12 +1256,13 @@ export function createMockBackend(): Backend {
     };
     // A notification click for the newest Inbox message with this subject (or id), as the
     // desktop one does (the `open-message` event).
-    w.__clickNotification = (subjectOrId) => {
+    // `gone`: as for a message deleted elsewhere since (the core found it nowhere).
+    w.__clickNotification = (subjectOrId, gone) => {
       for (const f of folders.values()) {
         if (f.role !== 'inbox') continue;
         const m = (folderMsgs.get(f.id) ?? []).find((x) => x.subject === subjectOrId || x.id === subjectOrId);
         if (m) {
-          emit('open-message', { folderId: f.id, id: m.id });
+          emit('open-message', gone ? { folderId: f.id, id: null, gone: true } : { folderId: f.id, id: m.id });
           return true;
         }
       }
@@ -1907,6 +1908,21 @@ export function createMockBackend(): Backend {
       await latency();
       const i = sortResults(runSearch(accountId, folderId, query, fields, filter ?? null), sort ?? 'received').findIndex((m) => m.id === id);
       return i < 0 ? null : i;
+    },
+    async search_ids({ accountId, folderId, query, fields, filter, sort, offset, limit }) {
+      await latency();
+      const results = sortResults(runSearch(accountId, folderId, query, fields, filter ?? null), sort ?? 'received');
+      return results.slice(offset, offset + limit).map((m) => m.id);
+    },
+    async result_folders({ ids, folderId }) {
+      await sleep(3);
+      const out: [number, number][] = [];
+      for (const id of ids) {
+        const holding = [...folders.values()].filter((f) => (folderMsgs.get(f.id) ?? []).some((m) => m.id === id));
+        const f = folderId != null ? holding.find((h) => h.id === folderId) : (holding.find((h) => h.role === 'inbox') ?? holding[0]);
+        if (f) out.push([id, f.id]);
+      }
+      return out;
     },
     async list_threads({ folderId, offset, limit, scope, includeTrash, filter }) {
       await latency();

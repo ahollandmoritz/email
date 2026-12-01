@@ -53,7 +53,7 @@ function escapeRe(s: string) {
  * case-insensitive. Group 1 is the preceding boundary char, group 2 the match.
  * Accent-insensitivity is approximate (plain ASCII queries only highlight ASCII prefixes).
  */
-export function highlightRegex(q: string, field?: 'from' | 'subject', plainActive = true): RegExp | null {
+export function highlightRegex(q: string, field?: 'from' | 'subject' | 'body', plainActive = true): RegExp | null {
   const words = new Set<string>();
   for (const t of parseQuery(q)) {
     if (t.neg) continue;

@@ -15,24 +15,56 @@ import { MailIcon } from './Icons';
 /** How many subjects to list under the count. */
 const LISTED = 40;
 
-export function MultiPane() {
-  const key = () => {
-    const f = selectedFolderId();
-    return f == null ? null : { folderId: f, items: [...picked()], threaded: conversationMode() };
+/** Several picked: what the buttons need to know, and with search results from several
+ *  folders, which folder each is in ([folder, ids]). */
+type Picked = SelectionInfo & { folderId: number; spread?: [number, number[]][] };
+
+/** One selection's info from several folders' (in the order given). */
+function merged(parts: SelectionInfo[]): SelectionInfo {
+  const snoozes = parts.map((p) => p.snoozedUntil).filter((t): t is number => t != null);
+  return {
+    ids: parts.flatMap((p) => p.ids),
+    anyUnread: parts.some((p) => p.anyUnread),
+    allFlagged: parts.length > 0 && parts.every((p) => p.allFlagged),
+    tagSets: parts.flatMap((p) => p.tagSets),
+    snoozedUntil: snoozes.length ? Math.max(...snoozes) : null,
+    size: parts.reduce((n, p) => n + p.size, 0),
+    sizes: parts.flatMap((p) => p.sizes),
+    subjects: parts.flatMap((p) => p.subjects),
   };
-  const [info, { refetch }] = createResource(key, (k) => api.selectionInfo(k.folderId, k.items, k.threaded));
+}
+
+/** `search`: the rows picked are search results (messages), each acted on in the folder it
+ *  shows in (`folderId`: the search's folder, null for all of them). */
+export function MultiPane(props: { search?: { folderId: number | null } }) {
+  const key = () => {
+    const items = [...picked()];
+    if (props.search) return { search: true as const, scope: props.search.folderId, items, threaded: false };
+    const f = selectedFolderId();
+    return f == null ? null : { search: false as const, folderId: f, items, threaded: conversationMode() };
+  };
+  const [info, { refetch }] = createResource(key, async (k): Promise<Picked | undefined> => {
+    if (!k.search) return { ...(await api.selectionInfo(k.folderId, k.items, k.threaded)), folderId: k.folderId };
+    const byFolder = new Map<number, number[]>();
+    for (const [id, f] of await api.resultFolders(k.items, k.scope)) byFolder.set(f, [...(byFolder.get(f) ?? []), id]);
+    const spread = [...byFolder];
+    if (!spread.length) return undefined;
+    const parts = await Promise.all(spread.map(([f, ids]) => api.selectionInfo(f, ids, false)));
+    return { ...merged(parts), folderId: spread[0]![0], spread };
+  });
   // Read, starred or tagged meanwhile: the bar follows.
   const un = events.onMessagesChanged(() => void refetch());
   onCleanup(() => void un.then((f) => f()));
 
   const target = (): ActionTarget | null => {
-    const i: SelectionInfo | undefined = info.latest;
+    const i = info.latest;
     const k = key();
     if (!i || !k || i.ids.length === 0) return null;
-    const accountId = folderById(k.folderId)?.accountId;
+    const accountId = folderById(i.folderId)?.accountId;
     return {
       ids: i.ids,
-      folderId: k.folderId,
+      folderId: i.folderId,
+      spread: i.spread,
       anyUnread: i.anyUnread,
       starId: null,
       starIds: i.ids,
@@ -47,7 +79,8 @@ export function MultiPane() {
     };
   };
   const rows = () => picked().size;
-  const what = () => (conversationMode() ? (rows() === 1 ? 'conversation' : 'conversations') : rows() === 1 ? 'message' : 'messages');
+  const conversations = () => conversationMode() && !props.search;
+  const what = () => (conversations() ? (rows() === 1 ? 'conversation' : 'conversations') : rows() === 1 ? 'message' : 'messages');
 
   return (
     <section class="reader multi-pane" aria-label="Several selected" tabIndex={-1}>
@@ -59,7 +92,7 @@ export function MultiPane() {
           <Show when={info.latest}>
             {(i) => (
               <span>
-                <Show when={conversationMode()}>
+                <Show when={conversations()}>
                   {fmtNum(i().ids.length)} messages ·{' '}
                 </Show>
                 {fmtSize(i().size)}

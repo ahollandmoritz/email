@@ -10,6 +10,7 @@ import { analyzePlain, collapseHtmlQuotes, QUOTE_FRAME_CSS, type QNode } from '.
 import { cacheClear, cacheGet, cacheMarkRemoteAllowed, cachePut, onMessageReady, readyAt } from '../lib/body';
 import { linkify, longDate } from '../lib/format';
 import { domainRules } from '../lib/privacy';
+import { watchPlainMarks } from '../lib/bodyMarks';
 import { patchSelectedSummary, readChangeCount, readerMessageId, restorePending, searchActive, selectedFolderId, selectedMessageId, selectedSummary } from '../state';
 import { HeaderActions, type ActionTarget } from './Actions';
 import { pendingSnooze } from './Snooze';
@@ -211,6 +212,11 @@ export function PlainBody(props: { text: string; sender?: string; messageId?: nu
   const res = createMemo(() => analyzePlain(props.text));
   return (
     <div
+      ref={(el) => {
+        // The search's words, painted over the text while searching.
+        const stop = watchPlainMarks(el);
+        onCleanup(stop);
+      }}
       class="plain"
       tabIndex={-1}
       data-sender={props.sender}
@@ -598,7 +604,7 @@ export function Reader(props: { ref?: (el: HTMLElement) => void }) {
                   {(d) => (
                     <Show when={d().d.html} fallback={<PlainBody text={d().d.text ?? ''} sender={h().from.addr} messageId={d().d.id} />}>
                       {(html) => (
-                        <AutoHeightFrame doc={buildSrcdoc(html(), d().remote, PAGE_FRAME_CSS)} sender={h().from.addr} messageId={d().d.id} remote={d().remote} />
+                        <AutoHeightFrame doc={buildSrcdoc(html(), d().remote, PAGE_FRAME_CSS)} sender={h().from.addr} messageId={d().d.id} remote={d().remote} marks />
                       )}
                     </Show>
                   )}

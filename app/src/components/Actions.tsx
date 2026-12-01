@@ -107,7 +107,7 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'bas
 const isInbox = (f: Folder) => f.role === 'inbox' || (f.path.length === 1 && f.path[0]?.toUpperCase() === 'INBOX');
 const folderLabel = (f: Folder) => (f.role || isInbox(f) ? f.displayName : f.path.join(' / '));
 
-function moveTargets(accountId: number, excludeId: number): Folder[] {
+function moveTargets(accountId: number, excludeId: number | null): Folder[] {
   const list = (foldersByAccount[accountId] ?? []).filter((f) => f.selectable && f.id !== excludeId);
   const roleRank = (f: Folder) => (isInbox(f) ? 0 : f.role ? ROLE_ORDER.indexOf(f.role) : 99);
   return [...list].sort((a, b) => roleRank(a) - roleRank(b) || collator.compare(folderLabel(a), folderLabel(b)));
@@ -122,7 +122,8 @@ const NOT_SUGGESTED = new Set(['all', 'sent', 'drafts', 'flagged', 'important', 
 
 export function MovePicker(props: {
   accountId: number;
-  excludeFolderId: number;
+  /** null: none (picked search results from several folders) */
+  excludeFolderId: number | null;
   /** the messages being moved: the folders their senders' other mail is in come first */
   messageIds?: number[];
   anchor: HTMLElement;
@@ -266,22 +267,31 @@ export interface ActionTarget {
   /** what Archive, Delete, Move and Spam take out of the folder, when not all of `ids`: a
    *  conversation's messages in the folder being viewed, not those only revealed there */
   removeIds?: number[];
+  /** several search results: the folder each is in ([folder, ids]); actions go to each folder
+   *  (`folderId` is one of them) */
+  spread?: [number, number[]][];
   /** the band over a conversation: its buttons say what they act on (the conversation, or for
    *  Reply and Forward its latest message, from `replyFrom`) */
   conversation?: { replyFrom: string | null };
 }
 
+/** The folders a target's messages are in: one, or a search's several. */
+const foldersOf = (x: ActionTarget) => (x.spread ? x.spread.map(([f]) => f) : [x.folderId]);
+
 function useActions(t: () => ActionTarget | null) {
+  /** The role of the folder they're in (of all of them, if they're all alike). */
   const role = () => {
     const x = t();
-    return x ? folderById(x.folderId)?.role ?? null : null;
+    if (!x) return null;
+    const roles = new Set(foldersOf(x).map((f) => folderById(f)?.role ?? null));
+    return roles.size === 1 ? [...roles][0]! : null;
   };
   const inTrash = () => role() === 'trash' || role() === 'junk';
   const inSpam = () => role() === 'junk';
   /** Tags and snooze need a server that keeps keywords of our own (not Outlook's). */
   const canKeywords = () => {
     const x = t();
-    return !!x && keywordsOk(x.folderId);
+    return !!x && foldersOf(x).every((f) => keywordsOk(f));
   };
   const noKeywords = () => showToast({ kind: 'error', text: NO_KEYWORDS });
   const [picker, setPicker] = createSignal<HTMLElement | null>(null);
@@ -290,7 +300,7 @@ function useActions(t: () => ActionTarget | null) {
   async function command(c: BarCommand, anchor?: HTMLElement) {
     const x = t();
     if (!x || x.ids.length === 0) return;
-    const base = { ids: x.ids, folderId: x.folderId, advance: x.advance, items: x.items };
+    const base = { ids: x.ids, folderId: x.folderId, advance: x.advance, items: x.items, spread: x.spread };
     /** for what takes the messages out of the folder */
     const out = { ...base, ids: x.removeIds ?? x.ids };
     switch (c) {
@@ -314,10 +324,14 @@ function useActions(t: () => ActionTarget | null) {
       case 'unread':
         return runAction({ kind: x.anyUnread ? 'read' : 'unread' }, { ...base, advance: false });
       case 'star':
-        if (x.starIds) return runAction({ kind: x.starred ? 'unflag' : 'flag' }, { ids: x.starIds, folderId: x.folderId, advance: false });
+        if (x.starIds) return runAction({ kind: x.starred ? 'unflag' : 'flag' }, { ids: x.starIds, folderId: x.folderId, advance: false, spread: x.spread });
         if (x.starId == null) return;
         return runAction({ kind: x.starred ? 'unflag' : 'flag' }, { ids: [x.starId], folderId: x.folderId, advance: false });
       case 'move':
+        if (new Set(foldersOf(x).map((f) => folderById(f)?.accountId)).size > 1) {
+          showToast({ kind: 'error', text: 'Move to… takes the mail of one account at a time: these are in several. Archive, Delete and Spam work on all of them.' });
+          return;
+        }
         // The trigger toggles: a second press closes it.
         if (anchor) setPicker(picker() ? null : anchor);
         return;
@@ -353,7 +367,7 @@ function useActions(t: () => ActionTarget | null) {
     const x = t();
     if (!x) return;
     const ids = x.ids.filter((_, i) => (x.tagSets[i]?.includes(keyword) ?? false) !== on);
-    if (ids.length) void runAction({ kind: 'tag', keyword, on }, { ids, folderId: x.folderId, advance: false });
+    if (ids.length) void runAction({ kind: 'tag', keyword, on }, { ids, folderId: x.folderId, advance: false, spread: x.spread });
   }
   function clearTags() {
     const x = t();
@@ -386,7 +400,7 @@ function useActions(t: () => ActionTarget | null) {
     const x = t();
     if (!a || !x) return null;
     // Nothing moves: the messages stay where they are (and on screen).
-    const base = { ids: x.ids, folderId: x.folderId, advance: false };
+    const base = { ids: x.ids, folderId: x.folderId, advance: false, spread: x.spread };
     return (
       <SnoozeMenu
         anchor={a}
@@ -415,7 +429,7 @@ function useActions(t: () => ActionTarget | null) {
       <MovePicker
         messageIds={x.removeIds ?? x.ids}
         accountId={f.accountId}
-        excludeFolderId={x.folderId}
+        excludeFolderId={x.spread && x.spread.length > 1 ? null : x.folderId}
         anchor={a}
         onClose={(refocus) => {
           setPicker(null);
@@ -423,7 +437,7 @@ function useActions(t: () => ActionTarget | null) {
         }}
         onPick={(dest) => {
           setPicker(null);
-          void runAction({ kind: 'move', targetFolderId: dest.id }, { ids: x.removeIds ?? x.ids, folderId: x.folderId, advance: x.advance, items: x.items });
+          void runAction({ kind: 'move', targetFolderId: dest.id }, { ids: x.removeIds ?? x.ids, folderId: x.folderId, advance: x.advance, items: x.items, spread: x.spread });
         }}
       />
     );

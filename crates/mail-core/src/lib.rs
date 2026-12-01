@@ -1359,6 +1359,18 @@ impl Core {
         Ok(())
     }
 
+    /// A message's Message-ID header (kept by a notification, to find the message again if
+    /// another app moves it before the click).
+    pub fn message_id_header(&self, id: i64) -> Result<Option<String>> {
+        self.store.message_id_header(id)
+    }
+
+    /// Where message `id`, last seen in `folder_id`, is now (folder, message): see
+    /// [`Store::whereabouts`].
+    pub fn whereabouts(&self, folder_id: i64, id: i64, header: Option<&str>) -> Result<Option<(i64, i64)>> {
+        self.store.whereabouts(folder_id, id, header)
+    }
+
     pub fn index_of(&self, folder_id: i64, id: i64, threaded: bool, sort: sort::ListSort, filter: &sort::ListFilter) -> Result<Option<u32>> {
         self.store.index_of_by(folder_id, id, threaded, sort, filter)
     }
@@ -2299,6 +2311,27 @@ impl Core {
         self.store.search_with(account_id, folder_id, query, fields, filter, sort, offset, limit)
     }
 
+    /// The ids of a search's results, as `search_with` pages them.
+    #[allow(clippy::too_many_arguments)]
+    pub fn search_ids(
+        &self,
+        account_id: impl Into<Option<i64>>,
+        folder_id: Option<i64>,
+        query: &str,
+        fields: &[&str],
+        filter: &sort::ListFilter,
+        sort: sort::ListSort,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<i64>> {
+        self.store.search_ids_with(account_id, folder_id, query, fields, filter, sort, offset, limit)
+    }
+
+    /// The folder each search result shows in (see `Store::result_folders`).
+    pub fn result_folders(&self, ids: &[i64], folder_id: Option<i64>) -> Result<Vec<(i64, i64)>> {
+        self.store.result_folders(ids, folder_id)
+    }
+
     /// `search_index_of`, among only the mail `filter` shows.
     pub fn search_index_of_with(
         &self,
@@ -2801,7 +2834,7 @@ mod vault_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let marker = dir.join(VAULT_MARKER);
         let _ = std::fs::remove_file(&marker);
-        let mut v = Vault { cache: None, marker: marker.clone(), waited: true };
+        let v = Vault { cache: None, marker: marker.clone(), waited: true };
         assert!(!marker.exists());
         v.mark();
         assert!(std::fs::read_to_string(&marker).unwrap().contains("locked"));

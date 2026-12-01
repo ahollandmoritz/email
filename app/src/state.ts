@@ -3,6 +3,7 @@ import { createStore, produce, reconcile } from 'solid-js/store';
 import { api, events, type Account, type Folder, type MessageSummary, type SyncStatus, type ThreadSummary, type ConversationScope, type ListSort, type SearchField } from './api';
 import { accountMarks, type AccountMark } from './lib/accountMarks';
 import { loadPref, savePref } from './lib/format';
+import { showToast } from './components/Toast';
 
 // ------------------------------------------------------------- accounts & folders
 
@@ -612,7 +613,10 @@ export async function initApp(): Promise<void> {
     events.onSyncStatus((s) => {
       setSyncByAccount(s.accountId, s);
     }),
-    events.onOpenMessage(({ folderId, id }) => revealMessage(folderId, id)),
+    events.onOpenMessage(({ folderId, id, gone }) => {
+      revealMessage(folderId, id);
+      if (gone) showToast({ kind: 'ok', text: 'That message isn’t here anymore: it was moved or deleted, maybe in another app.' });
+    }),
   ];
   pushNotifySettings();
   await Promise.all(listening).catch((e) => console.warn('subscribing to core events', e));

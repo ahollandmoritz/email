@@ -365,14 +365,14 @@ export function App() {
           </div>
           <div class="pane pane-reader">
             <Show
-              when={multiPicked() && !searchActive()}
+              when={multiPicked()}
               fallback={
                 <Show when={conversationReader()} fallback={<Reader ref={(el) => (readerEl = el)} />}>
                   <ConversationReader ref={(el) => (readerEl = el)} />
                 </Show>
               }
             >
-              <MultiPane />
+              <MultiPane search={searchActive() ? { folderId: searchSpec()?.folderId ?? null } : undefined} />
             </Show>
             <AttachmentToast />
           </div>

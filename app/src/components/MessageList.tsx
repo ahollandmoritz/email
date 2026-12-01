@@ -521,6 +521,12 @@ export function MessageList(props: {
     },
   });
 
+  /** Ids of results lo..lo+n-1 of the search on screen, from the core (rows not loaded yet). */
+  const searchIds = (lo: number, n: number): Promise<number[]> => {
+    const sp = untrack(applied);
+    if (!sp || noFields(sp)) return Promise.resolve([]);
+    return api.searchIds(sp.accountId, sp.folderId, sp.query, sp.fields, searchFilter(sp), sp.sort ?? 'received', lo, n);
+  };
   /** Spec of the reset in flight; becomes `applied` when its rows land. */
   let pendingSpec: SearchSpec | undefined;
   if (search) {
@@ -532,6 +538,8 @@ export function MessageList(props: {
       if (!sp || key === lastKey) return;
       lastKey = key;
       searchKept.clear();
+      // Picked among the old results: not among the new.
+      setPicked([]);
       untrack(() => model.reset(searchFetcher(sp)));
       pendingSpec = sp;
     });
@@ -561,16 +569,29 @@ export function MessageList(props: {
     });
   }
   /** The open message isn't in the rows loaded so far: the core says whether the search found
-   *  it (it stays, selected where it is) or not (the reader empties). */
+   *  it (it stays, selected where it is) or not (the reader empties; with `moveOn`, after an
+   *  own action took it out of the results, the result now in its place `was` opens, as in a
+   *  folder). */
   let lookGen = 0;
-  function keepIfFound(sp: SearchSpec, id: number) {
+  function keepIfFound(sp: SearchSpec, id: number, moveOn = false, was = -1) {
     const g = ++lookGen;
     if (noFields(sp)) return void selectMessage(null);
     void api.searchIndexOf(sp.accountId, sp.folderId, sp.query, sp.fields, searchFilter(sp), sp.sort ?? 'received', id).then(
-      (i) => {
+      async (i) => {
         if (g !== lookGen || untrack(selectedId) !== id) return;
-        if (i == null) selectMessage(null);
-        else setSelIndex(i);
+        if (i != null) return void setSelIndex(i);
+        if (!moveOn || was < 0) return void selectMessage(null);
+        // The result now in its place (or the last), from the core: the rows on screen are
+        // still being fetched again.
+        const at = (k: number) => api.searchMessages(sp.accountId, sp.folderId, sp.query, k, 1, sp.fields, searchFilter(sp), sp.sort ?? 'received');
+        let r = await at(was);
+        let k = was;
+        if (!r.messages.length && r.total > 0) r = await at((k = r.total - 1));
+        if (g !== lookGen || untrack(selectedId) !== id) return;
+        const next = r.messages[0];
+        if (!next) return void selectMessage(null);
+        setSelIndex(k);
+        select(next as Item);
       },
       () => {},
     );
@@ -628,8 +649,9 @@ export function MessageList(props: {
   /** Shown as selected: the rows picked together, or else the open one. */
   const shownSelected = (id: number) => (multiPicked() ? picked().has(id) : isSelected(id));
 
-  // ---- picking several rows (not in search results): ⌘/Ctrl-click one more, ⇧-click a range,
-  // ⇧-arrows extend it, Select All takes every row (most not loaded: their ids come from the core).
+  // ---- picking several rows: ⌘/Ctrl-click one more, ⇧-click a range, ⇧-arrows extend it,
+  // Select All takes every row (most not loaded: their ids come from the core). Search results
+  // too: always messages, each acted on in its own folder (see MultiPane).
 
   /** Where ⇧ ranges start: the row clicked last without ⇧. */
   let anchorIdx = -1;
@@ -639,7 +661,7 @@ export function MessageList(props: {
     const out: number[] = [];
     for (let k = lo; k <= hi; k++) {
       const m = model.row(k);
-      if (!m) return api.listItemIds(folderId, threaded, sort, filterArg(), lo, hi - lo + 1);
+      if (!m) return search ? searchIds(lo, hi - lo + 1) : api.listItemIds(folderId, threaded, sort, filterArg(), lo, hi - lo + 1);
       out.push(m.id);
     }
     return out;
@@ -678,10 +700,9 @@ export function MessageList(props: {
     else selectIndex(i, false);
   }
   async function pickAll() {
-    if (search) return;
     const n = count();
     if (n < 2) return;
-    setPicked(await api.listItemIds(folderId, threaded, sort, filterArg(), 0, Math.max(n, 1_000_000)));
+    setPicked(search ? await searchIds(0, Math.max(n, 1_000_000)) : await api.listItemIds(folderId, threaded, sort, filterArg(), 0, Math.max(n, 1_000_000)));
   }
   /** A click on a group's header: all its rows, picked together. */
   async function pickGroup(g: Group) {
@@ -712,7 +733,9 @@ export function MessageList(props: {
   }
 
   // The list goes (another folder, sort, filter): so does what was picked in it.
-  if (!search) onCleanup(() => setPicked([]));
+  onCleanup(() => setPicked([]));
+  // What was picked in the folder isn't among the results.
+  if (search) setPicked([]);
 
   function selectIndex(i: number, scroll = true) {
     const n = count();
@@ -835,7 +858,7 @@ export function MessageList(props: {
     // The sender panel has its own keys.
     if (e.target instanceof Element && e.target.closest('.sender-pane')) return;
     const cur = selIndex();
-    if (!search && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.shiftKey && !e.metaKey && !e.ctrlKey) {
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.shiftKey && !e.metaKey && !e.ctrlKey) {
       // ⇧-arrows: the range from the anchor to the next row.
       e.preventDefault();
       if (anchorIdx < 0) anchorIdx = Math.max(0, cur);
@@ -844,7 +867,7 @@ export function MessageList(props: {
       virt.scrollToIndex(to, { align: 'auto' });
       return;
     }
-    if (!search && modKey(e) && !e.shiftKey && e.key.toLowerCase() === 'a') {
+    if (modKey(e) && !e.shiftKey && e.key.toLowerCase() === 'a') {
       e.preventDefault();
       void pickAll();
       return;
@@ -1032,7 +1055,13 @@ export function MessageList(props: {
         });
       },
       refresh() {
+        // Results acted on may have left the search (deleted, in a search of one folder): the
+        // open one too, then (its place taken before the rows are fetched again).
+        const sp = untrack(applied);
+        const id = untrack(selectedId);
+        const was = id != null ? model.indexOfId(id) : -1;
         model.invalidate();
+        if (search && sp && id != null) keepIfFound(sp, id, true, was);
       },
       rowsAfter(id, n) {
         const at = model.indexOfId(id);
@@ -1183,7 +1212,7 @@ export function MessageList(props: {
         ref={scrollEl}
         tabIndex={0}
         role="listbox"
-        aria-multiselectable={!search}
+        aria-multiselectable={true}
         aria-label={`${props.folder.displayName} messages`}
         aria-activedescendant={selIndex() >= 0 ? `${rowPrefix}-${selIndex()}` : undefined}
         onFocusIn={() => setListFocused(true)}
@@ -1302,20 +1331,21 @@ export function MessageList(props: {
                   }}
                   onMouseDown={(e) => {
                     if (e.button !== 0) return;
-                    if (!search && e.shiftKey) {
+                    if (e.shiftKey) {
                       e.preventDefault(); // no text selection
                       scrollEl.focus({ preventScroll: true });
                       void pickRange(item.index, modKey(e));
                       return;
                     }
-                    if (!search && modKey(e)) {
+                    if (modKey(e)) {
                       e.preventDefault();
                       scrollEl.focus({ preventScroll: true });
                       togglePick(item.index);
                       return;
                     }
                     const it = m();
-                    const dragItems = it && multiPicked() && picked().has(it.id) ? [...picked()] : undefined;
+                    // (Picked search results can be in several folders: one dragged at a time.)
+                    const dragItems = !search && it && multiPicked() && picked().has(it.id) ? [...picked()] : undefined;
                     anchorIdx = item.index;
                     setPicked([]);
                     selectIndex(item.index, false);

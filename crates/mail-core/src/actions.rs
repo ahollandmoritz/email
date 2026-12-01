@@ -465,22 +465,32 @@ fn plan_basic(
         // sent if that UID isn't known yet (new mail synced through the Inbox first).
         let all_mail_copy = all_mail.and_then(|a| copies.iter().find(|c| c.0 == a.id)).map(|c| (c.0, c.1.clone(), c.2));
         // (Messages in Trash/Spam aren't in All Mail: those use their copy there, a real folder.)
-        let in_bin = in_folders.iter().any(|f| by_id.get(f).is_some_and(|f| matches!(f.role, Some(FolderRole::Trash | FolderRole::Junk))));
-        let find: Option<u64> = match (gmail, &all_mail_copy, all_mail) {
-            (true, None, Some(_)) if !in_bin => store.message_gm_msgid(id)?,
+        let bin = in_folders
+            .iter()
+            .filter_map(|f| by_id.get(f))
+            .find(|f| matches!(f.role, Some(FolderRole::Trash | FolderRole::Junk)))
+            .copied();
+        // Gmail, a message just put in Trash or Spam (the move still queued, or not synced
+        // back): no UID there yet either, so it's found there by X-GM-MSGID too, once the
+        // commands queued before have put it there.
+        let bin_waiting = gmail && bin.is_some_and(|b| !copies.iter().any(|c| c.0 == b.id));
+        // Where a Find looks, and for which message.
+        let find: Option<(&Folder, u64)> = match (gmail, &all_mail_copy, all_mail, bin) {
+            (true, None, Some(a), None) => store.message_gm_msgid(id)?.map(|g| (a, g)),
+            (true, _, _, Some(b)) if bin_waiting => store.message_gm_msgid(id)?.map(|g| (b, g)),
             _ => None,
         };
-        // Server commands for a Find are built against All Mail with UID 0, then wrapped.
-        let wrap = |op: ServerOp| match (find, all_mail, &header_id) {
-            (Some(gm_msgid), Some(a), _) => ServerOp::Find { folder: a.raw_name.clone(), gm_msgid, then: Box::new(op) },
-            (None, _, Some(mid)) if op.uid() == Some(0) => ServerOp::FindByMessageId { message_id: mid.clone(), then: Box::new(op) },
+        // Server commands for a Find are built against its folder with UID 0, then wrapped.
+        let wrap = |op: ServerOp| match (find, &header_id) {
+            (Some((f, gm_msgid)), _) => ServerOp::Find { folder: f.raw_name.clone(), gm_msgid, then: Box::new(op) },
+            (None, Some(mid)) if op.uid() == Some(0) => ServerOp::FindByMessageId { message_id: mid.clone(), then: Box::new(op) },
             _ => op,
         };
         // The copy server commands address: (folder id, raw name, uid).
         let primary = if gmail {
             all_mail_copy
                 .clone()
-                .or_else(|| find.and(all_mail).map(|a| (a.id, a.raw_name.clone(), 0)))
+                .or_else(|| find.map(|(f, _)| (f.id, f.raw_name.clone(), 0)))
                 .or_else(|| copies.iter().find(|c| c.0 == context).map(|c| (c.0, c.1.clone(), c.2)))
                 .or_else(any_copy)
         } else {
@@ -1518,6 +1528,28 @@ mod tests {
         let p = plan(&env.store, env.acct, false, Action::Flag, &[msg], env.id("INBOX")).unwrap();
         assert_eq!(p.ops, vec![in_inbox(ServerOp::Flags { folder: "INBOX".into(), uid: 0, flag: "\\Flagged".into(), on: true })]);
         assert_eq!(p.ops[0].folder(), "INBOX");
+    }
+
+    #[test]
+    fn gmail_archived_back_before_its_delete_went_is_found_in_trash() {
+        // Deleted, then (within the undo window, or before Trash syncs) archived back from
+        // Trash: its copy there has no UID yet, so it's found there by X-GM-MSGID when sent.
+        let (env, msg) = gmail_env();
+        let p = plan(&env.store, env.acct, true, Action::Trash, &[msg], env.id("INBOX")).unwrap();
+        env.store.apply_local(&p.change).unwrap();
+        assert_eq!(env.folder_names(msg), vec!["[Gmail]/Trash"]);
+        let p = plan(&env.store, env.acct, true, Action::Archive, &[msg], env.id("[Gmail]/Trash")).unwrap();
+        assert_eq!(
+            p.ops,
+            vec![ServerOp::Find {
+                folder: "[Gmail]/Trash".into(),
+                gm_msgid: 1,
+                then: Box::new(ServerOp::Move { folder: "[Gmail]/Trash".into(), uid: 0, target: "[Gmail]/All Mail".into() }),
+            }]
+        );
+        assert!(p.ops[0].is_lookup(), "queued behind the delete");
+        env.store.apply_local(&p.change).unwrap();
+        assert_eq!(env.folder_names(msg), vec!["[Gmail]/All Mail"]);
     }
 
     #[test]
