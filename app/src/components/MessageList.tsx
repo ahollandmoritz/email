@@ -56,7 +56,7 @@ import {
   type QuickFilter,
 } from '../state';
 import { platform } from '../lib/platform';
-import { ClockIcon, ForwardIcon, PaperclipIcon, ReplyIcon, StarFilledIcon, TrashIcon } from './Icons';
+import { ChevronIcon, ClockIcon, ForwardIcon, PaperclipIcon, ReplyIcon, StarFilledIcon, TrashIcon } from './Icons';
 import { confirmDialog } from './Actions';
 import { openContextMenu } from './ContextMenu';
 import { fieldsLabel, scopeLabel } from './SearchOptions';
@@ -73,6 +73,7 @@ function SnoozeMark(props: { until?: number | null }) {
   );
 }
 import { ViewMenuButton } from './ViewMenu';
+import { foldRequest } from '../lib/groupFolding';
 import { TagDots, tintStyle } from './Tags';
 import { AccountDot, climbToParent, FolderCrumbs, folderPathLabel } from './FolderSwitcher';
 import { registerListNav, runAction, runShortcut } from '../lib/actions';
@@ -260,6 +261,9 @@ function RowContent(props: {
 
 const FIELD_LABEL: Record<SearchField, string> = { sender: 'Sender', recipients: 'Recipients', subject: 'Subject', body: 'Text', attachments: 'Attachments' };
 
+/** The groups collapsed in each list (see `foldKey` in MessageList), while the app runs. */
+const foldedGroups = new Map<string, Set<string>>();
+
 export interface SearchSpec {
   /** null = every account */
   accountId: number | null;
@@ -436,8 +440,85 @@ export function MessageList(props: {
   const [groups, setGroups] = createSignal<Group[]>([]);
   let periods: Period[] = [];
   let groupsGen = 0;
+  // Collapsible groups. A collapsed group keeps one slot in the list, its header alone; its
+  // rows are skipped. The virtual list counts slots ("view" indexes); everything else keeps the
+  // rows' own indexes (the model's), translated here.
+  /** The list's order: a folder's is fixed for the list's life; search results take the
+   *  search's (View options › Sort by), which can change with the list mounted. */
+  const sortNow = (): ListSort => (search ? (applied()?.sort ?? 'received') : sort);
+  // Remembered while the app runs, per folder, view and order (search results: per order), so a
+  // folder comes back as it was left.
+  const foldKey = () => (search ? `search|${sortNow()}` : `${folderId}|${threaded ? 't' : 'm'}|${sort}`);
+  const [collapsed, setCollapsedSig] = createSignal<Set<string>>(new Set(foldedGroups.get(untrack(foldKey)) ?? []));
+  const setCollapsed = (next: Set<string>) => {
+    foldedGroups.set(untrack(foldKey), next);
+    setCollapsedSig(next);
+  };
+  // Search results sorted another way: that order's.
+  createEffect(on(foldKey, (k) => setCollapsedSig(new Set(foldedGroups.get(k) ?? [])), { defer: true }));
+  const isCollapsed = (g: Group | undefined) => !!g && collapsed().has(g.label);
+  function toggleGroup(g: Group, all = false) {
+    const next = new Set(collapsed());
+    const close = !next.has(g.label);
+    for (const x of all ? groups() : [g]) {
+      if (close) next.add(x.label);
+      else next.delete(x.label);
+    }
+    setCollapsed(next);
+  }
+  // View options › Collapse / Expand all groups: the list on screen (not the folder's, hidden
+  // behind search results).
+  createEffect(
+    on(
+      foldRequest,
+      (r) => {
+        if (!r || scrollEl?.closest('.list-layer.hidden')) return;
+        setCollapsed(r.collapse ? new Set(groups().map((g) => g.label)) : new Set<string>());
+      },
+      { defer: true },
+    ),
+  );
+  /** Slots in the list: the rows, less those of collapsed groups (each keeps its header's). */
+  const viewCount = () => groups().reduce((n, g) => (isCollapsed(g) ? n - (g.count - 1) : n), count());
+  /** The row (model index) at list slot `v`: a collapsed group's slot is its first row. */
+  function viewToModel(v: number): number {
+    let shift = 0;
+    for (const g of groups()) {
+      const at = g.start - shift;
+      if (v < at) break;
+      if (isCollapsed(g)) {
+        if (v === at) return g.start;
+        shift += g.count - 1;
+      }
+    }
+    return v + shift;
+  }
+  /** The slot row `i` is in (a collapsed group's rows: its header's slot). */
+  function modelToView(i: number): number {
+    let shift = 0;
+    for (const g of groups()) {
+      if (g.start > i) break;
+      if (isCollapsed(g)) {
+        if (i < g.start + g.count) return g.start - shift;
+        shift += g.count - 1;
+      }
+    }
+    return i - shift;
+  }
+  /** The collapsed group row `i` is in, if any. */
+  const collapsedAt = (i: number) => groups().find((g) => isCollapsed(g) && i >= g.start && i < g.start + g.count);
+  /** The next row from `i` in direction `dir` that shows (past collapsed groups). */
+  function stepRow(i: number, dir: 1 | -1): number {
+    let j = i + dir;
+    for (let g = collapsedAt(j); g; g = collapsedAt(j)) j = dir > 0 ? g.start + g.count : g.start - 1;
+    return Math.max(0, Math.min(count() - 1, j)) === j ? j : i;
+  }
+  const scrollToRow = (i: number, opts: { align: 'auto' | 'center' }) => virt.scrollToIndex(modelToView(i), opts);
   /** Top of row `i`'s own content (below its group's header, if it starts one). */
-  const rowTop = (i: number) => LIST_PAD + i * ROW_HEIGHT + GROUP_HEAD * startsThrough(groups(), i);
+  const rowTop = (i: number) => {
+    const before = groups().reduce((n, g) => (isCollapsed(g) && g.start + g.count <= i ? n + 1 : n), 0);
+    return LIST_PAD + (modelToView(i) - before) * ROW_HEIGHT + GROUP_HEAD * startsThrough(groups(), i);
+  };
   /** The row at height `y` in the list. */
   function rowAt(y: number): number {
     let lo = 0;
@@ -459,23 +540,31 @@ export function MessageList(props: {
     if (i >= 0) scrollEl.scrollTop = rowTop(i) + off;
   }
   function refreshGroups() {
-    if (search) return;
     const g = ++groupsGen;
-    periods = sort === 'received' ? datePeriods(new Date(), FIRST_DAY) : [];
-    api
-      .listGroups(folderId, threaded, sort, periodBounds(periods), filterArg())
+    const by = sortNow();
+    periods = by === 'received' ? datePeriods(new Date(), FIRST_DAY) : [];
+    // Search results are grouped too, by the search's own counts.
+    const sp = search ? untrack(applied) : undefined;
+    const counts = sp
+      ? noFields(sp)
+        ? Promise.resolve([])
+        : api.searchGroups(sp.accountId, sp.folderId, sp.query, sp.fields, searchFilter(sp), by, periodBounds(periods))
+      : api.listGroups(folderId, threaded, by, periodBounds(periods), filterArg());
+    if (search && !sp) return;
+    counts
       .then((res) => {
         if (g !== groupsGen) return;
         const named =
-          sort === 'received'
+          by === 'received'
             ? labelDateCounts(periods, res.map((r) => r.count))
-            : res.map((r) => ({ label: r.label || (sort === 'from' ? '(no sender)' : '(no recipients)'), count: r.count }));
+            : res.map((r) => ({ label: r.label || (by === 'from' ? '(no sender)' : '(no recipients)'), count: r.count }));
         applyGroups(layoutGroups(named));
       })
-      .catch((e) => console.error('list_groups', e));
+      .catch((e) => console.error(search ? 'search_groups' : 'list_groups', e));
   }
   /** The group a row belongs in, by what it's grouped by (to put an undone row back). */
   function groupLabel(it: Item): string | undefined {
+    const sort = sortNow();
     if (sort === 'from') return (it as MessageSummary).fromName || (it as MessageSummary).fromAddr;
     if (sort === 'size') return sizeRangeLabel((it as MessageSummary).size ?? 0);
     if (sort === 'received') return periods.find((p) => it.date >= p.from)?.label ?? 'Older';
@@ -488,6 +577,11 @@ export function MessageList(props: {
       if (pendingSpec) setApplied(pendingSpec);
       pendingSelect = false;
       scrollEl.scrollTop = 0;
+      // New results: their groups (none until they come).
+      if (search) {
+        setGroups([]);
+        refreshGroups();
+      }
       const id = untrack(selectedId);
       const k = id == null ? -1 : model.indexOfId(id);
       setSelIndex(k);
@@ -610,10 +704,13 @@ export function MessageList(props: {
 
   const virt = createVirtualizer({
     get count() {
-      return count();
+      return viewCount();
     },
     getScrollElement: () => scrollEl,
-    estimateSize: (i) => ROW_HEIGHT + (startsGroup(groups(), i) ? GROUP_HEAD : 0),
+    estimateSize: (v) => {
+      const g = startsGroup(groups(), viewToModel(v));
+      return isCollapsed(g) ? GROUP_HEAD : ROW_HEIGHT + (g ? GROUP_HEAD : 0);
+    },
     paddingStart: LIST_PAD,
     paddingEnd: LIST_PAD,
     // …and keyboard moves / scrollToIndex keep that space visible at either end
@@ -622,16 +719,19 @@ export function MessageList(props: {
     overscan: 10,
   });
 
-  if (!search) {
+  {
     refreshGroups();
     // Periods move on at midnight.
     createEffect(on(dayStart, () => refreshGroups(), { defer: true }));
   }
 
+  // Collapsing or opening a group changes the slots' sizes.
+  createEffect(on(collapsed, () => virt.measure(), { defer: true }));
+
   createEffect(() => {
     const items = virt.getVirtualItems();
-    const first = items[0]?.index ?? 0;
-    const last = items[items.length - 1]?.index ?? 0;
+    const first = viewToModel(items[0]?.index ?? 0);
+    const last = viewToModel(items[items.length - 1]?.index ?? 0);
     untrack(() => model.setVisibleRange(first, last));
   });
 
@@ -749,7 +849,7 @@ export function MessageList(props: {
     } else {
       pendingSelect = true;
     }
-    if (scroll) virt.scrollToIndex(idx, { align: 'auto' });
+    if (scroll) scrollToRow(idx, { align: 'auto' });
   }
 
   function pageRows() {
@@ -761,7 +861,7 @@ export function MessageList(props: {
     const reveal = (i: number) => {
       const top = rowTop(i);
       if (top < scrollEl.scrollTop || top + ROW_HEIGHT > scrollEl.scrollTop + scrollEl.clientHeight) {
-        virt.scrollToIndex(i, { align: 'center' });
+        scrollToRow(i, { align: 'center' });
       }
     };
     setSelIndex(idx);
@@ -862,9 +962,9 @@ export function MessageList(props: {
       // ⇧-arrows: the range from the anchor to the next row.
       e.preventDefault();
       if (anchorIdx < 0) anchorIdx = Math.max(0, cur);
-      const to = Math.max(0, Math.min(count() - 1, (cur < 0 ? 0 : cur) + (e.key === 'ArrowDown' ? 1 : -1)));
+      const to = cur < 0 ? 0 : stepRow(cur, e.key === 'ArrowDown' ? 1 : -1);
       void pickRange(to, false);
-      virt.scrollToIndex(to, { align: 'auto' });
+      scrollToRow(to, { align: 'auto' });
       return;
     }
     if (modKey(e) && !e.shiftKey && e.key.toLowerCase() === 'a') {
@@ -886,10 +986,10 @@ export function MessageList(props: {
     }
     switch (command) {
       case 'next':
-        selectIndex(cur < 0 ? 0 : cur + 1);
+        selectIndex(cur < 0 ? 0 : stepRow(cur, 1));
         break;
       case 'prev':
-        selectIndex(cur < 0 ? 0 : cur - 1);
+        selectIndex(cur < 0 ? 0 : stepRow(cur, -1));
         break;
       case 'next-unread':
         void nextUnread();
@@ -974,7 +1074,7 @@ export function MessageList(props: {
         const reveal = (i: number) => {
           const top = rowTop(i);
           if (top < scrollEl.scrollTop || top + ROW_HEIGHT > scrollEl.scrollTop + scrollEl.clientHeight) {
-            virt.scrollToIndex(i, { align: 'center' });
+            scrollToRow(i, { align: 'center' });
           }
         };
         setSelIndex(idx);
@@ -1098,7 +1198,7 @@ export function MessageList(props: {
         const k = model.indexOfId(id);
         if (k >= 0) {
           setSelIndex(k);
-          virt.scrollToIndex(k, { align: 'auto' });
+          scrollToRow(k, { align: 'auto' });
         }
       },
     }),
@@ -1281,24 +1381,44 @@ export function MessageList(props: {
         <div class="list-canvas" style={{ height: `${virt.getTotalSize()}px` }}>
           <For each={virt.getVirtualItems()}>
             {(item) => {
-              const m = () => model.row(item.index);
-              const head = () => startsGroup(groups(), item.index);
+              // (item.index is the list slot; mi, the row's own index.)
+              const mi = () => viewToModel(item.index);
+              const m = () => model.row(mi());
+              const head = () => startsGroup(groups(), mi());
+              const folded = () => isCollapsed(head());
               return (
                 <>
                 <Show when={head()}>
                   {(g) => (
                     <div
                       class="group-head"
+                      classList={{ folded: folded() }}
                       role="button"
                       title={`Select all ${fmtNum(g().count)} in “${g().label}”`}
                       style={{ transform: `translateY(${item.start}px)` }}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => void pickGroup(g())}
                     >
+                      <button
+                        class="group-fold"
+                        classList={{ open: !folded() }}
+                        title={`${folded() ? 'Show' : 'Hide'} “${g().label}” (${platform === 'macos' ? '⌥' : 'Alt'}-click: all groups)`}
+                        aria-label={`${folded() ? 'Show' : 'Hide'} ${g().label}`}
+                        aria-expanded={!folded()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleGroup(g(), e.altKey);
+                        }}
+                      >
+                        <ChevronIcon size={12} />
+                      </button>
                       <span class="group-label">{g().label}</span>
-                      <Show when={sort !== 'received'}>
+                      <Show when={sortNow() !== 'received' || folded()}>
                         <span class="group-count">{fmtNum(g().count)}</span>
                       </Show>
+                      {/* (Not on search results: they're in several folders; pick the group
+                          by its header and delete from there.) */}
+                      <Show when={!search}>
                       <button
                         class="group-del"
                         title={`Delete all ${fmtNum(g().count)} in “${g().label}”…`}
@@ -1310,11 +1430,13 @@ export function MessageList(props: {
                       >
                         <TrashIcon size={12} />
                       </button>
+                      </Show>
                     </div>
                   )}
                 </Show>
+                <Show when={!folded()}>
                 <div
-                  id={`${rowPrefix}-${item.index}`}
+                  id={`${rowPrefix}-${mi()}`}
                   role="option"
                   class="row"
                   data-id={m()?.id}
@@ -1322,7 +1444,7 @@ export function MessageList(props: {
                     selected: !!m() && shownSelected(m()!.id),
                     unread: !!m()?.unread,
                     // the next group's header follows: it's the divider
-                    'before-group': !!startsGroup(groups(), item.index + 1),
+                    'before-group': !!startsGroup(groups(), mi() + 1),
                   }}
                   aria-selected={!!m() && shownSelected(m()!.id)}
                   style={{
@@ -1334,24 +1456,24 @@ export function MessageList(props: {
                     if (e.shiftKey) {
                       e.preventDefault(); // no text selection
                       scrollEl.focus({ preventScroll: true });
-                      void pickRange(item.index, modKey(e));
+                      void pickRange(mi(), modKey(e));
                       return;
                     }
                     if (modKey(e)) {
                       e.preventDefault();
                       scrollEl.focus({ preventScroll: true });
-                      togglePick(item.index);
+                      togglePick(mi());
                       return;
                     }
                     const it = m();
                     // (Picked search results can be in several folders: one dragged at a time.)
                     const dragItems = !search && it && multiPicked() && picked().has(it.id) ? [...picked()] : undefined;
-                    anchorIdx = item.index;
+                    anchorIdx = mi();
                     // One of several picked: they stay picked while it's pressed, to be dragged
                     // together; only a click (released without moving) makes it the one.
                     const choose = () => {
                       setPicked([]);
-                      selectIndex(item.index, false);
+                      selectIndex(mi(), false);
                     };
                     if (!dragItems) choose();
                     if (it) {
@@ -1392,13 +1514,14 @@ export function MessageList(props: {
                               : undefined
                           }
                           account={search && applied()?.accountId == null ? accountOf((it() as MessageSummary).folderId) : undefined}
-                          showSize={sort === 'size'}
+                          showSize={sortNow() === 'size'}
                           spam={(folderById((it() as MessageSummary).folderId)?.role ?? props.folder.role) === 'junk'}
                         />
                       )
                     }
                   </Show>
                 </div>
+                </Show>
                 </>
               );
             }}

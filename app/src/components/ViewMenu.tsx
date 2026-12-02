@@ -31,6 +31,11 @@ import { senderPictures, setSenderPictures } from '../lib/senderIcons';
 import { hint } from '../lib/shortcuts';
 import { openShortcuts } from './ShortcutsSheet';
 import { openSettings } from './Settings';
+import { foldAllGroups } from '../lib/groupFolding';
+import { platform } from '../lib/platform';
+
+/** Collapse / expand all groups from a group's arrow. */
+const ALT_CLICK = platform === 'macos' ? '⌥-click' : 'Alt-click';
 
 /** Why the conversation choices are off while searching. */
 const SEARCH_ORDER = 'Search results are single messages';
@@ -125,7 +130,7 @@ export function ViewMenuPopover() {
                 role="menuitemradio"
                 aria-checked={listSort() === s.id}
                 class="vm-item"
-                title={searchActive() ? `${s.title.replace(/, grouped by .*/, '')} (search results aren't grouped)` : s.title}
+                title={s.title}
                 onClick={() => setListSort(s.id)}
               >
                 <Check on={listSort() === s.id} radio />
@@ -133,6 +138,18 @@ export function ViewMenuPopover() {
               </button>
             )}
           </For>
+          {/* The list's group headers, all at once (one: its arrow; all: ⌥-click one). */}
+          <div class="vm-sep" />
+          <button role="menuitem" class="vm-item" title={`Show only the group headers (or ${ALT_CLICK} an open group's arrow)`} onClick={() => foldAllGroups(true)}>
+            <span class="vm-check" aria-hidden="true" />
+            <span class="vm-label">Collapse all groups</span>
+            <kbd>{ALT_CLICK}</kbd>
+          </button>
+          <button role="menuitem" class="vm-item" title={`Show every group's messages (or ${ALT_CLICK} a collapsed group's arrow)`} onClick={() => foldAllGroups(false)}>
+            <span class="vm-check" aria-hidden="true" />
+            <span class="vm-label">Expand all groups</span>
+            <kbd>{ALT_CLICK}</kbd>
+          </button>
           <div class="vm-sep" />
           <button
             role="menuitemcheckbox"

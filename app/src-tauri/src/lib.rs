@@ -542,6 +542,26 @@ async fn search_ids(
     timed("search_ids", || core.search_ids(account_id, folder_id, &query, &fields, &filter, sort, offset, limit)).map_err(err)
 }
 
+/// A search's groups, as list_groups gives a folder's: in the results' order (`sort`), the count
+/// in each date period `bounds` marks, or per sender, recipient or size range.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn search_groups(
+    core: State<'_, Arc<Core>>,
+    account_id: Option<i64>,
+    folder_id: Option<i64>,
+    query: String,
+    fields: Option<Vec<String>>,
+    filter: Option<ListFilter>,
+    sort: Option<ListSort>,
+    bounds: Vec<i64>,
+) -> Res<Vec<ListGroup>> {
+    let fields: Vec<&str> = fields.iter().flatten().map(String::as_str).collect();
+    let filter = filter.unwrap_or_default();
+    let sort = sort.unwrap_or_default();
+    timed("search_groups", || core.search_groups(account_id, folder_id, &query, &fields, &filter, sort, &bounds)).map_err(err)
+}
+
 /// The folder each search result shows in: [message, folder] pairs.
 #[tauri::command]
 async fn result_folders(core: State<'_, Arc<Core>>, ids: Vec<i64>, folder_id: Option<i64>) -> Res<Vec<(i64, i64)>> {
@@ -1935,6 +1955,7 @@ pub fn run() {
             search_messages,
             search_index_of,
             search_ids,
+            search_groups,
             result_folders,
             message_in_folder,
             open_attachment,

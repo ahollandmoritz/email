@@ -197,6 +197,17 @@ export const api = {
     id: number,
   ): Promise<number | null> => call('search_index_of', { accountId, folderId, query, fields, filter, sort, id }),
   /** The ids of a search's results from `offset` (at most `limit`), as its pages order them. */
+  /** A search's groups, as listGroups for a folder: date periods (by `bounds`) or senders,
+   *  recipients and sizes, in the results' order. */
+  searchGroups: (
+    accountId: number | null,
+    folderId: number | null,
+    query: string,
+    fields: SearchField[] | null,
+    filter: ListFilter | null,
+    sort: ListSort,
+    bounds: number[],
+  ): Promise<ListGroup[]> => call('search_groups', { accountId, folderId, query, fields, filter, sort, bounds }),
   searchIds: (
     accountId: number | null,
     folderId: number | null,

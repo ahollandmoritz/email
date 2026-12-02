@@ -2540,6 +2540,29 @@ export function createMockBackend(): Backend {
       st.defaults = [...st.defaults.filter((d) => d.accountId !== accountId), { accountId, newId, replyId }];
       sigSave(st);
     },
+    async search_groups({ accountId, folderId, query, fields, filter, sort, bounds }) {
+      await sleep(3);
+      const results = sortResults(runSearch(accountId, folderId, query, fields, filter ?? null), sort ?? 'received');
+      if ((sort ?? 'received') === 'received') {
+        const counts = new Array<number>(bounds.length + 1).fill(0);
+        for (const m of results) {
+          const i = bounds.findIndex((b) => m.date >= b);
+          counts[i < 0 ? bounds.length : i]! += 1;
+        }
+        return counts.map((count) => ({ label: null, count }));
+      }
+      const out: { label: string | null; count: number }[] = [];
+      let last: string | null = null;
+      for (const m of results) {
+        const k = sort === 'size' ? sizeRangeLabel(m.size ?? 0) : sortKey(m, sort);
+        if (k !== last) {
+          out.push({ label: sort === 'size' ? k : k === '\u{10FFFF}' ? '' : sortShown(m, sort), count: 0 });
+          last = k;
+        }
+        out[out.length - 1]!.count++;
+      }
+      return out;
+    },
     async list_groups({ folderId, threaded, sort, bounds, filter }) {
       await sleep(3);
       if (threaded || sort === 'received') {

@@ -2584,6 +2584,31 @@ body.resizing iframe {
   background: var(--bg-hover);
   color: var(--danger);
 }
+/* a group's arrow, to hide its rows (the header stays) */
+.group-fold {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-left: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.group-fold:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.group-fold svg {
+  transition: transform 120ms;
+}
+.group-fold.open svg {
+  transform: rotate(90deg);
+}
 .group-label {
   min-width: 0;
   overflow: hidden;
