@@ -36,6 +36,9 @@ export interface DragSource {
   rowId: number;
   /** rows picked together, when the pressed row is one of them */
   items?: number[];
+  /** Released without moving: a plain click (the list then makes it the one selected; a
+   *  press on one of several picked rows leaves them picked, to be dragged together). */
+  onClick?: () => void;
 }
 
 /** Press on a message row: moving 5px drags it (or the rows picked with it) to a folder. */
@@ -109,6 +112,7 @@ export function startMessageDrag(e: MouseEvent, o: DragSource): void {
     document.body.classList.remove('dragging-message');
     const d = msgDrag();
     setMsgDrag(null);
+    if (drop && !started) o.onClick?.();
     if (!drop || !d || d.targetId == null) return;
     const target = d.targetId;
     void idsPromise.then(

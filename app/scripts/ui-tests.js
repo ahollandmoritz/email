@@ -4053,7 +4053,19 @@ describe('drag to folder', () => {
       await rows(page).nth(1).click({ modifiers: ['ControlOrMeta'] });
       await page.locator('.multi-pane').waitFor();
       const target = page.locator('.sidebar .folder', { hasText: 'Work' }).first();
+      // Pressed, one of them stays picked with the other (not just the one pressed).
+      const picked = () => page.locator('.folder-layer .row[aria-selected="true"]').count();
+      const rb = await rows(page).nth(1).boundingBox();
+      await page.mouse.move(rb.x + rb.width / 2, rb.y + rb.height / 2);
+      await page.mouse.down();
+      assert.equal(await picked(), 2, 'both still picked while pressed');
+      await page.mouse.up();
+      // Released without moving: a click, it's the one selected.
+      assert.equal(await picked(), 1, 'a click picks just that one');
+      await rows(page).nth(0).click({ modifiers: ['ControlOrMeta'] });
+      await page.locator('.multi-pane').waitFor();
       await drag(page, rows(page).first(), target);
+      assert.equal(await picked(), 2, 'both still picked while dragged');
       assert.match(await page.locator('.drag-ghost').textContent(), /2\s*messages/);
       await page.mouse.up();
       await page.locator('.toast', { hasText: 'Moved 2 messages to Work' }).waitFor();
