@@ -447,6 +447,16 @@ body.resizing iframe {
 .folder .disclosure {
   margin-right: -2px;
 }
+/* A special folder's chevron (it has subfolders): in the row's left margin, so its icon and name
+   stay in line with the special folders without any. */
+.folder.role {
+  position: relative;
+}
+.folder .folder-kids {
+  position: absolute;
+  top: 6px;
+  margin: 0;
+}
 .folder-icon {
   color: var(--away-accent-icon, var(--accent));
   display: grid;

@@ -606,6 +606,10 @@ const IMAP_FOLDERS: FolderSpec[] = [
   { path: ['Projects', 'Borealis'], role: null, count: 75 },
   { path: ['Lists'], role: null, count: 0, selectable: false },
   { path: ['Lists', 'rust-users'], role: null, count: 600 },
+  // Subfolders of special folders (Outlook and most servers allow them): shown under them.
+  { path: ['Archive', '2024'], role: null, count: 300 },
+  { path: ['Archive', '2025'], role: null, count: 150 },
+  { path: ['INBOX', 'Follow-up'], role: null, count: 25 },
 ];
 
 const SMALL_FOLDERS: FolderSpec[] = [

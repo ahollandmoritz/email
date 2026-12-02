@@ -16,75 +16,12 @@ import { showToast } from './Toast';
 import { toggleSidebar } from '../lib/layout';
 import { DRAG, platform } from '../lib/platform';
 import { msgDrag } from '../lib/messageDrag';
+import { folderLayout, isInboxPath, ROLE_ORDER, roleFolders, type TreeNode } from '../lib/folderLayout';
 
-export const ROLE_ORDER: Exclude<FolderRole, null>[] = [
-  'inbox',
-  'flagged',
-  'important',
-  'sent',
-  'drafts',
-  'archive',
-  'all',
-  'junk',
-  'trash',
-];
+export { isInboxPath, ROLE_ORDER, roleFolders };
 
 /** Roles whose unread count isn't interesting. Drafts show their total instead. */
 const NO_BADGE = new Set<FolderRole>(['sent', 'trash', 'junk', 'all', 'archive', 'important']);
-
-interface TreeNode {
-  key: string;
-  name: string;
-  depth: number;
-  folder: Folder | null;
-  children: TreeNode[];
-}
-
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-
-export function isInboxPath(f: Folder) {
-  return f.path.length === 1 && f.path[0]?.toUpperCase() === 'INBOX';
-}
-
-function buildTree(accountId: number, folders: Folder[]): TreeNode[] {
-  const root: TreeNode = { key: '', name: '', depth: -1, folder: null, children: [] };
-  const index = new Map<string, TreeNode>();
-  for (const f of folders) {
-    if (f.role || isInboxPath(f)) continue;
-    let parent = root;
-    f.path.forEach((seg, i) => {
-      const key = `${accountId}/${f.path.slice(0, i + 1).join('\u0001')}`;
-      let node = index.get(key);
-      if (!node) {
-        node = { key, name: seg, depth: i, folder: null, children: [] };
-        index.set(key, node);
-        parent.children.push(node);
-      }
-      if (i === f.path.length - 1) {
-        node.folder = f;
-        if (f.displayName) node.name = f.displayName;
-      }
-      parent = node;
-    });
-  }
-  // Containers with nothing selectable underneath (e.g. "[Gmail]" whose children are all role folders) vanish.
-  const prune = (nodes: TreeNode[]): TreeNode[] =>
-    nodes
-      .map((n) => ({ ...n, children: prune(n.children) }))
-      .filter((n) => n.children.length > 0 || (n.folder?.selectable ?? false))
-      .sort((a, b) => collator.compare(a.name, b.name));
-  return prune(root.children);
-}
-
-export function roleFolders(folders: Folder[]): Folder[] {
-  return folders
-    .filter((f) => f.selectable && (f.role || isInboxPath(f)))
-    .sort((a, b) => {
-      const ra = ROLE_ORDER.indexOf(a.role ?? 'inbox');
-      const rb = ROLE_ORDER.indexOf(b.role ?? 'inbox');
-      return ra - rb || collator.compare(a.displayName, b.displayName);
-    });
-}
 
 export { favoriteFolders };
 
@@ -99,9 +36,9 @@ export function railOrder(): Folder[] {
     }
   };
   for (const a of accounts() ?? []) {
-    const folders = foldersByAccount[a.id] ?? [];
-    out.push(...roleFolders(folders));
-    walk(buildTree(a.id, folders));
+    const layout = folderLayout(a.id, foldersByAccount[a.id] ?? []);
+    walk(layout.roles);
+    walk(layout.tree);
   }
   return out;
 }
@@ -446,7 +383,10 @@ function Badge(props: { n: number }) {
   );
 }
 
-function FolderRow(props: { folder: Folder; depth: number; role?: boolean; fav?: boolean }) {
+/** A folder's row: a special one (Inbox, Archive…) in its account, or a favorite. A special folder
+ *  with subfolders (`node`) has a chevron in its left margin, so it lines up with those without. */
+function FolderRow(props: { folder: Folder; depth: number; role?: boolean; fav?: boolean; node?: TreeNode }) {
+  const kids = () => (props.node?.children.length ?? 0) > 0;
   const selected = () => selectedFolderId() === props.folder.id;
   const acct = () => (accounts() ?? []).find((a) => a.id === props.folder.accountId);
   const favMoving = () => props.fav && favDrag()?.id === props.folder.id;
@@ -463,8 +403,13 @@ function FolderRow(props: { folder: Folder; depth: number; role?: boolean; fav?:
       style={{ 'padding-left': `${12 + props.depth * 14 + 18}px`, ...(props.fav ? favDragStyle(props.folder) : {}) }}
       data-folder-id={props.folder.id}
       data-account-id={props.folder.accountId}
+      aria-expanded={kids() ? isExpanded(props.node!) : undefined}
       onPointerDown={props.fav ? (e) => startFavDrag(e, props.folder) : undefined}
       onKeyDown={(e) => {
+        if (kids() && !e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+          if ((e.key === 'ArrowRight') !== isExpanded(props.node!)) toggleNode(props.node!);
+          return;
+        }
         // Alt+↑/↓ on a favorite: move it up/down among them (as for accounts).
         if (!props.fav || !e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
         e.preventDefault();
@@ -488,6 +433,19 @@ function FolderRow(props: { folder: Folder; depth: number; role?: boolean; fav?:
           : props.folder.path.join(' / ')
       }
     >
+      <Show when={kids()}>
+        <span
+          class="disclosure folder-kids"
+          classList={{ open: isExpanded(props.node!) }}
+          style={{ left: `${12 + props.depth * 14}px` }}
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleNode(props.node!);
+          }}
+        >
+          <ChevronIcon size={12} />
+        </span>
+      </Show>
       <span class="folder-icon">
         <RoleIcon role={props.folder.role ?? (isInboxPath(props.folder) ? 'inbox' : null)} />
       </span>
@@ -727,14 +685,12 @@ function AccountSection(props: { account: Account; index: number }) {
       .map((f) => `${f.id}|${f.path.join('\u0001')}|${f.selectable}|${f.role}|${f.displayName}`)
       .join('\n'),
   );
-  const roles = createMemo(() => {
+  const layout = createMemo(() => {
     shape();
-    return untrack(() => roleFolders(folders()));
+    return untrack(() => folderLayout(props.account.id, folders()));
   });
-  const tree = createMemo(() => {
-    shape();
-    return untrack(() => buildTree(props.account.id, folders()));
-  });
+  const roles = () => layout().roles.map((n) => n.folder!);
+  const tree = () => layout().tree;
   const collapsed = () => !!ui.collapsedAccounts[props.account.id];
   const status = () => syncByAccount[props.account.id];
   const totalUnread = createMemo(() => roles().find((f) => f.role === 'inbox' || isInboxPath(f))?.unread ?? 0);
@@ -797,7 +753,18 @@ function AccountSection(props: { account: Account; index: number }) {
       </button>
       <Show when={!collapsed()}>
         <div class="folders" role="tree">
-          <For each={roles()}>{(f) => <FolderRow folder={f} depth={0} role />}</For>
+          <For each={layout().roles}>
+            {(n) => (
+              <>
+                <FolderRow folder={n.folder!} depth={0} role node={n} />
+                <Show when={n.children.length > 0 && isExpanded(n)}>
+                  <div role="group">
+                    <For each={n.children}>{(c) => <TreeItem node={c} />}</For>
+                  </div>
+                </Show>
+              </>
+            )}
+          </For>
           <Show when={tree().length > 0}>
             <For each={tree()}>{(n) => <TreeItem node={n} />}</For>
           </Show>

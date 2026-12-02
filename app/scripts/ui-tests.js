@@ -2487,6 +2487,52 @@ describe('folder menu', () => {
   });
 });
 
+describe('subfolders of special folders', () => {
+  test('a subfolder of Archive or Inbox is shown under it (not under a second Archive); Gmail as before', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const work = page.locator('.sidebar .account').nth(1);
+      const archive = work.locator('button.folder.role', { hasText: 'Archive' });
+      const rowText = (l) => l.locator('.folder-name').allTextContents();
+      await archive.waitFor();
+      // Under Archive, unfolded at first; no second Archive in the tree.
+      assert.equal(await archive.getAttribute('aria-expanded'), 'true');
+      assert.equal(await work.locator('.folder', { hasText: /^Archive$/ }).count(), 1, 'one Archive');
+      const subs = archive.locator('xpath=following-sibling::*[1][@role="group"]').locator('.folder');
+      assert.deepEqual(await rowText(subs), ['2024', '2025']);
+      assert.deepEqual(
+        await rowText(work.locator('button.folder.role', { hasText: 'Inbox' }).locator('xpath=following-sibling::*[1][@role="group"]').locator('.folder')),
+        ['Follow-up'],
+      );
+      // Its icon and name stay in line with the special folders without subfolders.
+      const x = async (name) => (await work.locator('button.folder.role', { hasText: name }).locator('.folder-icon').boundingBox()).x;
+      assert.equal(await x('Archive'), await x('Sent'));
+      // A subfolder opens like any folder.
+      await subs.filter({ hasText: '2024' }).click();
+      await page.locator('.folder-layer .row').first().waitFor();
+      // Its header names Archive above it, a link to it.
+      assert.match(await page.locator('.crumbs').first().textContent(), /Archive.*2024/);
+      assert.equal(await page.locator('.crumbs .crumb.link', { hasText: 'Archive' }).count(), 1);
+      // The chevron folds it away (remembered as other folders are), and ← / → on the row too.
+      await archive.locator('.folder-kids').click();
+      assert.equal(await archive.getAttribute('aria-expanded'), 'false');
+      assert.equal(await subs.count(), 0);
+      await archive.focus();
+      await page.keyboard.press('ArrowRight');
+      assert.equal(await archive.getAttribute('aria-expanded'), 'true');
+      await page.keyboard.press('ArrowLeft');
+      assert.equal(await archive.getAttribute('aria-expanded'), 'false');
+      // Gmail: its own folders hold nothing, so none has a chevron, and its labels are where they were.
+      const gmail = page.locator('.sidebar .account').nth(0);
+      assert.equal(await gmail.locator('.folder-kids').count(), 0);
+      assert.ok((await rowText(gmail.locator('.folder:not(.role)'))).includes('Work'));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('dialogs over dialogs', () => {
   test('Esc in a confirmation over Settings closes the confirmation, not Settings', async () => {
     const { page, errors, close } = await open({ threaded: false });

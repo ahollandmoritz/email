@@ -11,6 +11,7 @@ import { parseMailto } from '../src/lib/mailto.ts';
 import { monthGrid, parseTime, stepTime } from '../src/lib/clock.ts';
 import { declaredSize, rescueHttpImages } from '../src/lib/images.ts';
 import { autoLinks, fencedParts } from '../src/lib/textParts.ts';
+import { folderLayout } from '../src/lib/folderLayout.ts';
 
 const a = (addr, name = null) => ({ name, addr });
 const addrs = (list) => list.map((x) => x.addr);
@@ -357,4 +358,59 @@ test('an answer in parts: fenced code apart from the text, a fence still open ru
 test('a header\u2019s x=address is not made a link; addresses and links still are', () => {
   for (const no of ['header.i=@example.com', 'smtp.mailfrom=ann@example.com', 'mailto:smtp.mailfrom=ann@example.com']) assert.equal(autoLinks(no), false, no);
   for (const yes of ['ann@example.com', 'mailto:ann@example.com', 'https://example.com/?a=b@c', 'example.com']) assert.equal(autoLinks(yes), true, yes);
+});
+
+// ---- the sidebar's folder layout
+
+let fid = 0;
+const fld = (path, role = null, selectable = true) => ({ id: ++fid, accountId: 1, path, displayName: path.at(-1), role, selectable, total: 0, unread: 0, syncedCount: 0 });
+const shape = (nodes) => nodes.map((n) => (n.children.length ? [n.name, shape(n.children)] : n.name));
+
+test('subfolders of Inbox, Archive and the like are shown under them, not under a second one', () => {
+  const fs = [
+    fld(['Inbox'], 'inbox'),
+    fld(['Sent Items'], 'sent'),
+    fld(['Archive'], 'archive'),
+    fld(['Archive', '2024']),
+    fld(['Archive', '2024', 'Q1']),
+    fld(['Inbox', 'Follow-up']),
+    fld(['Deleted Items'], 'trash'),
+    fld(['Deleted Items', 'Old', 'Older']),
+    fld(['Projects']),
+  ];
+  const { roles, tree } = folderLayout(1, fs);
+  assert.deepEqual(shape(roles), [['Inbox', ['Follow-up']], 'Sent Items', ['Archive', [['2024', ['Q1']]]], ['Deleted Items', [['Old', ['Older']]]]]);
+  assert.deepEqual(shape(tree), ['Projects'], 'no second Archive or Inbox');
+  assert.equal(roles[2].children[0].depth, 1, 'one level in');
+  assert.equal(roles[3].children[0].folder, null, 'a level only implied');
+});
+
+test('a subfolder goes under the nearest special folder above it', () => {
+  const fs = [fld(['INBOX'], 'inbox'), fld(['INBOX', 'Junk'], 'junk'), fld(['INBOX', 'Junk', 'Old']), fld(['Work'])];
+  const { roles, tree } = folderLayout(1, fs);
+  assert.deepEqual(shape(roles), ['INBOX', ['Junk', ['Old']]]);
+  assert.deepEqual(shape(tree), ['Work']);
+});
+
+test("on a server that keeps every folder under INBOX, those are the tree, not Inbox's subfolders", () => {
+  const fs = [fld(['INBOX'], 'inbox'), fld(['INBOX', 'Sent'], 'sent'), fld(['INBOX', 'Trash'], 'trash'), fld(['INBOX', 'Work']), fld(['INBOX', 'Work', 'Clients'])];
+  const { roles, tree } = folderLayout(1, fs);
+  assert.deepEqual(shape(roles), ['INBOX', 'Sent', 'Trash']);
+  assert.deepEqual(shape(tree), [['Work', ['Clients']]]);
+  assert.equal(tree[0].depth, 0);
+});
+
+test('Gmail looks as before: its own folders hold nothing, labels are the tree', () => {
+  const fs = [
+    fld(['INBOX'], 'inbox'),
+    fld(['[Gmail]'], null, false),
+    fld(['[Gmail]', 'Sent Mail'], 'sent'),
+    fld(['[Gmail]', 'Trash'], 'trash'),
+    fld(['Work']),
+    fld(['Work', 'Clients']),
+    fld(['Trash', 'Old']),
+  ];
+  const { roles, tree } = folderLayout(1, fs);
+  assert.deepEqual(shape(roles), ['INBOX', 'Sent Mail', 'Trash']);
+  assert.deepEqual(shape(tree), [['Trash', ['Old']], ['Work', ['Clients']]], 'a label "Trash/Old" is the user\'s, not under Gmail\'s Trash; no "[Gmail]"');
 });
