@@ -448,6 +448,19 @@ const PICTURE_SAMPLE: QuoteSample = {
   )}"></p></div>`,
 };
 
+const FULL_WIDTH_SAMPLE: QuoteSample = {
+  // A notification template (a scanner's "your scan is ready" mail): its style sheet sizes the body to the whole
+  // frame, `width: 100% !important`, which with the reader's padding is always wider than it.
+  label: '(i) a template sized to the body',
+  from: { name: 'Acme Print', addr: 'no-reply@acmeprint.example.com' },
+  html: `<style type="text/css">body { width: 100% !important; height: 100%; margin: 0; line-height: 1.4; background-color: #EFF3F7; }</style>
+<table class="email-wrapper" width="100%" cellpadding="0" cellspacing="0" style="box-sizing: border-box; width: 100%;" bgcolor="#EFF3F7"><tr><td align="center">
+<table width="570" cellpadding="0" cellspacing="0" style="margin: 0 auto; width: 570px;" bgcolor="#ffffff"><tr><td style="padding: 35px;">
+<h1 style="font-size: 19px;">Your scan is available</h1><p>Your scan is now available on your folder.</p><p>Happy scanning!</p>
+</td></tr></table></td></tr></table>
+<div style="width: 100%; padding: 8px 40px; border-top: 1px solid #d0d5dd; font-size: 12px">You are receiving this message because your organization uses Acme Print.</div>`,
+};
+
 const QUOTE_SAMPLES: QuoteSample[] = [
   {
     label: '(a) Thunderbird top-post',
@@ -537,6 +550,7 @@ Zoe
 `,
   },
   PICTURE_SAMPLE,
+  FULL_WIDTH_SAMPLE,
 ];
 
 // ---------------------------------------------------------------- backend state
@@ -1299,7 +1313,7 @@ export function createMockBackend(): Backend {
       const inbox = [...folders.values()].find((f) => f.accountId === g.id && f.role === 'inbox');
       const list = inbox ? folderMsgs.get(inbox.id) ?? [] : [];
       const free = list.filter((m, i) => i >= 6 && !threads.has(threadOf(m)) && meta.get(m.id)?.kind === 'person');
-      (demo ? (new URLSearchParams(location.search).has('picture') ? [PICTURE_SAMPLE] : []) : QUOTE_SAMPLES).forEach((qs, i) => {
+      (demo ? (new URLSearchParams(location.search).has('picture') ? [PICTURE_SAMPLE, FULL_WIDTH_SAMPLE] : []) : QUOTE_SAMPLES).forEach((qs, i) => {
         const m = free[i];
         if (!m) return;
         quoteSampleFor.set(m.id, qs);
