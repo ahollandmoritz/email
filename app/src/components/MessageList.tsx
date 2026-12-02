@@ -1347,8 +1347,13 @@ export function MessageList(props: {
                     // (Picked search results can be in several folders: one dragged at a time.)
                     const dragItems = !search && it && multiPicked() && picked().has(it.id) ? [...picked()] : undefined;
                     anchorIdx = item.index;
-                    setPicked([]);
-                    selectIndex(item.index, false);
+                    // One of several picked: they stay picked while it's pressed, to be dragged
+                    // together; only a click (released without moving) makes it the one.
+                    const choose = () => {
+                      setPicked([]);
+                      selectIndex(item.index, false);
+                    };
+                    if (!dragItems) choose();
                     if (it) {
                       // A search result moves from its own folder (and account), not the one
                       // the search started in.
@@ -1360,6 +1365,7 @@ export function MessageList(props: {
                         threaded,
                         rowId: it.id,
                         items: dragItems,
+                        onClick: dragItems ? choose : undefined,
                       });
                     }
                   }}
