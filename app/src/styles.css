@@ -5255,7 +5255,12 @@ body.dragging-message * {
   border-top: 1px solid var(--sep);
   font-size: 13px;
 }
+/* A long address shrinks after the summary has (that goes first), cut with an ellipsis. */
 .st-acct-email {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 14px;
   font-weight: 650;
 }

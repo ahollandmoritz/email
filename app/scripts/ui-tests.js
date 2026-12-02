@@ -1697,6 +1697,19 @@ describe('settings layout', () => {
       assert.ok(n > 2);
       assert.equal(await page.locator('.st-nav-acct').count(), n, 'each one under Accounts in the sidebar too');
       await page.waitForFunction(() => /messages? ·/.test(document.querySelector('.st-acct-row .st-acct-sum')?.textContent ?? ''));
+      // A long address is cut inside its row, with the type and chevron still in sight.
+      const fits = await page.evaluate(() => {
+        const row = document.querySelector('.st-acct-row');
+        const email = row.querySelector('.st-acct-email');
+        const was = email.textContent;
+        email.textContent = 'a.very.long.address.for.testing.purposes.that.goes.on@subdomain.example.com';
+        const r = row.getBoundingClientRect();
+        const inside = [...row.children].every((c) => c.getBoundingClientRect().right <= r.right + 0.5);
+        const cut = email.scrollWidth > email.clientWidth;
+        email.textContent = was;
+        return { inside, cut };
+      });
+      assert.deepEqual(fits, { inside: true, cut: true });
       // A row opens its page: its address in the title, its groups, its entry picked
       const third = (await rows.nth(2).locator('.st-acct-email').textContent()).trim();
       await rows.nth(2).click();

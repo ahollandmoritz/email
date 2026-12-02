@@ -1024,7 +1024,9 @@ function AccountsSection() {
                   return (
                     <button class="st-acct-row" onClick={() => setAccountPage(d.id)}>
                       <Show when={account()}>{(a) => <AccountDot account={a()} size={20} />}</Show>
-                      <span class="st-acct-email">{d.email}</span>
+                      <span class="st-acct-email" title={d.email}>
+                        {d.email}
+                      </span>
                       <span class="st-acct-sum">{storedSummary(d.id)}</span>
                       <span class="st-acct-type">{PROVIDER[d.provider] ?? d.provider}</span>
                       <span class="st-acct-chev" aria-hidden="true">
