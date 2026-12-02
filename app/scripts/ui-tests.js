@@ -1324,7 +1324,7 @@ describe('search', () => {
       assert.equal(await page.locator('.search-layer .row.selected').getAttribute('data-id'), before[2]);
       assert.equal(await page.locator('.reader-empty').count(), 0, 'a message open');
       // All the rest: none left, nothing open.
-      await page.keyboard.press('Control+a');
+      await page.keyboard.press('ControlOrMeta+a');
       await page.locator('.multi-pane [aria-label="Delete"]').click();
       await page.locator('.confirm-backdrop .btn.danger').click();
       await page.locator('.reader-empty').waitFor({ timeout: 5000 });
@@ -1355,7 +1355,7 @@ describe('search', () => {
       assert.ok(before.some((f) => f.trim() !== 'Trash'), `some not in Trash: ${before}`);
       // Select All in the results.
       await page.locator('.search-layer .row').first().click();
-      await page.keyboard.press('Control+a');
+      await page.keyboard.press('ControlOrMeta+a');
       const many = n.toLocaleString('en-US');
       await hasText(page.locator('.multi-pane .reader-subject'), `${many} messages selected`, 'all picked');
       // Moving takes one account's mail at a time.
@@ -4671,11 +4671,19 @@ describe('answering inline', () => {
         const b = await blocks.nth(i).locator('.qb-bar').boundingBox();
         return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
       };
+      // (Once the parts have stopped moving: Remove above kept the line in place by scrolling.)
+      let was = null;
+      for (let i = 0; i < 40; i++) {
+        const now = JSON.stringify([await barOf(1), await barOf(3)]);
+        if (now === was) break;
+        was = now;
+        await w.waitForTimeout(100);
+      }
       const from = await barOf(1);
       const to = await barOf(3);
       await w.mouse.move(from.x, from.y);
       await w.mouse.down();
-      await w.mouse.move(to.x, to.y, { steps: 5 });
+      await w.mouse.move(to.x, to.y, { steps: 12 });
       await w.mouse.up();
       assert.equal(await w.locator('.qb.qb-run').count(), 3);
       // The tint says what's picked: no outline on the part the keyboard is at.
