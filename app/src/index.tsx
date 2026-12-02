@@ -2,7 +2,6 @@
 import { render } from 'solid-js/web';
 import './lib/platform';
 import './lib/theme';
-import { App } from './App';
 import { isComposeWindow } from './lib/windows';
 import './styles.css';
 
@@ -13,5 +12,5 @@ if (!root) throw new Error('#root missing');
 if (isComposeWindow) {
   void import('./components/ComposeWindow').then(({ ComposeWindow }) => render(() => <ComposeWindow />, root));
 } else {
-  render(() => <App />, root);
+  void import('./App').then(({ App }) => render(() => <App />, root));
 }
