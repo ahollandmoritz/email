@@ -160,7 +160,10 @@ fn show(app: &tauri::AppHandle, summary: String, body: String, folder_id: i64, t
         n.appname("Email").summary(&summary).body(&body);
         #[cfg(all(unix, not(target_os = "macos")))]
         {
+            // A sound only when asked for (GNOME plays none otherwise), from the sound theme:
+            // the system's per-app Sound setting then decides, as macOS's does there.
             n.icon("mail-app")
+                .sound_name("message-new-email")
                 .hint(notify_rust::Hint::DesktopEntry("Email".into()))
                 .hint(notify_rust::Hint::Category(category.into()));
         }

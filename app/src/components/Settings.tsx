@@ -1321,7 +1321,7 @@ function NotificationsSection() {
         </label>
       </Field>
       <Field label="">
-        <span class="st-muted">Click one to open the message.</span>
+        <span class="st-muted">Sound, banners and the lock screen are set in your system’s notification settings.</span>
       </Field>
       <Field label="">
         <span class="st-muted">{testSent() ? 'Sent. Nothing showed? Look for Email in your system’s notification settings.' : 'See that they come through.'}</span>
