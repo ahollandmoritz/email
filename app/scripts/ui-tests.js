@@ -816,6 +816,27 @@ describe('reader', () => {
       await close();
     }
   });
+  test('a template sized to the whole body (width: 100%) keeps its width: the card doesn\'t keep widening', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&picture' });
+    try {
+      await page.locator('.folder-layer .row', { hasText: 'a template sized to the body' }).first().click();
+      await page.frameLocator('.card-frame').first().locator('h1', { hasText: 'Your scan is available' }).waitFor();
+      const widths = async () =>
+        page.evaluate(() => {
+          const s = document.querySelector('.conv-scroll');
+          return { card: document.querySelector('.card-msg').getBoundingClientRect().width, scroll: s.scrollWidth, room: s.clientWidth };
+        });
+      const first = await widths();
+      await page.waitForTimeout(1500);
+      const later = await widths();
+      assert.ok(Math.abs(later.card - first.card) < 2, `the card keeps its width (${first.card} → ${later.card})`);
+      assert.ok(later.scroll <= later.room + 1, `nothing to scroll sideways (${later.scroll} in ${later.room})`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('in a conversation, a picture at its actual size widens its card; the pane scrolls sideways', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&picture' });
     try {

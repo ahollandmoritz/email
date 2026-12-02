@@ -40,7 +40,7 @@ export function buildSrcdoc(rawHtml: string, allowRemote: boolean, extraCss = ''
 <base target="_blank">
 <style>
 html{background:#fff;color:#1d1d1f;-webkit-text-size-adjust:100%}
-body{margin:0;padding:20px 24px 32px;font:14px/1.5 -apple-system,"SF Pro Text","Inter",system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;overflow-wrap:break-word}
+body{box-sizing:border-box;margin:0;padding:20px 24px 32px;font:14px/1.5 -apple-system,"SF Pro Text","Inter",system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;overflow-wrap:break-word}
 img{max-width:100%}
 pre{white-space:pre-wrap}
 blockquote{margin:.6em 0;padding:0 0 0 12px;border-left:2px solid #c3c8d1;color:#4b5058}

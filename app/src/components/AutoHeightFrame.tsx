@@ -53,7 +53,15 @@ export function AutoHeightFrame(props: {
       card.style.width = '';
       const extra = de.scrollWidth - de.clientWidth;
       wide = extra > 1;
-      if (wide) card.style.width = `${card.offsetWidth + extra}px`;
+      if (!wide) return;
+      card.style.width = `${card.offsetWidth + extra}px`;
+      // Still as much wider at the new width: the content follows the frame's width (a template
+      // sized to 100% with padding on top), it isn't wide. Widening would never end (the card
+      // grew on every measure): it stays at the pane's width.
+      if (de.scrollWidth - de.clientWidth > 1) {
+        card.style.width = '';
+        wide = false;
+      }
     };
     let ro: ResizeObserver | undefined;
     let unmark: (() => void) | undefined;
