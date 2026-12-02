@@ -5201,6 +5201,25 @@ body.dragging-message * {
   gap: 10px;
   min-width: 0;
 }
+/* A long name or address is cut (the whole on hover); the address gives way first, down to a few
+   letters, and the account's type stays. */
+.st-acct-name,
+.st-acct-addr {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-acct-name {
+  flex: 0 1 auto;
+}
+.st-acct-addr {
+  flex: 0 100 auto;
+  min-width: 6em;
+}
+.st-acct-title .st-acct-type {
+  flex: none;
+}
 /* The titles of a settings page's parts. */
 .st-sect-title {
   font-size: 13.5px;
@@ -7159,8 +7178,12 @@ body.dragging-message iframe {
   display: flex;
   justify-content: center;
 }
-/* never shortened: the address is what the row is */
+/* the address is what the row is: as wide as it needs where there's room, else cut (the whole
+   on hover), not over the name beside it */
 .sa-email {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: 500;
   white-space: nowrap;
 }

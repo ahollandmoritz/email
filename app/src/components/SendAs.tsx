@@ -128,7 +128,9 @@ export function SendAsGroup(props: { accountId: number; email: string; name: str
               aria-label={`Send from ${props.email} by default`}
             />
           </span>
-          <span class="sa-email">{props.email}</span>
+          <span class="sa-email" title={props.email}>
+            {props.email}
+          </span>
           <input
             class="st-input sa-name"
             type="text"
@@ -161,7 +163,9 @@ export function SendAsGroup(props: { accountId: number; email: string; name: str
                   aria-label={`Send from ${i.email} by default`}
                 />
               </span>
-              <span class="sa-email">{i.email}</span>
+              <span class="sa-email" title={i.email}>
+                {i.email}
+              </span>
               <input
                 class="st-input sa-name"
                 type="text"

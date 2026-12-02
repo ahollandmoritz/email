@@ -1494,9 +1494,13 @@ function Panel() {
           <Show when={section() === 'accounts' ? accountShown() : undefined} fallback={<h3>{title()}</h3>}>
             {(a) => (
               <h3 class="st-acct-title">
-                {accountName(a())}
+                <span class="st-acct-name" title={accountName(a())}>
+                  {accountName(a())}
+                </span>
                 <Show when={a().nickname?.trim()}>
-                  <span class="st-acct-addr">{a().email}</span>
+                  <span class="st-acct-addr" title={a().email}>
+                    {a().email}
+                  </span>
                 </Show>
                 <span class="st-acct-type">{PROVIDER[a().provider] ?? a().provider}</span>
               </h3>

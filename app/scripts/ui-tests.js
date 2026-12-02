@@ -2738,6 +2738,46 @@ describe('signature defaults', () => {
 });
 
 describe('send as', () => {
+  test('a long address is cut in its cell (the whole on hover), not over the name beside it; a long name in the title too', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      const card = await accountCard(page, 0);
+      const long = 'areallyreallylongnamethatgoesonandon@subdomain.example.com';
+      await card.locator('.sa-new input[type=email]').fill(long);
+      await card.getByRole('button', { name: 'Add address' }).click();
+      const cell = card.locator('.sa-email', { hasText: 'areallyreally' });
+      await cell.waitFor();
+      assert.equal(await cell.getAttribute('title'), long);
+      const fit = await cell.evaluate((el) => {
+        // What shows: the cell's width if it hides what's past it, else all of the text.
+        const r = el.getBoundingClientRect();
+        const shown = getComputedStyle(el).overflowX === 'hidden' ? el.clientWidth : el.scrollWidth;
+        return { cut: el.scrollWidth > el.clientWidth, clear: r.left + shown <= el.nextElementSibling.getBoundingClientRect().left + 0.5 };
+      });
+      assert.deepEqual(fit, { cut: true, clear: true });
+      // The page's title too: a long nickname is cut, clear of + Add account, its type still shown.
+      const nick = page.locator('.st-field', { hasText: 'Nickname' }).locator('input');
+      await nick.fill('A nickname long enough to run past the whole title of this page and then some more');
+      await nick.press('Tab');
+      const head = page.locator('.st-pane-head');
+      await head.locator('.st-acct-addr').waitFor();
+      const title = await head.evaluate((h) => {
+        const add = h.querySelector('button').getBoundingClientRect().left + 0.5;
+        const name = h.querySelector('.st-acct-name');
+        return {
+          cut: name.scrollWidth > name.clientWidth,
+          clear: h.querySelector('h3').getBoundingClientRect().right <= add,
+          type: h.querySelector('.st-acct-type').getBoundingClientRect().right <= add,
+        };
+      });
+      assert.deepEqual(title, { cut: true, clear: true, type: true });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test("another address: made the default in Settings, it's what new mail is from, with its name and signature", async () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {
