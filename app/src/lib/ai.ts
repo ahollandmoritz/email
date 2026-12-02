@@ -1,6 +1,5 @@
-import { createSignal } from 'solid-js';
 import { api, events, type AiOutcome, type AiRequest, type AiTask } from '../api';
-import { loadPref, savePref } from './format';
+import { localSetting } from './settings';
 
 // Writing help: Claude, with the user's own Anthropic API key (kept by the core in the system
 // keychain). Settings › AI holds the key and the model; the composer asks.
@@ -12,12 +11,7 @@ export const MODEL_NAMES: Record<string, string> = {
 };
 
 /** The model chosen in Settings (null: the core's default). Shared by every window. */
-const [aiModel, setAiModelSig] = createSignal<string | null>(loadPref<string | null>('ai.model', null));
-export { aiModel };
-export function setAiModel(m: string): void {
-  setAiModelSig(m);
-  savePref('ai.model', m);
-}
+export const [aiModel, setAiModel] = localSetting<string | null>('ai.model', (raw) => (typeof raw === 'string' ? raw : null));
 
 /** A run under way: its text so far comes to `onText`; `cancel` stops it. */
 export interface AiRun {

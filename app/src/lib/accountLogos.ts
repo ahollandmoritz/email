@@ -1,6 +1,7 @@
 import { createSignal } from 'solid-js';
 import { api } from '../api';
 import { loadPicture } from './pictures';
+import { onChanged, tellChanged } from './settings';
 
 // The accounts' own marker pictures (Settings › Accounts › Marker): shown instead of the
 // letter wherever the marker is (sidebar, rail, folder switcher, sync status).
@@ -34,7 +35,13 @@ export async function setAccountLogo(accountId: number, dataUrl: string | null):
   if (dataUrl) next.set(accountId, dataUrl);
   else next.delete(accountId);
   setLogos(next);
+  tellChanged('logos');
 }
+// Changed in another window: fetched again.
+onChanged('logos', () => {
+  loading = null;
+  void loadAccountLogos();
+});
 
 /** A chosen picture scaled to fit 128 px (PNG, keeping transparency), as a data: URL. */
 export async function logoFromFile(file: Blob): Promise<string> {

@@ -3,6 +3,8 @@ import { createStore, produce, reconcile } from 'solid-js/store';
 import { api, events, type Account, type Folder, type MessageSummary, type SyncStatus, type ThreadSummary, type ConversationScope, type ListSort, type SearchField } from './api';
 import { accountMarks, type AccountMark } from './lib/accountMarks';
 import { loadPref, savePref } from './lib/format';
+import { localSetting, onChanged, onUnlessOff, tellChanged } from './lib/settings';
+import { isComposeWindow } from './lib/windows';
 import { showToast } from './components/Toast';
 
 // ------------------------------------------------------------- accounts & folders
@@ -51,10 +53,13 @@ export function moveAccount(id: number, to: number): void {
   const next = list.filter((a) => a.id !== id);
   next.splice(Math.max(0, Math.min(to, next.length)), 0, moved);
   setAccounts(next);
-  api.setAccountOrder(next.map((a) => a.id)).catch((e) => {
-    console.error('set_account_order', e);
-    void reloadAccounts();
-  });
+  api.setAccountOrder(next.map((a) => a.id)).then(
+    () => tellChanged('accounts'),
+    (e) => {
+      console.error('set_account_order', e);
+      void reloadAccounts(false);
+    },
+  );
 }
 const [foldersByAccount, setFoldersByAccount] = createStore<Record<number, Folder[]>>({});
 const [syncByAccount, setSyncByAccount] = createStore<Record<number, SyncStatus | undefined>>({});
@@ -452,29 +457,11 @@ export function revealMessage(folderId: number, id: number | null): void {
 }
 
 // New-mail notifications (Settings › Notifications); the core is told at startup and on change.
-const [notifyNewMail, setNotifyNewMailSig] = createSignal<boolean>(loadPref<boolean>('notify.newMail', true) !== false);
-export { notifyNewMail };
-export function setNotifyNewMail(on: boolean): void {
-  setNotifyNewMailSig(on);
-  savePref('notify.newMail', on);
-  pushNotifySettings();
-}
+export const [notifyNewMail, setNotifyNewMail] = localSetting('notify.newMail', onUnlessOff, { tell: pushNotifySettings });
 // Also while Email is the window in use (several accounts: which one got it isn't on screen).
-const [notifyInUse, setNotifyInUseSig] = createSignal<boolean>(loadPref<boolean>('notify.whileInUse', true) !== false);
-export { notifyInUse };
-export function setNotifyInUse(on: boolean): void {
-  setNotifyInUseSig(on);
-  savePref('notify.whileInUse', on);
-  pushNotifySettings();
-}
+export const [notifyInUse, setNotifyInUse] = localSetting('notify.whileInUse', onUnlessOff, { tell: pushNotifySettings });
 // Who it's from and the subject (off: only that there's mail, for screens others can see).
-const [notifyDetails, setNotifyDetailsSig] = createSignal<boolean>(loadPref<boolean>('notify.details', true) !== false);
-export { notifyDetails };
-export function setNotifyDetails(on: boolean): void {
-  setNotifyDetailsSig(on);
-  savePref('notify.details', on);
-  pushNotifySettings();
-}
+export const [notifyDetails, setNotifyDetails] = localSetting('notify.details', onUnlessOff, { tell: pushNotifySettings });
 function pushNotifySettings(): void {
   api.setNotifications(notifyNewMail(), notifyInUse(), notifyDetails()).catch((e) => console.warn('set_notifications failed', e));
 }
@@ -530,13 +517,17 @@ export async function loadAccountsOnly(): Promise<void> {
   setAccounts(await api.listAccounts());
 }
 
-export async function reloadAccounts(): Promise<Account[]> {
+/** Fetch the accounts and their folders again; after a change (`tell`), the other windows too. */
+export async function reloadAccounts(tell = true): Promise<Account[]> {
   const list = await api.listAccounts();
   setAccounts(list);
   await Promise.all(list.map((a) => loadFolders(a.id).catch((e) => console.error('list_folders', e))));
   ensureFolderSelected();
+  if (tell) tellChanged('accounts');
   return list;
 }
+// Changed in another window: a compose window only needs the accounts (for From).
+onChanged('accounts', () => void (isComposeWindow ? loadAccountsOnly() : reloadAccounts(false)).catch(() => {}));
 
 /** After remove_account: its folders go, and if one was open, another account's Inbox opens. */
 export async function onAccountRemoved(id: number): Promise<void> {
@@ -598,7 +589,7 @@ export async function initApp(): Promise<void> {
     events.onFoldersChanged(({ accountId }) => {
       const acc = (accounts() ?? []).find((a) => a.id === accountId);
       if (!acc) {
-        void reloadAccounts();
+        void reloadAccounts(false);
         return;
       }
       // Its server's keyword support isn't known until its first sync: pick it up when it is.
@@ -623,7 +614,7 @@ export async function initApp(): Promise<void> {
 
   await moveOldOrder().catch((e) => console.warn('moving the account order', e));
   try {
-    await reloadAccounts();
+    await reloadAccounts(false);
   } catch (e) {
     console.error('list_accounts failed', e);
     setAccounts([]);

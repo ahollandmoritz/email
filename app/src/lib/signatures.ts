@@ -1,6 +1,6 @@
 import { createSignal } from 'solid-js';
 import { api, type Identity, type Signature, type Signatures } from '../api';
-import { broadcast, onBroadcast } from './windows';
+import { onChanged, tellChanged } from './settings';
 import { scalePicture } from './pictures';
 
 // Signatures (kept by the core): the list Settings edits and the composer picks from, shared
@@ -27,9 +27,9 @@ export function loadSignatures(): Promise<Signatures> {
 export async function reloadSignatures(tell = true): Promise<void> {
   loaded = null;
   await loadSignatures();
-  if (tell) broadcast('signatures-changed', {});
+  if (tell) tellChanged('signatures');
 }
-onBroadcast('signatures-changed', () => void reloadSignatures(false).catch(() => {}));
+onChanged('signatures', () => void reloadSignatures(false).catch(() => {}));
 
 /** An account's defaults as just chosen (before the core's copy comes back), so a second
  *  change right after builds on the first. */

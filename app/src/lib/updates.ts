@@ -1,6 +1,6 @@
 import { createSignal } from 'solid-js';
 import { api, type UpdateStatus } from '../api';
-import { loadPref, savePref } from './format';
+import { localSetting, onUnlessOff } from './settings';
 
 // Updates (app/src-tauri/src/updater.rs): a copy installed from the GitHub releases asks for a
 // newer version at start and every few hours (unless turned off in Settings), downloads it in
@@ -13,13 +13,11 @@ const EVERY_MS = 6 * 60 * 60 * 1000;
 const [status, setStatus] = createSignal<UpdateStatus | null>(null);
 export { status as updateStatus };
 
-const [autoUpdates, setAutoSig] = createSignal(loadPref<boolean>('updates.auto', true) !== false);
-export { autoUpdates };
-export function setAutoUpdates(on: boolean): void {
-  setAutoSig(on);
-  savePref('updates.auto', on);
-  if (on) void checkForUpdate();
-}
+export const [autoUpdates, setAutoUpdates] = localSetting('updates.auto', onUnlessOff, {
+  tell: (on) => {
+    if (on) void checkForUpdate();
+  },
+});
 
 /** Ask now (Settings' Check now, and the timer); the status after. */
 export async function checkForUpdate(): Promise<void> {

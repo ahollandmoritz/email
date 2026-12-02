@@ -1,7 +1,6 @@
-import { createSignal } from 'solid-js';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { isTauri } from '../api';
-import { loadPref, savePref } from './format';
+import { localSetting } from './settings';
 
 // The app's colours: Settings › General › Theme. A theme is a set of colour tokens in styles.css
 // (`:root[data-theme=…]`) and a scheme, light or dark (`data-scheme`, which the stylesheet's
@@ -36,8 +35,10 @@ const PREF = 'ui.theme';
 const valid = (v: unknown): ThemeId => (THEMES.some((t) => t.id === v) ? (v as ThemeId) : 'auto');
 const system = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
 
-const [themeSig, setThemeSig] = createSignal<ThemeId>(valid(loadPref<unknown>(PREF, 'auto')));
+// Applied to each window's page as it changes there or in another window.
+const [themeSig, setTheme] = localSetting<ThemeId>(PREF, valid, { effect: () => apply() });
 export const theme = themeSig;
+export { setTheme };
 
 /** Light or dark, for a theme, with the system in dark mode or not. */
 export function schemeOf(id: ThemeId, systemDark: boolean): Scheme {
@@ -56,23 +57,5 @@ function apply() {
   if (isTauri) void getCurrentWindow().setTheme(info?.scheme ?? null).catch(() => {});
 }
 
-export function setTheme(id: ThemeId) {
-  setThemeSig(id);
-  savePref(PREF, id);
-  apply();
-}
-
 apply();
 system?.addEventListener('change', apply);
-// Another window changed it.
-window.addEventListener('storage', (e) => {
-  if (e.key !== PREF) return;
-  let v: unknown = null;
-  try {
-    v = e.newValue == null ? null : JSON.parse(e.newValue);
-  } catch {
-    /* not ours */
-  }
-  setThemeSig(valid(v));
-  apply();
-});

@@ -1,6 +1,6 @@
-import { createMemo, createRoot, createSignal } from 'solid-js';
+import { createMemo, createRoot } from 'solid-js';
 import { platform } from './platform';
-import { loadPref, savePref } from './format';
+import { localSetting } from './settings';
 
 // One source of truth for keyboard shortcuts: the handlers look keys up here (commandFor), the
 // sheet and Settings render the sections, tooltips use hint(). The remappable keys come from a
@@ -194,15 +194,8 @@ const PRESET_KEYS: Record<PresetId, Record<string, Key[]>> = {
 };
 
 const PRESET_PREF = 'ui.keyPreset';
-const [preset, setPresetSig] = createSignal<PresetId>(
-  loadPref<PresetId>(PRESET_PREF, 'gmail') === 'thunderbird' ? 'thunderbird' : 'gmail',
-);
-export { preset };
 /** The preset the keys start from (Settings resets the user's changes along with it). */
-export function setPreset(id: PresetId): void {
-  setPresetSig(id);
-  savePref(PRESET_PREF, id);
-}
+export const [preset, setPreset] = localSetting<PresetId>(PRESET_PREF, (raw) => (raw === 'thunderbird' ? 'thunderbird' : 'gmail'));
 export const presetName = (): string => PRESETS.find((p) => p.id === preset())?.name ?? '';
 
 const presetKeys = (id: string): Key[] => PRESET_KEYS[preset()][id] ?? [];
@@ -211,12 +204,9 @@ const presetKeys = (id: string): Key[] => PRESET_KEYS[preset()][id] ?? [];
 
 const PREF = 'ui.keys';
 /** Only commands the user changed: id → its remappable keys. */
-const [overrides, setOverrides] = createSignal<Record<string, Key[]>>(loadPref<Record<string, Key[]>>(PREF, {}));
-
-function save(next: Record<string, Key[]>) {
-  setOverrides(next);
-  savePref(PREF, next);
-}
+const [overrides, save] = localSetting<Record<string, Key[]>>(PREF, (raw) =>
+  raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, Key[]>) : {},
+);
 
 /** Keys the user gave to some command: the preset's binding of them gives way. */
 const claimed = createRoot(() => createMemo(() => new Set(Object.values(overrides()).flat())));

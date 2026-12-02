@@ -1,6 +1,6 @@
 import { createSignal } from 'solid-js';
 import { api, type Identity } from '../api';
-import { broadcast, onBroadcast } from './windows';
+import { onChanged, tellChanged } from './settings';
 
 // The other addresses accounts send as (kept by the core), shared by every window: Settings
 // edits them, the composer's From picks from them.
@@ -24,9 +24,9 @@ export function loadIdentities(): Promise<Identity[]> {
 export async function reloadIdentities(tell = true): Promise<void> {
   loaded = null;
   await loadIdentities();
-  if (tell) broadcast('identities-changed', {});
+  if (tell) tellChanged('identities');
 }
-onBroadcast('identities-changed', () => void reloadIdentities(false).catch(() => {}));
+onChanged('identities', () => void reloadIdentities(false).catch(() => {}));
 
 export const accountIdentities = (accountId: number, list = identities()) => list.filter((i) => i.accountId === accountId);
 

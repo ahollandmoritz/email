@@ -44,7 +44,7 @@ export function ContactsView() {
 
   onMount(() => {
     // Opening it brings in what changed in Google meanwhile.
-    void reloadGoogleStatus().then(() => syncGoogle());
+    void reloadGoogleStatus(false).then(() => syncGoogle());
     void loadCards().then(() => {
       const o = opening();
       setOpening(null);

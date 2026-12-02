@@ -66,7 +66,7 @@ export function GoogleContactsField(props: { account: Account }) {
   const [busy, setBusy] = createSignal<string | null>(null);
   const [msg, setMsg] = createSignal<string | null>(null);
   const [askClient, setAskClient] = createSignal(false);
-  if (!googleStatus()) void reloadGoogleStatus();
+  if (!googleStatus()) void reloadGoogleStatus(false);
   const link = () => googleLink(props.account.id);
 
   async function connect() {
@@ -186,7 +186,7 @@ export function GoogleContactsField(props: { account: Account }) {
 
 /** The user's own Google client, to forget it (Settings › Accounts, under the accounts). */
 export function GoogleClientNote() {
-  if (!googleStatus()) void reloadGoogleStatus();
+  if (!googleStatus()) void reloadGoogleStatus(false);
   const forget = async () => {
     if (
       !(await confirmDialog(

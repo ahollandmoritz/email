@@ -63,7 +63,7 @@ export function AddAccountForm(props: { onAdded: (a: Account) => void; onCancel?
   const google = () => gmail() && (viaGoogle() ?? hasClient());
   /** signing in in the browser */
   const browser = () => microsoft() || google();
-  onMount(() => void reloadGoogleStatus());
+  onMount(() => void reloadGoogleStatus(false));
 
   const asPort = (v: string) => {
     const p = v.trim();

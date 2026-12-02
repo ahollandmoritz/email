@@ -1806,6 +1806,53 @@ describe('themes', () => {
   });
 });
 
+describe('settings in every window', () => {
+  test('a choice made in one window is followed at once in the others (theme, notifications, keys, signatures)', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      const other = await context.newPage();
+      const otherErrors = [];
+      other.on('pageerror', (e) => otherErrors.push(e.message));
+      await other.goto(base + '?demo');
+      await other.waitForSelector('.folder-layer .row');
+      // The other window has Settings open at Notifications already.
+      await other.keyboard.press('ControlOrMeta+,');
+      await other.locator('.st-nav-item', { hasText: 'Notifications' }).click();
+      const details = (p) => p.locator('.st-check', { hasText: 'Show who it’s from' }).locator('input');
+      assert.equal(await details(other).isChecked(), true);
+
+      await page.keyboard.press('ControlOrMeta+,');
+      // Theme: the other window's colours change.
+      await page.locator('.st-nav-item', { hasText: 'General' }).click();
+      await page.locator('.st-theme', { has: page.getByText('Solarized Dark', { exact: true }) }).click();
+      await other.waitForFunction(() => document.documentElement.dataset.theme === 'solarized-dark', null, { timeout: 3000 });
+      // Notifications: the other window's Settings shows it unticked, without being reopened.
+      await page.locator('.st-nav-item', { hasText: 'Notifications' }).click();
+      await details(page).uncheck();
+      await other.waitForFunction(() => {
+        const box = [...document.querySelectorAll('.st-check')].find((l) => l.textContent.includes('Show who it’s from'));
+        return box && !box.querySelector('input').checked;
+      }, null, { timeout: 3000 });
+      // Keys: Thunderbird's, in the other window too.
+      await page.locator('.st-nav-item', { hasText: 'Keyboard' }).click();
+      await page.getByRole('button', { name: 'Restore defaults' }).click();
+      await page.getByRole('menuitemradio', { name: /Thunderbird/ }).click();
+      await other.locator('.st-nav-item', { hasText: 'Keyboard' }).click();
+      await other.getByText('Based on Thunderbird’s keys', { exact: false }).waitFor({ timeout: 3000 });
+      // A list the core keeps (signatures): a new one shows in the other window's Settings.
+      await other.locator('.st-nav-item', { hasText: 'Signatures' }).click();
+      const before = await other.locator('.sig-list .sig-item').count();
+      await page.locator('.st-nav-item', { hasText: 'Signatures' }).click();
+      await page.getByRole('button', { name: /New signature/ }).click();
+      await other.waitForFunction((n) => document.querySelectorAll('.sig-list .sig-item').length === n + 1, before, { timeout: 3000 });
+      assert.deepEqual(errors, []);
+      assert.deepEqual(otherErrors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('mac title band', () => {
   test('with the sidebar folded, the rail top is the colour of the search row beside it', async () => {
     const { page, errors, close } = await open({ threaded: false, query: '&mac' });

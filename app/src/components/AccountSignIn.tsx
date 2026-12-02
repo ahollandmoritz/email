@@ -65,7 +65,7 @@ export function SwitchToGoogle(props: { account: Account; onMessage: (m: { text:
     }
   };
   const start = async () => {
-    const s = googleStatus() ?? (await reloadGoogleStatus());
+    const s = googleStatus() ?? (await reloadGoogleStatus(false));
     if (googleReady(s)) void signIn();
     else setAskClient(true);
   };

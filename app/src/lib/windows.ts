@@ -59,23 +59,25 @@ export function onCloseRequested(ask: () => Promise<boolean>): void {
 export interface WindowEvents {
   /** a compose window queued a message: the main window shows "Sending… Undo" */
   'compose-sent': { id: number; sendAt: number };
-  /** signatures were changed (Settings): windows showing them fetch them again */
-  'signatures-changed': Record<string, never>;
-  'identities-changed': Record<string, never>;
-  /** the address book changed: windows showing it fetch it again */
-  'cards-changed': Record<string, never>;
+  /** a list the core keeps changed (lib/settings.ts): windows showing it fetch it again */
+  changed: { what: import('./settings').Shared };
+  /** a choice the core keeps changed (lib/settings.ts `coreSetting`): windows ask it again */
+  'setting-changed': { name: string };
 }
 
 const channel = !isTauri && typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('email-windows') : null;
 
+/** Tell the other windows (not this one: Tauri delivers an event to its sender too). */
 export function broadcast<K extends keyof WindowEvents>(event: K, payload: WindowEvents[K]): void {
-  if (isTauri) void tauriEmit(event, payload);
+  if (isTauri) void tauriEmit(event, { from: windowLabel, payload });
   else channel?.postMessage({ event, payload });
 }
 
 export function onBroadcast<K extends keyof WindowEvents>(event: K, cb: (p: WindowEvents[K]) => void): void {
   if (isTauri) {
-    void tauriListen<WindowEvents[K]>(event, (e) => cb(e.payload));
+    void tauriListen<{ from: string; payload: WindowEvents[K] }>(event, (e) => {
+      if (e.payload.from !== windowLabel) cb(e.payload.payload);
+    });
     return;
   }
   channel?.addEventListener('message', (m: MessageEvent<{ event: string; payload: WindowEvents[K] }>) => {

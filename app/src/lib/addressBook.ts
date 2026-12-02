@@ -1,6 +1,6 @@
 import { createSignal } from 'solid-js';
 import { api, type Card } from '../api';
-import { broadcast, onBroadcast } from './windows';
+import { onChanged, tellChanged } from './settings';
 
 // The address book (kept by the core), shared by every window.
 
@@ -24,9 +24,9 @@ export function loadCards(): Promise<Card[]> {
 export async function reloadCards(tell = true): Promise<void> {
   loaded = null;
   await loadCards();
-  if (tell) broadcast('cards-changed', {});
+  if (tell) tellChanged('cards');
 }
-onBroadcast('cards-changed', () => void reloadCards(false).catch(() => {}));
+onChanged('cards', () => void reloadCards(false).catch(() => {}));
 
 /** The card holding this address (any case), if any. */
 export function cardFor(addr: string): Card | undefined {

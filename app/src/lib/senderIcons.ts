@@ -1,6 +1,7 @@
 import { createSignal, type Accessor } from 'solid-js';
 import { api } from '../api';
 import { loadPref, savePref } from './format';
+import { localSetting } from './settings';
 
 // Sender pictures (eM Client's): the sender's own photo when they're a Google contact with one,
 // else the logo or website icon of their domain, looked up and kept by the core (crate::icons).
@@ -15,19 +16,16 @@ const LEVEL_PREF = 'ui.senderPictureLevel';
 /** The level View options' switch turns back on to. */
 const LAST_PREF = 'ui.senderPictureLast';
 
-function initialLevel(): PictureLevel {
-  const saved = loadPref<string | null>(LEVEL_PREF, null);
-  if (saved && (LEVELS as string[]).includes(saved)) return saved as PictureLevel;
+function validLevel(saved: unknown): PictureLevel {
+  if ((LEVELS as unknown[]).includes(saved)) return saved as PictureLevel;
   // Before levels: a plain on/off switch, on meaning "companies you write to".
   return loadPref<boolean>('ui.senderPictures', false) === true ? 'known' : 'off';
 }
-const [pictureLevel, setLevel] = createSignal<PictureLevel>(initialLevel());
-export { pictureLevel };
-export function setPictureLevel(l: PictureLevel): void {
-  setLevel(l);
-  savePref(LEVEL_PREF, l);
-  if (l !== 'off') savePref(LAST_PREF, l);
-}
+export const [pictureLevel, setPictureLevel] = localSetting<PictureLevel>(LEVEL_PREF, validLevel, {
+  tell: (l) => {
+    if (l !== 'off') savePref(LAST_PREF, l);
+  },
+});
 /** Pictures shown at all (rows make room for them). */
 export const senderPictures = () => pictureLevel() !== 'off';
 /** View options' switch: off, or back to the level last chosen. */
