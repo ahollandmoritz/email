@@ -121,39 +121,93 @@ export function renameFolder(f: Folder): void {
   });
 }
 
-/** Delete a folder and its subfolders: asked first when it has mail (or subfolders). What the
- *  server counts decides: when it has more than the app knew of, it asks again with that. */
+/** Where deleting `f` puts it (as the core's `folder_rules::trash_for`): the account's Trash,
+ *  outside Gmail, unless it's in Trash already. Undefined: deleted for good. */
+function trashFor(f: Folder): Folder | undefined {
+  if (providerOf(f) === 'gmail') return undefined;
+  const trash = (foldersByAccount[f.accountId] ?? []).find((t) => t.role === 'trash' && t.selectable);
+  if (!trash) return undefined;
+  const inside = f.path.length > trash.path.length && trash.path.every((p, i) => f.path[i] === p);
+  return inside ? undefined : trash;
+}
+
+/** Away from a folder about to go (the folder on screen is the one the app watches there). */
+function leave(doomed: Folder[], accountId: number): void {
+  if (!doomed.some((g) => g.id === selectedFolderId())) return;
+  const inbox = (foldersByAccount[accountId] ?? []).find((g) => g.role === 'inbox' && g.selectable);
+  if (inbox) selectFolder(inbox.id);
+}
+
+/** Delete a folder and its subfolders. Outside Gmail it goes into Trash, with its mail, as in
+ *  Thunderbird and Outlook: nothing is lost, so nothing is asked, and Undo puts it back. On
+ *  Gmail (the label goes, the mail stays in All Mail), from Trash, or without one, it's deleted
+ *  for good: asked first when it has mail or subfolders, and the server's count decides (with
+ *  more than the app knew of, it asks again with that). */
 export async function deleteFolder(f: Folder): Promise<void> {
   const doomed = withSubfolders(f);
   const subs = doomed.length - 1;
   const gmail = providerOf(f) === 'gmail';
+  // It's done on the server, which can take a moment (actions queued on it go first): say so.
+  const busy = (text: string) => showToast({ kind: 'ok', text, ms: 600_000 });
+  if (trashFor(f)) {
+    const name = f.path[f.path.length - 1] ?? f.displayName;
+    const parentPath = f.path.slice(0, -1);
+    const parent = parentPath.length ? (foldersByAccount[f.accountId] ?? []).find((g) => g.path.join('\u0001') === parentPath.join('\u0001')) : undefined;
+    leave(doomed, f.accountId);
+    const shown = busy(`Moving “${f.displayName}” to Trash…`);
+    let r;
+    try {
+      r = await api.deleteFolder(f.id, 0);
+    } catch (err) {
+      showToast({ kind: 'error', text: errorMessage(err) });
+      return;
+    }
+    hideToast(shown);
+    void refreshFolders(f.accountId);
+    if (!r.kept) {
+      // Trash takes no folders there: only the mail went, the folders are gone.
+      for (const g of doomed) if (isFavorite(g)) toggleFavorite(g);
+      showToast({ kind: 'ok', text: `Moved the mail in “${f.displayName}” to Trash`, ms: 5000 });
+      return;
+    }
+    showToast({
+      kind: 'ok',
+      text: `Moved “${f.displayName}” to Trash`,
+      ms: 8000,
+      action: {
+        label: 'Undo',
+        run: () =>
+          void api.moveFolder(f.id, parent?.id ?? null, name).then(
+            () => void refreshFolders(f.accountId),
+            (err) => showToast({ kind: 'error', text: errorMessage(err) }),
+          ),
+      },
+    });
+    return;
+  }
+  const inTrash = !gmail && (foldersByAccount[f.accountId] ?? []).some((t) => t.role === 'trash');
   let known = doomed.reduce((n, g) => n + Math.max(g.total, g.syncedCount), 0);
   for (;;) {
     if (known > 0 || subs > 0) {
-      const what = `Delete the folder “${f.displayName}”${subs > 0 ? ` and the ${fmtNum(subs)} ${subs === 1 ? 'folder' : 'folders'} in it` : ''}?`;
+      const what = `Delete the folder “${f.displayName}”${subs > 0 ? ` and the ${fmtNum(subs)} ${subs === 1 ? 'folder' : 'folders'} in it` : ''}${inTrash ? ' for good' : ''}?`;
       const mail =
         known === 0
           ? ''
           : gmail
             ? ` The ${fmtNum(known)} ${known === 1 ? 'message' : 'messages'} in it lose this label and stay in All Mail.`
-            : ` ${known === 1 ? 'The message' : `All ${fmtNum(known)} messages`} in it will be deleted from the server for good, not moved to Trash.`;
+            : ` ${known === 1 ? 'The message' : `All ${fmtNum(known)} messages`} in it will be deleted from the server for good${inTrash ? '' : ' (this account has no Trash)'}.`;
       if (!(await confirmDialog(what + mail, 'Delete'))) return;
     }
-    // Away from it first: the folder on screen is the one the app watches on the server.
-    if (doomed.some((g) => g.id === selectedFolderId())) {
-      const inbox = (foldersByAccount[f.accountId] ?? []).find((g) => g.role === 'inbox' && g.selectable);
-      if (inbox) selectFolder(inbox.id);
-    }
+    leave(doomed, f.accountId);
     let r;
-    // It's done on the server, which can take a moment: say so meanwhile.
-    const busy = showToast({ kind: 'ok', text: `Deleting “${f.displayName}”…`, ms: 150_000 });
+    const shown = busy(`Deleting “${f.displayName}”…`);
     try {
       r = await api.deleteFolder(f.id, known);
     } catch (err) {
       showToast({ kind: 'error', text: errorMessage(err) });
       return;
     }
-    hideToast(busy);
+    hideToast(shown);
     if (r.deleted) {
       for (const g of doomed) if (isFavorite(g)) toggleFavorite(g);
       showToast({ kind: 'ok', text: `Deleted “${f.displayName}”`, ms: 3000 });

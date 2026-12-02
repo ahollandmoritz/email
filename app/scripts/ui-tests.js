@@ -960,34 +960,30 @@ describe('check for new mail', () => {
 });
 
 describe('changes waiting to be sent', () => {
-  test('shown under the sync status while there are, per account in its popover; the check button stays on the status', async () => {
+  test('in the sync status row (nothing moves as they come and go), per account in its popover', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
       const ids = await page.locator('.sidebar .account').evaluateAll((els) => els.map((e) => Number(e.getAttribute('data-account-id'))));
-      const centre = async (sel) => {
-        const b = await page.locator(sel).boundingBox();
-        return b.y + b.height / 2;
-      };
-      const before = await centre('.sf-check');
-      assert.equal(await page.locator('.sf-queue').count(), 0, 'nothing waiting: no line');
+      const boxes = async () => ({ row: await page.locator('.sf-summary').boundingBox(), check: await page.locator('.sf-check').boundingBox(), footer: await page.locator('.sync-footer').first().boundingBox() });
+      const status = () => page.locator('.sf-summary').getAttribute('title');
+      const before = await boxes();
+      assert.equal(await status(), 'All accounts up to date');
       await page.evaluate((id) => window.__pendingActions([{ accountId: id, commands: 1460 }]), ids[0]);
-      await hasTextWithin(page.locator('.sf-queue .sf-text'), '1,460 changes waiting to be sent', 4000, 'the line');
-      // Under the status, the check button still on it.
-      assert.ok((await centre('.sf-queue')) > (await centre('.sf-summary')), 'under the status');
-      assert.ok(Math.abs((await centre('.sf-check')) - (await centre('.sf-summary'))) < 2, 'the button on the status row');
-      assert.ok((await centre('.sf-check')) < before, 'moved up with the status');
+      await page.waitForFunction(() => document.querySelector('.sf-summary')?.getAttribute('title') === '1,460 changes to send', null, { timeout: 4000 });
+      assert.deepEqual(await boxes(), before, 'the row, its check button and the footer stay where they were');
       // Per account, in the status popover.
       await page.evaluate((list) => window.__pendingActions(list), [
         { accountId: ids[0], commands: 1460 },
         { accountId: ids[1], commands: 1 },
       ]);
-      await hasTextWithin(page.locator('.sf-queue .sf-text'), '1,461 changes waiting to be sent', 4000, 'both');
+      await page.waitForFunction(() => document.querySelector('.sf-summary')?.getAttribute('title') === '1,461 changes to send', null, { timeout: 4000 });
       await page.locator('.sf-summary').click();
       assert.deepEqual(await page.locator('.sync-popover .sp-waiting').allTextContents(), ['1,460 changes to send', '1 change to send']);
       await page.keyboard.press('Escape');
-      // All sent: gone.
+      // All sent: back, still in place.
       await page.evaluate(() => window.__pendingActions([]));
-      await page.locator('.sf-queue').waitFor({ state: 'detached', timeout: 4000 });
+      await page.waitForFunction(() => document.querySelector('.sf-summary')?.getAttribute('title') === 'All accounts up to date', null, { timeout: 4000 });
+      assert.deepEqual(await boxes(), before);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -2706,7 +2702,7 @@ describe('making and deleting folders', () => {
     }
   });
 
-  test('a folder with mail warns with its count, as Gmail or another server keeps it; Inbox and the like have no Delete', async () => {
+  test('deleting: Gmail warns with the count; elsewhere into Trash (Undo), and from there for good; Inbox and the like have no Delete', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
       // Gmail: the messages stay in All Mail. Cancel keeps it.
@@ -2721,17 +2717,30 @@ describe('making and deleting folders', () => {
       const inbox = await menuItems(page);
       assert.ok(!inbox.includes('Delete folder…') && !inbox.includes('New subfolder…'), inbox.join(', '));
       await page.keyboard.press('Escape');
-      // Another server: a container (no mail of its own) has only the folder items, and its
-      // folders' mail goes for good.
+      // Another server: a container (no mail of its own) has only the folder items. Deleted, it
+      // goes into Trash with its folders and mail: nothing asked, Undo puts it back.
       await rightClick(page, folderIn(page, 1, 'Projects'));
       assert.deepEqual(await menuItems(page), ['New subfolder…', 'Rename folder…', 'Delete folder…']);
       await page.locator('.ctx-menu .vm-item', { hasText: 'Delete folder…' }).click();
+      await page.locator('.toast', { hasText: 'Moved “Projects” to Trash' }).waitFor();
+      assert.equal(await page.locator('.modal.confirm').count(), 0, 'not asked');
+      const projects = folderIn(page, 1, 'Projects');
+      await page.waitForFunction(() => [...document.querySelectorAll('.sidebar .folder')].some((e) => e.getAttribute('title') === 'Trash / Projects'));
+      await page.locator('.toast .toast-action', { hasText: 'Undo' }).click();
+      await page.waitForFunction(() => [...document.querySelectorAll('.sidebar .folder')].some((e) => e.getAttribute('title') === 'Projects'));
+      // In Trash, deleted again: for good, asked with its count.
+      await rightClick(page, projects);
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Delete folder…' }).click();
+      await page.locator('.toast', { hasText: 'Moved “Projects” to Trash' }).waitFor();
+      await page.waitForFunction(() => [...document.querySelectorAll('.sidebar .folder')].some((e) => e.getAttribute('title') === 'Trash / Projects'));
+      await rightClick(page, projects);
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Delete folder…' }).click();
       assert.match(
         (await page.locator('.modal.confirm .confirm-text').textContent()).trim(),
-        /^Delete the folder “Projects” and the 2 folders in it\? All [\d,]+ messages in it will be deleted from the server for good, not moved to Trash\.$/,
+        /^Delete the folder “Projects” and the 2 folders in it for good\? All [\d,]+ messages in it will be deleted from the server for good\.$/,
       );
       await page.locator('.modal.confirm').getByRole('button', { name: 'Delete' }).click();
-      await folderIn(page, 1, 'Projects').waitFor({ state: 'detached' });
+      await projects.waitFor({ state: 'detached' });
       assert.equal(await folderIn(page, 1, 'Atlas').count(), 0);
       // Sent there: a subfolder, but no Delete.
       await rightClick(page, folderIn(page, 1, 'Sent'));

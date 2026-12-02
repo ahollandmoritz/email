@@ -871,6 +871,13 @@ async fn delete_folder(core: State<'_, Arc<Core>>, folder_id: i64, seen: u32) ->
     core.delete_folder(folder_id, seen).await.map_err(err)
 }
 
+/// Move a folder (its subfolders along) under `parent_id` (null: at the top) as `name`: one
+/// deleted into Trash, back where it was (Undo). It keeps its id.
+#[tauri::command]
+async fn move_folder(core: State<'_, Arc<Core>>, folder_id: i64, parent_id: Option<i64>, name: String) -> Res<()> {
+    core.move_folder(folder_id, parent_id, &name).await.map_err(err)
+}
+
 /// Rename a folder (its subfolders move along); it keeps its id.
 #[tauri::command]
 async fn rename_folder(core: State<'_, Arc<Core>>, folder_id: i64, name: String) -> Res<()> {
@@ -1910,6 +1917,7 @@ pub fn run() {
             create_folder,
             delete_folder,
             rename_folder,
+            move_folder,
             pending_actions,
             list_item_ids,
             selection_info,

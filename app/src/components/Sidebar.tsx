@@ -238,7 +238,7 @@ function watchPending(): () => void {
     if (--pendingUsers === 0) clearInterval(pendingTimer);
   };
 }
-const changesLabel = (n: number) => `${fmtNum(n)} ${n === 1 ? 'change' : 'changes'} waiting to be sent`;
+const changesLabel = (n: number) => `${fmtNum(n)} ${n === 1 ? 'change' : 'changes'} to send`;
 
 /**
  * One fixed-height summary row pinned to the sidebar bottom; clicking it opens a popover
@@ -304,6 +304,16 @@ export function SyncFooter(props: { compact?: boolean }) {
       text = 'Updating…';
     }
     return { phase: 'headers', text, active: true, pct };
+  });
+
+  // Changes waiting to be sent go in the same row, so nothing moves when they come and go:
+  // alone ("460 changes to send", sending), or after what's syncing.
+  const shown = createMemo(() => {
+    const st = summary();
+    const n = waiting();
+    if (n === 0) return st;
+    if (st.phase === 'idle') return { phase: 'headers', text: changesLabel(n), active: true, pct: null as number | null };
+    return { ...st, text: `${st.text} · ${changesLabel(n)}` };
   });
 
   // Close on Esc / outside click while open.
@@ -377,22 +387,28 @@ export function SyncFooter(props: { compact?: boolean }) {
       <button
         ref={rowEl}
         class="sf-row sf-summary"
-        classList={{ error: isAttention(summary().phase), warn: isWarning(summary().phase), active: summary().active, open: open() }}
+        classList={{ error: isAttention(shown().phase), warn: isWarning(shown().phase), active: shown().active, open: open() }}
         aria-expanded={open()}
-        aria-label={`Sync status: ${summary().text}`}
-        title={summary().text}
+        aria-label={`Sync status: ${shown().text}`}
+        title={shown().text}
         onClick={() => setOpen((v) => !v)}
       >
-        <StatusGlyph phase={summary().phase} />
+        <StatusGlyph phase={shown().phase} />
+        {/* The rail: the count on the glyph, over it (no room for the text). */}
+        <Show when={props.compact && waiting() > 0}>
+          <span class="sf-queue-badge" aria-hidden="true">
+            {waiting() > 999 ? '999+' : fmtNum(waiting())}
+          </span>
+        </Show>
         <Show when={!props.compact}>
-          <span class="sf-text sf-summary-text">{summary().text}</span>
+          <span class="sf-text sf-summary-text">{shown().text}</span>
           {/* room for the check button, which sits over it (a button can't hold a button) */}
           <span class="sf-check-room" aria-hidden="true" />
           <span class="sf-chevron" aria-hidden="true">
             <ChevronIcon size={12} />
           </span>
         </Show>
-        <ProgressTrack active={summary().active} pct={summary().pct} />
+        <ProgressTrack active={shown().active} pct={shown().pct} />
       </button>
       <Show when={!props.compact}>
         <button
@@ -407,20 +423,6 @@ export function SyncFooter(props: { compact?: boolean }) {
         </button>
       </Show>
       </div>
-      {/* Under the status: changes still to go to the server (shown only while there are). */}
-      <Show when={waiting() > 0}>
-        <div class="sf-row sf-queue" role="status" title={changesLabel(waiting())} aria-label={changesLabel(waiting())}>
-          <span class="sf-icon" aria-hidden="true">
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M8 13V3" />
-              <path d="M4 7l4-4 4 4" />
-            </svg>
-          </span>
-          <Show when={!props.compact} fallback={<span class="sf-queue-n">{fmtNum(waiting())}</span>}>
-            <span class="sf-text">{changesLabel(waiting())}</span>
-          </Show>
-        </div>
-      </Show>
       <Show when={fixFor()}>{(a) => <PasswordDialog account={a()} onClose={() => setFixFor(null)} />}</Show>
     </footer>
   );

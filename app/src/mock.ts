@@ -1916,14 +1916,47 @@ export function createMockBackend(): Backend {
       if (!f) throw new Error('no such folder');
       if (f.role || f.path[0] === '[Gmail]') throw new Error(`${f.displayName} can't be deleted.`);
       const doomed = [...folders.values()].filter((g) => g.accountId === f.accountId && g.path.length >= f.path.length && f.path.every((p, i) => g.path[i] === p));
+      // Outside Gmail, into Trash (renamed there, "Work 2" if it has a "Work"), as the core does.
+      const gmail = accounts.find((a) => a.id === f.accountId)?.provider === 'gmail';
+      const trash = [...folders.values()].find((t) => t.accountId === f.accountId && t.role === 'trash');
+      const inTrash = !!trash && f.path.length > trash.path.length && trash.path.every((p, i) => f.path[i] === p);
+      if (!gmail && trash && !inTrash) {
+        const leaf = f.path[f.path.length - 1] ?? 'Folder';
+        const taken = (n: string) =>
+          [...folders.values()].some((g) => g.accountId === f.accountId && g.path.length === trash.path.length + 1 && trash.path.every((p, i) => g.path[i] === p) && g.path[trash.path.length]?.toLowerCase() === n.toLowerCase());
+        let name = leaf;
+        for (let k = 2; taken(name); k++) name = `${leaf} ${k}`;
+        const depth = f.path.length;
+        for (const g of doomed) {
+          g.path = [...trash.path, name, ...g.path.slice(depth)];
+          g.displayName = g.path[g.path.length - 1] ?? g.displayName;
+        }
+        emit('folders-changed', { accountId: f.accountId });
+        return { deleted: true, messages: 0, trashed: true, kept: true };
+      }
       const messages = doomed.reduce((n, g) => n + (folderMsgs.get(g.id)?.length ?? 0), 0);
-      if (messages > seen) return { deleted: false, messages };
+      if (messages > seen) return { deleted: false, messages, trashed: false, kept: false };
       for (const g of doomed) {
         folders.delete(g.id);
         folderMsgs.delete(g.id);
       }
       emit('folders-changed', { accountId: f.accountId });
-      return { deleted: true, messages };
+      return { deleted: true, messages, trashed: false, kept: false };
+    },
+    async move_folder({ folderId, parentId, name }) {
+      await sleep(250);
+      const f = folders.get(folderId);
+      if (!f) throw new Error('no such folder');
+      const parent = parentId == null ? null : folders.get(parentId);
+      const base = parent?.path ?? [];
+      const old = [...f.path];
+      for (const g of folders.values()) {
+        if (g.accountId === f.accountId && g.path.length >= old.length && old.every((p, i) => g.path[i] === p)) {
+          g.path = [...base, name, ...g.path.slice(old.length)];
+          g.displayName = g.path[g.path.length - 1] ?? g.displayName;
+        }
+      }
+      emit('folders-changed', { accountId: f.accountId });
     },
     async rename_folder({ folderId, name }) {
       await sleep(250);

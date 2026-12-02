@@ -505,6 +505,34 @@ impl Connection {
         Ok(names.first().and_then(|n| n.delimiter()).unwrap_or("/").to_string())
     }
 
+    /// Where a folder could go: the server's separator under `parent` (a raw name; None: at the
+    /// top), and whether that folder takes folders under it (not with `\NoInferiors`).
+    pub async fn folder_room(&mut self, parent: Option<&str>) -> Result<(String, bool)> {
+        let names: Vec<_> = self.session.list(Some(""), Some(parent.unwrap_or(""))).await?.try_collect().await?;
+        let Some(n) = names.first() else { return Ok(("/".into(), parent.is_none())) };
+        let takes = parent.is_none() || !n.attributes().iter().any(|a| matches!(a, NameAttribute::NoInferiors));
+        Ok((n.delimiter().unwrap_or("/").to_string(), takes))
+    }
+
+    /// Move every message in `from` to `to` (raw names): UID MOVE, or COPY, \Deleted and EXPUNGE.
+    pub async fn move_all(&mut self, from: &str, to: &str) -> Result<()> {
+        let mb = self.select(from).await?;
+        if mb.exists == 0 {
+            return Ok(());
+        }
+        if self.caps.move_ext {
+            self.session.uid_mv("1:*", to).await.with_context(|| format!("moving the mail in {from} to {to}"))?;
+        } else {
+            self.session.uid_copy("1:*", to).await.with_context(|| format!("copying the mail in {from} to {to}"))?;
+            let r: Vec<_> = self.session.uid_store("1:*", "+FLAGS.SILENT (\\Deleted)").await?.try_collect().await?;
+            drop(r);
+            // The folder goes next: expunging all of it takes nothing of another client's.
+            let r: Vec<_> = self.session.expunge().await?.try_collect().await?;
+            drop(r);
+        }
+        Ok(())
+    }
+
     /// Make the folder `raw_name` and subscribe to it (Exchange shows only subscribed folders;
     /// see `list_folders`). A refused subscription is only logged: the folder is there.
     pub async fn create_folder(&mut self, raw_name: &str) -> Result<()> {

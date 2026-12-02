@@ -3391,34 +3391,25 @@ html.macos .rail-top {
 .sync-footer.compact {
   padding: 4px 6px;
 }
-/* Changes waiting to be sent: under the status, in its columns; in the rail, the number. */
-.sf-queue {
-  grid-template-columns: 14px minmax(0, 1fr);
-  height: 26px;
-  padding: 0 10px;
+/* Changes waiting to be sent, in the rail: the count on the status glyph (over it: the row
+   keeps its size). In the sidebar it's in the status row's text. */
+.sf-queue-badge {
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  margin-left: 2px;
+  padding: 0 3px;
+  min-width: 14px;
+  height: 13px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 13px;
+  text-align: center;
   font-variant-numeric: tabular-nums;
-}
-.sf-queue .sf-text {
-  text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.sf-queue-n {
-  display: none;
-}
-.sync-footer.compact .sf-queue {
-  grid-template-columns: auto;
-  justify-content: center;
-  padding: 0;
-  height: 22px;
-}
-.sync-footer.compact .sf-queue .sf-icon {
-  display: none;
-}
-.sync-footer.compact .sf-queue-n {
-  display: inline;
-  font-size: 10.5px;
+  pointer-events: none;
 }
 .sp-waiting {
   margin: -4px 12px 8px 34px;
