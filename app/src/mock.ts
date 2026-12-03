@@ -7,6 +7,7 @@
 import type {
   Identity,
   Account,
+  SharedMailbox,
   AddAccountArgs,
   Attachment,
   Backend,
@@ -840,6 +841,7 @@ export function createMockBackend(): Backend {
       nickname: null,
       markColor: null,
       graph: false,
+      sharedOf: null,
     };
     accounts.push(acc);
     const me: Person = { name: displayName, addr: email };
@@ -2934,6 +2936,28 @@ export function createMockBackend(): Backend {
       const acc = accounts.find((x) => x.id === accountId);
       if (acc) acc.graph = true;
       emit('folders-changed', { accountId });
+    },
+    async shared_mailboxes({ accountId }) {
+      await sleep(400);
+      const added = accounts.filter((a) => a.sharedOf === accountId);
+      const out: SharedMailbox[] = added.map((a) => ({ email: a.email, accountId: a.id, listed: false }));
+      for (const email of ['support@contoso.com', 'sales@contoso.com']) {
+        const m = out.find((x) => x.email === email);
+        if (m) m.listed = true;
+        else out.push({ email, accountId: null, listed: true });
+      }
+      return out;
+    },
+    async add_shared_mailbox({ accountId, address }) {
+      await sleep(900);
+      const email = address.trim();
+      if (!email.includes('@')) throw "That isn't an email address.";
+      if (accounts.some((x) => x.email === email)) throw `${email} is already in the list.`;
+      const acc = createAccount(email, email, 'outlook', SMALL_FOLDERS);
+      acc.sharedOf = accountId;
+      void simulateSync(acc, 1_200, 'outlook.office365.com');
+      emit('folders-changed', { accountId: acc.id });
+      return { ...acc };
     },
     async disable_graph({ accountId }) {
       const acc = accounts.find((x) => x.id === accountId);

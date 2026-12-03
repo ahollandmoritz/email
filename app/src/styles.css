@@ -7631,3 +7631,83 @@ body.dragging-message iframe {
   background: var(--danger);
   border-color: var(--danger);
 }
+
+/* Settings › Accounts › Shared: the mailboxes an account can open */
+.st-shared-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 8px 0 12px 140px;
+}
+.st-shared-note {
+  margin: 8px 0 12px 140px;
+}
+.st-shared-add {
+  margin-left: 140px;
+}
+
+/* Shared mailboxes under the account they're opened through */
+.st-nav-row {
+  display: flex;
+  align-items: center;
+}
+.st-nav-row .st-nav-acct {
+  flex: 1;
+  min-width: 0;
+}
+.st-nav-fold {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+  border-radius: 5px;
+}
+.st-nav-fold:hover {
+  background: var(--bg-hover);
+}
+.st-nav-fold svg {
+  transform: rotate(0deg);
+  transition: transform 0.12s;
+}
+.st-nav-fold.open svg {
+  transform: rotate(90deg);
+}
+.st-nav-acct.shared {
+  padding-left: 28px;
+}
+.st-acct-shared {
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.st-shared-banner {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--bg-hover);
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+.st-shared-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+}
+.st-shared-addr {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

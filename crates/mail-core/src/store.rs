@@ -77,7 +77,8 @@ CREATE TABLE IF NOT EXISTS accounts (
     mark_letter  TEXT,                  -- its marker's letter, set by the user; NULL: automatic
     mark_color   TEXT,                  -- its marker's colour (a name from the app's palette); NULL: automatic
     graph        INTEGER,               -- Microsoft: tags and snooze through Graph (1), allowed by the user
-    nickname     TEXT                   -- how the app names it (sidebar, favorites…), set by the user; NULL: its address
+    nickname     TEXT,                  -- how the app names it (sidebar, favorites…), set by the user; NULL: its address
+    shared_of    INTEGER                -- a shared mailbox opened with this account's sign-in; NULL: its own
 );
 
 CREATE TABLE IF NOT EXISTS folders (
@@ -489,6 +490,14 @@ const MIGRATIONS: &[fn(&Connection) -> Result<()>] = &[
                 "UPDATE accounts SET nickname = (SELECT name FROM account_names n WHERE n.account_id = accounts.id);
                  DROP TABLE account_names;",
             )?;
+        }
+        Ok(())
+    },
+    // 17: a shared mailbox is an account opened with another's sign-in
+    |db| {
+        let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('accounts') WHERE name='shared_of'")?.exists([])?;
+        if !has {
+            db.execute_batch("ALTER TABLE accounts ADD COLUMN shared_of INTEGER;")?;
         }
         Ok(())
     },
@@ -1093,11 +1102,11 @@ impl Store {
             params![email, display_name, provider.as_str(), host, port],
         )?;
         let id: i64 = db.query_row("SELECT id FROM accounts WHERE email=?1", [email], |r| r.get(0))?;
-        let (smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, graph, nickname) = db.query_row(
-            "SELECT smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, coalesce(graph, 0), nickname
+        let (smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, graph, nickname, shared_of) = db.query_row(
+            "SELECT smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, coalesce(graph, 0), nickname, shared_of
              FROM accounts WHERE id=?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?, AuthKind::parse(&r.get::<_, String>(2)?), r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, AuthKind::parse(&r.get::<_, String>(2)?), r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)),
         )?;
         Ok(Account {
             id,
@@ -1114,6 +1123,7 @@ impl Store {
             mark_letter,
             mark_color,
             nickname,
+            shared_of,
         })
     }
 
@@ -1129,7 +1139,7 @@ impl Store {
         let db = self.db();
         let mut stmt = db.prepare(
             "SELECT id, email, display_name, provider, imap_host, imap_port, smtp_host, smtp_port, auth, keywords,
-                    mark_letter, mark_color, coalesce(graph, 0), nickname
+                    mark_letter, mark_color, coalesce(graph, 0), nickname, shared_of
              FROM accounts ORDER BY position IS NULL, position, id",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -1148,6 +1158,7 @@ impl Store {
                 mark_color: r.get(11)?,
                 graph: r.get(12)?,
                 nickname: r.get(13)?,
+                shared_of: r.get(14)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -3020,6 +3031,12 @@ impl Store {
             }
         }
         Ok((ids.len() as u32, missing, bytes))
+    }
+
+    /// Make the account a shared mailbox of `parent` (opened with its sign-in).
+    pub fn set_account_shared_of(&self, account_id: i64, parent: i64) -> Result<()> {
+        self.db().execute("UPDATE accounts SET shared_of=?2 WHERE id=?1", params![account_id, parent])?;
+        Ok(())
     }
 
     /// Whether an account's tags and snooze go through Microsoft Graph.
@@ -6247,6 +6264,7 @@ mod tests {
                  ALTER TABLE accounts DROP COLUMN keywords; ALTER TABLE accounts DROP COLUMN position;
                  ALTER TABLE accounts DROP COLUMN mark_letter; ALTER TABLE accounts DROP COLUMN mark_color;
                  ALTER TABLE accounts DROP COLUMN graph; ALTER TABLE accounts DROP COLUMN nickname;
+                 ALTER TABLE accounts DROP COLUMN shared_of;
                  ALTER TABLE messages DROP COLUMN attachments_stored;
                  DROP INDEX messages_unindexed; ALTER TABLE messages DROP COLUMN body_indexed;
                  DROP TABLE identities;
@@ -6420,7 +6438,8 @@ mod tests {
              CREATE TABLE account_names (account_id INTEGER PRIMARY KEY, name TEXT NOT NULL);
              INSERT INTO account_names VALUES ({id}, 'Home mail');
              PRAGMA user_version={};",
-            SCHEMA_VERSION - 1
+            // before the nickname step, which is followed by the one for shared mailboxes
+            SCHEMA_VERSION - 2
         ))
         .unwrap();
         drop(db);

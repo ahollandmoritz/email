@@ -27,6 +27,52 @@ function Dialog(props: { title: string; onClose: () => void; children: JSX.Eleme
   );
 }
 
+/** Taking a shared mailbox out of the account list: its mail here goes, the server is untouched. */
+export function StopSharedDialog(props: { account: Acct; onClose: () => void; onDone: () => void }) {
+  const [err, setErr] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const stop = async () => {
+    setErr(null);
+    setBusy(true);
+    try {
+      await api.removeAccount(props.account.id);
+      await onAccountRemoved(props.account.id);
+      props.onDone();
+      props.onClose();
+      showToast({ kind: 'ok', text: `Stopped using ${props.account.email}` });
+      void offerCompact();
+    } catch (e) {
+      setErr(errorMessage(e));
+      setBusy(false);
+    }
+  };
+  const close = () => {
+    if (!busy()) props.onClose();
+  };
+  return (
+    <Dialog title={`Stop using shared mailbox ${props.account.email}?`} onClose={close}>
+      <div class="acct-dialog-body">
+        <p>It leaves your accounts, and the copy of its mail Email keeps on this computer is deleted.</p>
+        <p>
+          <strong>Nothing changes on the server.</strong> The mailbox and your access to it stay as they are, and you can add
+          it again from the parent account's Shared tab.
+        </p>
+        <Show when={err()}>
+          <p class="st-acct-msg error">{err()}</p>
+        </Show>
+      </div>
+      <div class="form-actions">
+        <button class="btn secondary" disabled={busy()} onClick={close}>
+          Cancel
+        </button>
+        <button class="btn danger" disabled={busy()} onClick={() => void stop()}>
+          {busy() ? 'Stopping…' : 'Stop using'}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
 /** What the export will do (download first?), then a folder to put it in. */
 export function ExportDialog(props: { account: Acct; onClose: () => void }) {
   const [plan] = createResource(() => api.exportPlan(props.account.id));

@@ -436,6 +436,15 @@ function Badge(props: { n: number }) {
   );
 }
 
+/** Another account has a folder of the same name (Inbox, Sent…): a favorite like that needs its
+ *  account beside it to tell which it is; one with a name of its own doesn't. */
+function sameNameElsewhere(f: Folder): boolean {
+  const name = f.displayName.trim().toLowerCase();
+  return Object.entries(foldersByAccount).some(
+    ([id, list]) => Number(id) !== f.accountId && list.some((x) => x.selectable && x.displayName.trim().toLowerCase() === name),
+  );
+}
+
 /** A folder's row: a special one (Inbox, Archive…) in its account, or a favorite. A special folder
  *  with subfolders (`node`) has a chevron in its left margin, so it lines up with those without. */
 function FolderRow(props: { folder: Folder; depth: number; role?: boolean; fav?: boolean; node?: TreeNode }) {
@@ -503,7 +512,7 @@ function FolderRow(props: { folder: Folder; depth: number; role?: boolean; fav?:
         <RoleIcon role={props.folder.role ?? (isInboxPath(props.folder) ? 'inbox' : null)} />
       </span>
       <span class="folder-name">{props.folder.displayName}</span>
-      <Show when={props.fav && (accounts() ?? []).length > 1}>
+      <Show when={props.fav && sameNameElsewhere(props.folder)}>
         {/* Which account's: its name as the app shows it (its address unless the user named it;
             not the name mail goes out under, often the same for all of one person's accounts). */}
         <span class="folder-sub">{acct() ? accountName(acct()!) : ''}</span>
