@@ -233,7 +233,8 @@ not spam also teaches your provider's spam filter.
 
 The app is [Tauri 2](https://v2.tauri.app): a Rust core (`crates/mail-core`: sync, storage,
 search) and a SolidJS interface (`app/src`), with the desktop shell in `app/src-tauri`. How it
-works inside: [docs/DEVELOPING.md](docs/DEVELOPING.md).
+works inside: [docs/DEVELOPING.md](docs/DEVELOPING.md). The conventions a change should follow,
+for people and AI agents alike, are in [CLAUDE.md](CLAUDE.md).
 
 ### What you need
 
