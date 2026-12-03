@@ -458,12 +458,12 @@ impl Connection {
             if raw.eq_ignore_ascii_case("INBOX") {
                 role = Some(FolderRole::Inbox);
             }
-            // Gmail marks its system folders with SPECIAL-USE; anything else is a user label,
-            // even one called "Archive" or "Trash".
-            if role.is_none() && !self.caps.gmail && path.len() == 1 {
-                role = guess_role(&path);
-            }
             out.push(ListedFolder { raw_name: raw, path, role, selectable });
+        }
+        // Gmail marks its system folders with SPECIAL-USE; anything else is a user label, even
+        // one called "Archive" or "Trash".
+        if !self.caps.gmail {
+            guess_roles(&mut out);
         }
         // Exchange: only the folders it subscribes (its mail ones, as Thunderbird shows), not its
         // Calendar, Contacts, Tasks, Notes, Journal, Outbox, Sync Issues and such. Ones with a
@@ -874,16 +874,54 @@ fn keep_subscribed(folders: &mut Vec<ListedFolder>, subscribed: &std::collection
     folders.retain(|f| kept.iter().any(|k| k.starts_with(&f.path)));
 }
 
-fn guess_role(path: &[String]) -> Option<FolderRole> {
-    let last = path.last()?.to_ascii_lowercase();
-    Some(match last.as_str() {
-        "sent" | "sent items" | "sent messages" | "sent mail" => FolderRole::Sent,
-        "drafts" | "draft" => FolderRole::Drafts,
-        "trash" | "deleted items" | "deleted messages" | "bin" => FolderRole::Trash,
-        "junk" | "spam" | "junk email" | "junk e-mail" | "bulk mail" => FolderRole::Junk,
-        "archive" | "archives" => FolderRole::Archive,
-        _ => return None,
-    })
+/// The role a top-level folder's name suggests, and how good a match it is (0 best: the names
+/// in this order).
+fn guess_role(path: &[String]) -> Option<(FolderRole, usize)> {
+    const NAMES: &[(&str, FolderRole)] = &[
+        ("sent", FolderRole::Sent),
+        ("sent items", FolderRole::Sent),
+        ("sent messages", FolderRole::Sent),
+        ("sent mail", FolderRole::Sent),
+        ("drafts", FolderRole::Drafts),
+        ("draft", FolderRole::Drafts),
+        ("trash", FolderRole::Trash),
+        ("deleted items", FolderRole::Trash),
+        ("deleted messages", FolderRole::Trash),
+        ("bin", FolderRole::Trash),
+        ("junk", FolderRole::Junk),
+        ("spam", FolderRole::Junk),
+        ("junk email", FolderRole::Junk),
+        ("junk e-mail", FolderRole::Junk),
+        ("bulk mail", FolderRole::Junk),
+        ("archive", FolderRole::Archive),
+        ("archives", FolderRole::Archive),
+    ];
+    let [name] = path else { return None };
+    let name = name.to_ascii_lowercase();
+    NAMES.iter().position(|(n, _)| *n == name).map(|i| (NAMES[i].1, i))
+}
+
+/// Roles for the top-level folders the server didn't mark (no SPECIAL-USE), from their names,
+/// but only roles no folder is marked with: a mailbox other apps have used can have a "Sent" of
+/// theirs beside the server's "Sent Items", and two Sent folders would show (and sent mail be
+/// filed in either). Two names for one role: the better match has it.
+fn guess_roles(folders: &mut [ListedFolder]) {
+    let marked: Vec<FolderRole> = folders.iter().filter_map(|f| f.role).collect();
+    let mut best: Vec<(FolderRole, usize, usize)> = Vec::new(); // role, rank, folder
+    for (i, f) in folders.iter().enumerate() {
+        let Some((role, rank)) = f.role.is_none().then(|| guess_role(&f.path)).flatten() else { continue };
+        if marked.contains(&role) {
+            continue;
+        }
+        match best.iter_mut().find(|(r, ..)| *r == role) {
+            Some(b) if rank < b.1 => *b = (role, rank, i),
+            Some(_) => {}
+            None => best.push((role, rank, i)),
+        }
+    }
+    for (role, _, i) in best {
+        folders[i].role = Some(role);
+    }
 }
 
 /// IMAP keywords on a message (Thunderbird tags such as `$label1`, junk markers, ...), lowercase.
@@ -1198,6 +1236,39 @@ mod tests {
         keep_subscribed(&mut folders, &subscribed);
         let names: Vec<_> = folders.iter().map(|f| f.raw_name.as_str()).collect();
         assert_eq!(names, ["INBOX", "Sent Items", "Projects", "Projects/Acme", "Work"]);
+    }
+
+    #[test]
+    fn roles_are_guessed_from_names_only_where_the_server_marks_none() {
+        let f = |name: &str, role| ListedFolder {
+            raw_name: name.into(),
+            path: name.split('/').map(str::to_string).collect(),
+            role,
+            selectable: true,
+        };
+        let role_of = |fs: &[ListedFolder], name: &str| fs.iter().find(|f| f.raw_name == name).unwrap().role;
+        // Exchange marks "Sent Items" and "Deleted Items"; another app left a "Sent" and a "Trash".
+        let mut fs = vec![
+            f("INBOX", Some(FolderRole::Inbox)),
+            f("Sent Items", Some(FolderRole::Sent)),
+            f("Sent", None),
+            f("Deleted Items", Some(FolderRole::Trash)),
+            f("Trash", None),
+            f("Archive", None),
+            f("Work/Sent", None),
+        ];
+        guess_roles(&mut fs);
+        assert_eq!(role_of(&fs, "Sent Items"), Some(FolderRole::Sent));
+        assert_eq!(role_of(&fs, "Sent"), None, "the server's Sent is Sent Items");
+        assert_eq!(role_of(&fs, "Trash"), None);
+        assert_eq!(role_of(&fs, "Archive"), Some(FolderRole::Archive), "no folder marked Archive: guessed");
+        assert_eq!(role_of(&fs, "Work/Sent"), None, "only top-level folders are guessed");
+        // A server that marks none: one folder per role, the better name.
+        let mut fs = vec![f("INBOX", Some(FolderRole::Inbox)), f("Sent Items", None), f("Sent", None), f("Drafts", None)];
+        guess_roles(&mut fs);
+        assert_eq!(role_of(&fs, "Sent"), Some(FolderRole::Sent));
+        assert_eq!(role_of(&fs, "Sent Items"), None);
+        assert_eq!(role_of(&fs, "Drafts"), Some(FolderRole::Drafts));
     }
 
     #[test]
