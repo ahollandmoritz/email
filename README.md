@@ -152,6 +152,10 @@ first).
 (warm paper with a terracotta accent, light or dark with the system), Solarized Light and Solarized Dark.
 Messages themselves stay on white, as they were written.
 
+**Addresses in a message's header:** the sender's address shows after their name and the
+recipients' don't (hover over a name for it). Settings › General › Appearance turns either way
+round: the sender by name only, or every recipient with their address.
+
 **Sender pictures** beside each message (off until you choose a level in Settings › General;
 View options turns them on and off): the person's own photo when they're one of your Google
 contacts with one, else their company's logo or website icon, or initials. You choose how far

@@ -1,4 +1,5 @@
 import { createSignal, onCleanup, onMount, Show, type JSX } from 'solid-js';
+import { recipientLabel, showSenderAddress } from '../lib/addresses';
 import type { Addr } from '../api';
 import { Avatar } from './Avatar';
 import { clock } from '../lib/format';
@@ -27,7 +28,7 @@ function recipients(to: Addr[], cc: Addr[], bcc: Addr[], all: boolean): string {
   const shown = [...to, ...cc];
   const list = shown.length ? shown : bcc;
   if (!list.length) return 'undisclosed recipients';
-  const names = list.map((a) => a.name || a.addr);
+  const names = list.map(recipientLabel);
   return !all && names.length > 2 ? `${names.slice(0, 2).join(', ')} +${names.length - 2}` : names.join(', ');
 }
 
@@ -89,7 +90,7 @@ export function WhoStrip(props: {
       <span class="who-name" onContextMenu={(e) => addressMenu(e, props.from)}>
         {props.from.name || props.from.addr}
       </span>
-      <Show when={props.date === undefined && props.from.name}>
+      <Show when={props.date === undefined && props.from.name && showSenderAddress()}>
         <span class="who-addr" onContextMenu={(e) => addressMenu(e, props.from)}>
           &lt;{props.from.addr}&gt;
         </span>

@@ -1,4 +1,5 @@
 import { Select } from './Select';
+import { showRecipientAddresses, showSenderAddress } from '../lib/addresses';
 import { WhoStrip } from './WhoStrip';
 import { AutoHeightFrame } from './AutoHeightFrame';
 import { addressMenu } from './AddressMenu';
@@ -98,9 +99,6 @@ export function AlwaysLoad(props: { addr: string; domain: string | null; unverif
 export { Avatar } from './Avatar';
 import { Avatar } from './Avatar';
 
-function addrLabel(a: Addr) {
-  return a.name ? a.name : a.addr;
-}
 
 /** To and Cc. With neither (mail sent to everyone as Bcc, "undisclosed-recipients:;"), once the
  *  message is loaded: its Bcc when it's one of ours, else a line saying they weren't disclosed,
@@ -149,7 +147,12 @@ export function AddrList(props: { label: string; list: Addr[] }) {
           {(a, i) => (
             <>
               <span class="recip" title={a.addr} onContextMenu={(e) => addressMenu(e, a)}>
-                {addrLabel(a)}
+                {a.name || a.addr}
+                {/* With Settings › Addresses on: the address after the name, grey as the sender's. */}
+                <Show when={a.name && showRecipientAddresses()}>
+                  {' '}
+                  <span class="recip-addr">&lt;{a.addr}&gt;</span>
+                </Show>
               </span>
               {i() < shown().length - 1 ? ', ' : ''}
             </>
@@ -540,7 +543,7 @@ export function Reader(props: { ref?: (el: HTMLElement) => void }) {
                     <span class="reader-from-name" onContextMenu={(e) => addressMenu(e, h().from)}>
                       {h().from.name || h().from.addr}
                     </span>
-                    <Show when={h().from.name}>
+                    <Show when={h().from.name && showSenderAddress()}>
                       <span class="reader-from-addr" onContextMenu={(e) => addressMenu(e, h().from)}>
                         &lt;{h().from.addr}&gt;
                       </span>
