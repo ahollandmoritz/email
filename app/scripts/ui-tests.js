@@ -674,12 +674,15 @@ describe('compose', () => {
       assert.equal(await on(), 'Reply all');
       const all = await people();
 
+      // (The window updates after the click: wait for it, not read at once.)
       await w.locator('.cmp-mode button', { hasText: /^Reply$/ }).click();
-      assert.equal(await on(), 'Reply');
+      await hasText(w.locator('.cmp-mode button.on'), 'Reply', 'Reply on');
+      await w.waitForFunction(() => document.querySelectorAll('.cmp-fields .addr-chip').length === 1, null, { timeout: 3000 });
       assert.equal((await people()).length, 1, 'only the sender');
 
       await w.locator('.cmp-mode button', { hasText: 'Reply all' }).click();
-      assert.equal(await on(), 'Reply all');
+      await hasText(w.locator('.cmp-mode button.on'), 'Reply all', 'Reply all on');
+      await w.waitForFunction((n) => document.querySelectorAll('.cmp-fields .addr-chip').length === n, all.length, { timeout: 3000 });
       assert.deepEqual(await people(), all);
       assert.deepEqual(errors, []);
     } finally {
@@ -1604,9 +1607,9 @@ describe('search', () => {
     try {
       // The demo's attachments are found by name ("invoice-2291.pdf").
       await page.fill('.search-field input', 'attachment:invoice');
-      await page.waitForTimeout(500);
+      // (Its results, once they're in: not after a fixed wait, which a busy machine outlasts.)
       const rows = page.locator('.search-layer .row');
-      assert.ok((await rows.count()) > 0);
+      await rows.first().waitFor();
       await rows.first().click();
       const marked = page.locator('.att-chip.att-match');
       await marked.first().waitFor();
