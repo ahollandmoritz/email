@@ -2231,7 +2231,7 @@ describe('accounts', () => {
       const tag = page.locator('.reader .act-btn[aria-label^="Tag"]').first();
       assert.match(await tag.getAttribute('aria-label'), /doesn't keep tags/);
       await page.keyboard.press('Control+,');
-      const acct = await accountCard(page, 'jane@outlook.com', 'Connected');
+      const acct = await accountCard(page, 'jane@outlook.com', 'Services');
       await acct.getByRole('button', { name: 'Turn on…' }).click();
       await acct.getByText('On, as Outlook categories').waitFor();
       await page.keyboard.press('Escape');
@@ -3998,7 +3998,7 @@ describe('google contacts', () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
       await page.keyboard.press('ControlOrMeta+,');
-      const field = (await accountCard(page, 0, 'Connected')).locator('.gc');
+      const field = (await accountCard(page, 0, 'Services')).locator('.gc');
       await field.getByRole('button', { name: 'Connect…' }).click();
       // No client yet: asked for it.
       await field.locator('input[aria-label="Google client ID"]').fill('not-a-client');
@@ -4041,7 +4041,7 @@ describe('google contacts', () => {
       await page.keyboard.press('Escape');
       // Disconnect: its contacts leave the address book.
       await page.keyboard.press('ControlOrMeta+,');
-      await (await accountCard(page, 0, 'Connected')).locator('.gc').getByRole('button', { name: 'Disconnect' }).click();
+      await (await accountCard(page, 0, 'Services')).locator('.gc').getByRole('button', { name: 'Disconnect' }).click();
       // (The question comes over Settings.)
       await page.locator('.confirm-backdrop .btn', { hasText: 'Disconnect' }).click();
       await page.locator('.st-acct').first().getByRole('button', { name: 'Connect…' }).waitFor();

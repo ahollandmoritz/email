@@ -806,8 +806,8 @@ function AccountPage(props: { d: AccountDetails }) {
   // The name mail from the account's own address is sent under (edited in Send as); the
   // address alone is stored as the address itself.
   const [name, setName] = createSignal(props.d.displayName === props.d.email ? '' : props.d.displayName);
-  const connected = () => account()?.provider === 'gmail' || account()?.auth === 'microsoft';
-  const tabs = () => ACCOUNT_TABS.filter((t) => t.id !== 'connected' || connected());
+  const hasServices = () => account()?.provider === 'gmail' || account()?.auth === 'microsoft';
+  const tabs = () => ACCOUNT_TABS.filter((t) => t.id !== 'services' || hasServices());
   // The tab picked last (on any account's page), or the first when this one hasn't it.
   const tab = () => (tabs().some((t) => t.id === accountTab()) ? accountTab() : 'identity');
   let bar!: HTMLDivElement;
@@ -942,7 +942,7 @@ function AccountPage(props: { d: AccountDetails }) {
               </Show>
             </Field>
           </Match>
-          <Match when={tab() === 'connected'}>
+          <Match when={tab() === 'services'}>
             <Show when={account()?.provider === 'gmail' ? account() : undefined}>
               {(a) => (
                 <Field label="Google Contacts">
@@ -965,13 +965,13 @@ function AccountPage(props: { d: AccountDetails }) {
 }
 
 /** An account page's tabs. */
-type AccountTab = 'identity' | 'connection' | 'storage' | 'connected';
+type AccountTab = 'identity' | 'connection' | 'storage' | 'services';
 const ACCOUNT_TABS: { id: AccountTab; title: string }[] = [
   { id: 'identity', title: 'Identity' },
   { id: 'connection', title: 'Connection' },
   { id: 'storage', title: 'Storage' },
   // Gmail's and Microsoft's accounts only
-  { id: 'connected', title: 'Connected' },
+  { id: 'services', title: 'Services' },
 ];
 /** The tab shown: the same one as you go from account to account. */
 const [accountTab, setAccountTab] = createSignal<AccountTab>('identity');
