@@ -1085,7 +1085,9 @@ export function Composer() {
 
 
   const onKey = (e: KeyboardEvent) => {
-    if (!(e.target instanceof Node) || !root.contains(e.target)) return;
+    // Its own keys, also before anything in it has focus (the window just opened, focus on its
+    // way to the text: on the page itself, which is the composer's alone). Not lost then.
+    if (!(e.target instanceof Node) || (!root.contains(e.target) && e.target !== document.body)) return;
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key === 'Enter') {
       e.preventDefault();

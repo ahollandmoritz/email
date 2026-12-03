@@ -4983,6 +4983,27 @@ describe('drafts', () => {
 });
 
 describe('writing help', () => {
+  test('its key works in a compose window before anything in it has focus (as it opens)', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      await page.locator('.folder-layer .row').first().click();
+      await page.waitForTimeout(300);
+      const popup = context.waitForEvent('page');
+      await page.locator('.reader [aria-label="Reply"]').first().click();
+      const w = await popup;
+      w.on('pageerror', (e) => errors.push(e.message));
+      await w.locator('.cmp-editor .ProseMirror').waitFor();
+      // Focus on the page itself, as before it reaches the text.
+      await w.evaluate(() => document.activeElement?.blur());
+      assert.equal(await w.evaluate(() => document.activeElement === document.body), true);
+      await w.keyboard.press('ControlOrMeta+j');
+      await w.locator('.ai-panel').waitFor({ timeout: 3000 });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('without a key it says where to add one; with one, a reply is written and used', async () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {
