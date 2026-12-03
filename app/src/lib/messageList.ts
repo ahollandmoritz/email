@@ -43,8 +43,8 @@ export function createPagedList<T extends { id: number }>(
   const inflight = new Map<number, number>();
   /** Pages changed again while their fetch was in flight: fetched once more when it lands. */
   const stale = new Set<number>();
-  let visStart = 0;
-  let visEnd = 0;
+  /** The pages of the rows on screen. */
+  let visPages: number[] = [0];
   let disposed = false;
 
   const pageOf = (i: number) => Math.floor(i / PAGE_SIZE);
@@ -92,16 +92,16 @@ export function createPagedList<T extends { id: number }>(
   }
 
   function visiblePages(): number[] {
-    const out: number[] = [];
-    for (let p = pageOf(visStart); p <= pageOf(visEnd); p++) out.push(p);
-    return out;
+    return visPages;
   }
 
-  /** Called by the view whenever the virtualizer's rendered range changes. */
-  function setVisibleRange(start: number, end: number) {
-    visStart = Math.max(0, start);
-    visEnd = Math.max(visStart, end);
-    for (const p of visiblePages()) ensure(p);
+  /** Called by the view whenever the rows it renders change: their indexes. Only their pages
+   *  are fetched (and kept on a refresh), not every page between the first and the last: with
+   *  collapsed groups on screen, those can span most of the folder. */
+  function setVisibleRows(rows: number[]) {
+    const pages = [...new Set(rows.filter((i) => i >= 0).map(pageOf))].sort((a, b) => a - b);
+    visPages = pages.length ? pages : [0];
+    for (const p of visPages) ensure(p);
   }
 
   /** Data changed underneath us: refetch what's on screen, forget the rest. Keeps stale rows visible meanwhile. */
@@ -275,7 +275,7 @@ export function createPagedList<T extends { id: number }>(
     state,
     row,
     indexOfId,
-    setVisibleRange,
+    setVisibleRows,
     invalidate,
     remove,
     insert,

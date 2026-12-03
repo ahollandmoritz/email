@@ -2003,6 +2003,8 @@ export function createMockBackend(): Backend {
     },
     async list_messages({ folderId, offset, limit, sort, filter }) {
       await latency();
+      // For the UI tests: which pages a list fetched.
+      ((globalThis as { __listed?: number[] }).__listed ??= []).push(offset);
       if (listDelay) await sleep(listDelay);
       const list = sortedIn(folderId, sort ?? 'received', filter);
       return {

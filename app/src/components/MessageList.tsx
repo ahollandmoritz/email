@@ -728,11 +728,17 @@ export function MessageList(props: {
   // Collapsing or opening a group changes the slots' sizes.
   createEffect(on(collapsed, () => virt.measure(), { defer: true }));
 
+  // The rows on screen, to fetch: not those of collapsed groups between them (a collapsed
+  // group shows its header alone; "Collapse all" can put most of a folder between two of them).
   createEffect(() => {
     const items = virt.getVirtualItems();
-    const first = viewToModel(items[0]?.index ?? 0);
-    const last = viewToModel(items[items.length - 1]?.index ?? 0);
-    untrack(() => model.setVisibleRange(first, last));
+    const rows: number[] = [];
+    for (const it of items) {
+      const i = viewToModel(it.index);
+      if (!isCollapsed(startsGroup(groups(), i))) rows.push(i);
+    }
+    if (!rows.length && items.length) rows.push(viewToModel(items[0]!.index));
+    untrack(() => model.setVisibleRows(rows));
   });
 
   // Resolve a pending keyboard selection once its page arrives.

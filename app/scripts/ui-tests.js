@@ -2432,6 +2432,29 @@ describe('collapsible groups', () => {
     }
   });
 
+  test('all groups folded, only the rows on screen are fetched, not those of the groups between their headers', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const L = '.folder-layer';
+      await page.locator(`${L} .view-menu-btn`).click();
+      await page.locator('.view-menu').getByRole('menuitemradio', { name: 'From' }).click();
+      await page.keyboard.press('Escape');
+      await page.locator(`${L} .group-head`).first().waitFor();
+      await page.waitForTimeout(500);
+      await page.evaluate(() => (globalThis.__listed = []));
+      await viewMenu(page, L, 'Collapse all groups');
+      await page.waitForTimeout(500);
+      const shown = await heads(page, L);
+      assert.ok(shown.length > 5, `headers fill the list: ${shown.length}`);
+      // The Inbox has 20,000: one screen of headers spans most of it.
+      const listed = await page.evaluate(() => globalThis.__listed);
+      assert.ok(listed.length <= 2, `pages fetched: ${listed.length}`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('search results are grouped as a folder is (by date, or by sender), and fold the same; their headers have no trash', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
