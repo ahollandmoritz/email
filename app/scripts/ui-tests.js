@@ -1210,6 +1210,68 @@ describe('snooze', () => {
       await close();
     }
   });
+
+  test("today starts at the next quarter hour, a typed time counts at once, and Tab stays in the menu", async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.locator('.folder-layer .row').nth(3).click();
+      await page.locator('.reader [aria-label^="Snooze"]').first().click();
+      await page.waitForSelector('.snz-cal');
+      const time = page.locator('.snz-time');
+      // Tomorrow (the day it opens on) at 8 AM; today, it's 9:41: 10:00 AM, not a time gone by.
+      assert.equal(await time.inputValue(), '8:00 AM');
+      const today = page.locator('.snz-day.today');
+      await today.click();
+      assert.equal(await time.inputValue(), '10:00 AM');
+      // The chosen day's number is centred like the others.
+      const chosen = page.locator('.snz-day.chosen');
+      assert.equal(await chosen.evaluate((b) => getComputedStyle(b).display), 'grid');
+      // Typed: counted before leaving the field; Tab then goes to Snooze, in the menu.
+      await time.fill('9am');
+      await page.locator('.snz-summary', { hasText: 'That time has passed' }).waitFor();
+      await time.fill('11am');
+      await page.locator('.snz-summary', { hasText: /at 11:00/ }).waitFor();
+      await time.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), 'Snooze');
+      // A time typed stays when another day is picked; and Tab goes round, never out.
+      await page.locator('.snz-day:not(.out)', { hasText: /^20$/ }).click();
+      assert.equal(await time.inputValue(), '11:00 AM');
+      for (let i = 0; i < 60; i++) await page.keyboard.press('Tab');
+      assert.equal(await page.locator('.snooze-menu').count(), 1, 'still open');
+      assert.ok(await page.evaluate(() => !!document.activeElement?.closest('.snooze-menu')), 'focus inside it');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('not offered for mail in Trash', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.locator('.sidebar .account .folder', { hasText: 'Trash' }).first().click();
+      await page.locator('.folder-layer .row').first().click();
+      const snooze = page.locator('.reader [aria-label^="Snooze"]').first();
+      assert.equal(await snooze.isDisabled(), true);
+      assert.match(await snooze.getAttribute('aria-label'), /Deleted mail and spam can’t be snoozed/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+    // A conversation card's More menu leaves it out.
+    const conv = await open({ threaded: true });
+    try {
+      await conv.page.locator('.sidebar .account .folder', { hasText: 'Trash' }).first().click();
+      await conv.page.locator('.folder-layer .row').first().click();
+      await conv.page.locator('.card-msg .card-acts [aria-label="More actions"]').last().click({ force: true });
+      const menu = conv.page.locator('.card-menu');
+      await menu.waitFor();
+      assert.ok(await menu.getByText('Move to…').count(), 'the menu is there');
+      assert.equal(await menu.getByText('Snooze…').count(), 0);
+      assert.deepEqual(conv.errors, []);
+    } finally {
+      await conv.close();
+    }
+  });
 });
 
 describe('search', () => {

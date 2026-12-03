@@ -81,18 +81,37 @@ function CustomTime(props: { now: Date; onPick: (until: number) => void }) {
   const [minutes, setMinutes] = createSignal(8 * 60);
   const [text, setText] = createSignal(fmtMinutes(8 * 60));
   const [bad, setBad] = createSignal(false);
+  /** A time typed or stepped to: kept from day to day. Until then the time follows the day. */
+  const [chosenTime, setChosenTime] = createSignal(false);
   const until = () => Math.floor(new Date(day().getFullYear(), day().getMonth(), day().getDate(), 0, minutes()).getTime() / 1000);
   const ok = () => !bad() && until() > Date.now() / 1000;
   const grid = createMemo(() => monthGrid(shown().getFullYear(), shown().getMonth(), FIRST_DAY));
   const weekdays = createMemo(() =>
     grid().slice(0, 7).map((d) => d.toLocaleDateString(undefined, { weekday: 'narrow' })),
   );
+  /** The time a day starts with: 8 AM, or today, once that's gone, the quarter hour at least
+   *  15 minutes off (2:07 PM: 2:30 PM). None left today: 8 AM, said to have passed. */
+  const usualTime = (d: Date) => {
+    if (!sameDay(d, today)) return 8 * 60;
+    const now = new Date();
+    const soonest = Math.ceil((now.getHours() * 60 + now.getMinutes() + 15) / 15) * 15;
+    return soonest > 8 * 60 && soonest < 24 * 60 ? soonest : 8 * 60;
+  };
   const pickDay = (d: Date) => {
     if (d < today) return;
     setDay(d);
+    if (!chosenTime()) setTime(usualTime(d));
     if (d.getMonth() !== shown().getMonth() || d.getFullYear() !== shown().getFullYear()) setShown(new Date(d.getFullYear(), d.getMonth(), 1));
   };
   const moveMonth = (n: number) => setShown(new Date(shown().getFullYear(), shown().getMonth() + n, 1));
+  /** The time typed, read as it's typed (the summary and Snooze follow it), tidied on leaving. */
+  const readText = (v: string) => {
+    setText(v);
+    setChosenTime(true);
+    const m = parseTime(v, H24);
+    setBad(m == null && v.trim() !== '');
+    if (m != null) setMinutes(m);
+  };
   const takeText = () => {
     const m = parseTime(text(), H24);
     if (m == null) return setBad(text().trim() !== '');
@@ -132,7 +151,7 @@ function CustomTime(props: { now: Date; onPick: (until: number) => void }) {
           const d = plusDays(day(), by);
           if (d < today) return;
           pickDay(d);
-          queueMicrotask(() => calEl?.querySelector<HTMLElement>('.snz-day.sel')?.focus());
+          queueMicrotask(() => calEl?.querySelector<HTMLElement>('.snz-day.chosen')?.focus());
         }}
       >
         <For each={weekdays()}>{(w) => <span class="snz-wd">{w}</span>}</For>
@@ -141,7 +160,7 @@ function CustomTime(props: { now: Date; onPick: (until: number) => void }) {
             <button
               class="snz-day"
               classList={{
-                sel: sameDay(d, day()),
+                chosen: sameDay(d, day()),
                 today: sameDay(d, today),
                 out: d.getMonth() !== shown().getMonth(),
               }}
@@ -165,13 +184,14 @@ function CustomTime(props: { now: Date; onPick: (until: number) => void }) {
           aria-label="Time (↑/↓ to change)"
           title="Type a time (9, 2pm, 14:15) or use ↑/↓"
           value={text()}
-          onInput={(e) => setText(e.currentTarget.value)}
+          onInput={(e) => readText(e.currentTarget.value)}
           onBlur={takeText}
           onKeyDown={(e) => {
             if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
               e.preventDefault();
               e.stopPropagation();
               const m = parseTime(text(), H24) ?? minutes();
+              setChosenTime(true);
               setTime(stepTime(m, (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 60 : 15)));
             } else if (e.key === 'Enter') {
               e.preventDefault();
@@ -181,7 +201,9 @@ function CustomTime(props: { now: Date; onPick: (until: number) => void }) {
             }
           }}
         />
-        <button class="btn primary small" disabled={!ok()} onClick={() => ok() && props.onPick(until())}>
+        {/* Off but still reachable with Tab (aria-disabled): a disabled button is skipped, and
+            Tab would leave the menu, which closes it. */}
+        <button class="btn primary small" aria-disabled={!ok()} onClick={() => ok() && props.onPick(until())}>
           Snooze
         </button>
       </div>
@@ -225,6 +247,19 @@ export function SnoozeMenu(props: {
           if (e.key === 'Escape') {
             e.preventDefault();
             props.onClose(true);
+            return;
+          }
+          // Tab goes round inside the menu: leaving it would close it.
+          if (e.key === 'Tab') {
+            const stops = [...(el?.querySelectorAll<HTMLElement>('button:not(:disabled), input, [tabindex="0"]') ?? [])].filter(
+              (x) => x.tabIndex >= 0,
+            );
+            const i = stops.indexOf(document.activeElement as HTMLElement);
+            const edge = e.shiftKey ? i <= 0 : i === stops.length - 1;
+            if (edge && stops.length) {
+              e.preventDefault();
+              stops[e.shiftKey ? stops.length - 1 : 0]?.focus();
+            }
             return;
           }
           if (e.target instanceof HTMLInputElement) return;

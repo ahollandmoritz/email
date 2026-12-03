@@ -1458,10 +1458,11 @@ body.resizing iframe {
   font-weight: 600;
   transition: background 120ms, opacity 120ms, transform 80ms;
 }
-.btn:active:not(:disabled) {
+.btn:active:not(:disabled):not([aria-disabled='true']) {
   transform: scale(0.985);
 }
-.btn:disabled {
+.btn:disabled,
+.btn[aria-disabled='true'] {
   opacity: 0.5;
 }
 .btn.primary {
@@ -1469,7 +1470,7 @@ body.resizing iframe {
   color: var(--on-accent);
   min-width: 128px;
 }
-.btn.primary:hover:not(:disabled) {
+.btn.primary:hover:not(:disabled):not([aria-disabled='true']) {
   background: var(--accent-hover);
 }
 .btn.secondary {
@@ -3842,7 +3843,7 @@ html.macos .app.rail-mode .search-bar {
   color: var(--text);
   cursor: pointer;
 }
-.snz-day:hover:not(:disabled):not(.sel) {
+.snz-day:hover:not(:disabled):not(.chosen) {
   background: var(--bg-hover);
 }
 /* the next month's first days: pickable, just muted */
@@ -3852,7 +3853,7 @@ html.macos .app.rail-mode .search-bar {
 .snz-day.today {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
-.snz-day.sel {
+.snz-day.chosen {
   background: var(--accent);
   color: var(--on-accent);
   font-weight: 600;

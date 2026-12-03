@@ -383,6 +383,14 @@ function useActions(t: () => ActionTarget | null) {
     return !!x && foldersOf(x).every((f) => keywordsOk(f));
   };
   const noKeywords = () => showToast({ kind: 'error', text: NO_KEYWORDS });
+  /** Snooze brings mail back to the Inbox; deleted or spam isn't (and isn't woken: see the
+   *  core's `snoozed_due`), so it isn't offered for any of it. */
+  const deletedOrSpam = () => {
+    const x = t();
+    return !!x && foldersOf(x).some((f) => ['trash', 'junk'].includes(folderById(f)?.role ?? ''));
+  };
+  const canSnooze = () => canKeywords() && !deletedOrSpam();
+  const snoozeOff = () => (!canKeywords() ? NO_KEYWORDS : NO_SNOOZE_DELETED);
   const [picker, setPicker] = createSignal<HTMLElement | null>(null);
   const [snoozeMenu, setSnoozeMenu] = createSignal<HTMLElement | null>(null);
 
@@ -432,7 +440,7 @@ function useActions(t: () => ActionTarget | null) {
         if (!canKeywords()) return noKeywords();
         return clearTags();
       case 'snooze':
-        if (!canKeywords()) return noKeywords();
+        if (!canSnooze()) return showToast({ kind: 'error', text: snoozeOff() });
         if (anchor) setSnoozeMenu(snoozeMenu() ? null : anchor);
         return;
       case 'reply':
@@ -531,10 +539,11 @@ function useActions(t: () => ActionTarget | null) {
       />
     );
   };
-  return { command, inTrash, inSpam, canKeywords, pickerEl, tagMenuEl, snoozeMenuEl, toggleTag };
+  return { command, inTrash, inSpam, canKeywords, canSnooze, snoozeOff, pickerEl, tagMenuEl, snoozeMenuEl, toggleTag };
 }
 
 const NO_KEYWORDS = "This account's mail server doesn't keep tags or snooze times. For a Microsoft account, turn them on in Settings › Accounts.";
+const NO_SNOOZE_DELETED = 'Deleted mail and spam can’t be snoozed: move it back first.';
 
 function Btn(props: {
   label: string;
@@ -639,11 +648,11 @@ export function HeaderActions(props: { target: ActionTarget | null }) {
           <StarFilledIcon class="icon starred" />
         </Show>
       </Btn>
-      {/* Off (not hidden) where the server can't keep the time. */}
+      {/* Off (not hidden) where the server can't keep the time, and for deleted mail or spam. */}
       <Btn
-        label={a.canKeywords() ? 'Snooze: remind me later…' : `Snooze: ${NO_KEYWORDS}`}
-        key={a.canKeywords() ? hint('snooze') : undefined}
-        disabled={!!x() && !a.canKeywords()}
+        label={!x() || a.canSnooze() ? 'Snooze: remind me later…' : `Snooze: ${a.snoozeOff()}`}
+        key={!x() || a.canSnooze() ? hint('snooze') : undefined}
+        disabled={!!x() && !a.canSnooze()}
         ref={(e) => (snoozeBtn = e)}
         onClick={(el) => void a.command('snooze', el)}
       >
@@ -693,6 +702,7 @@ export function CardActions(props: { target: ActionTarget }) {
             target={props.target}
             inSpam={a.inSpam()}
             canKeywords={a.canKeywords()}
+            canSnooze={a.canSnooze()}
             onClose={(refocus) => {
               setMenu(null);
               if (refocus) moreBtn.focus();
@@ -717,6 +727,7 @@ function CardMenu(props: {
   target: ActionTarget;
   inSpam: boolean;
   canKeywords: boolean;
+  canSnooze: boolean;
   onClose: (refocus: boolean) => void;
   onCommand: (c: BarCommand) => void;
 }) {
@@ -740,8 +751,8 @@ function CardMenu(props: {
     ['unread', () => (props.target.anyUnread ? 'Mark as read' : 'Mark as unread')],
     ['star', () => (props.target.starred ? 'Unstar' : 'Star')],
   ];
-  // Tags and snooze only where the server keeps them.
-  const items = all.filter(([c]) => props.canKeywords || (c !== 'snooze' && c !== 'tag-menu'));
+  // Tags only where the server keeps them; snooze also not for deleted mail or spam.
+  const items = all.filter(([c]) => (c === 'snooze' ? props.canSnooze : c !== 'tag-menu' || props.canKeywords));
   return (
     <Portal>
       <div
