@@ -958,6 +958,10 @@ body.resizing iframe {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* a recipient's address after their name (Settings › Addresses), grey as the sender's */
+.recip-addr {
+  color: var(--text-3);
+}
 .reader-from-addr {
   font-size: 12.5px;
   color: var(--text-3);

@@ -1,4 +1,5 @@
 import { createEffect, createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from 'solid-js';
+import { setShowRecipientAddresses, setShowSenderAddress, showRecipientAddresses, showSenderAddress } from '../lib/addresses';
 import { Portal } from 'solid-js/web';
 import { AiAppsSection } from './AiApps';
 import { GoogleClientNote, GoogleContactsField } from './GoogleContacts';
@@ -1159,6 +1160,18 @@ function GeneralSection() {
             </For>
           </div>
         </div>
+        <Field label="Addresses">
+          <label class="st-check">
+            <input type="checkbox" checked={showSenderAddress()} onChange={(e) => setShowSenderAddress(e.currentTarget.checked)} />
+            Show the sender’s address after their name
+          </label>
+        </Field>
+        <Field label="">
+          <label class="st-check">
+            <input type="checkbox" checked={showRecipientAddresses()} onChange={(e) => setShowRecipientAddresses(e.currentTarget.checked)} />
+            Show the recipients’ addresses after their names (To, Cc, Bcc)
+          </label>
+        </Field>
         <Field label="Favorites">
           <label class="st-check">
             <input type="checkbox" checked={pinFavorites()} onChange={(e) => setPinFavorites(e.currentTarget.checked)} />

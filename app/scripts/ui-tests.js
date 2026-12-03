@@ -2376,6 +2376,52 @@ describe('sorting', () => {
   });
 });
 
+describe('addresses in the header', () => {
+  test('the sender’s address shows after their name and the recipients’ don’t, until Settings says otherwise; kept after a reload, cards too', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const head = page.locator('.reader-head .reader-from').first();
+      const open1 = async () => {
+        await page.locator('.folder-layer .row').first().click();
+        await head.waitFor();
+      };
+      await open1();
+      await head.locator('.recips .recip').first().waitFor();
+      // As it was: the sender's address, the recipients by name (their address on hover).
+      assert.match(await head.locator('.reader-from-addr').textContent(), /^<.+@.+>$/);
+      const recips = () => head.locator('.recips .recip').allTextContents();
+      assert.ok((await recips()).every((t) => !t.includes('<')), (await recips()).join(', '));
+      // Turned the other way round in Settings › General.
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'General' }).click();
+      await page.locator('.st-check', { hasText: 'sender’s address' }).locator('input').uncheck();
+      await page.locator('.st-check', { hasText: 'recipients’ addresses' }).locator('input').check();
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('.reader-head .reader-from-addr'));
+      const named = (await recips()).filter((t) => t.includes(' '));
+      assert.ok(named.length > 0 && named.every((t) => /^.+ <.+@.+>$/.test(t)), named.join(', '));
+      // Kept after a reload.
+      await page.reload();
+      await page.waitForSelector('.folder-layer .row');
+      await open1();
+      assert.equal(await head.locator('.reader-from-addr').count(), 0);
+      // (The recipients come with the message's details, a moment after its header.)
+      await page.waitForFunction(() => [...document.querySelectorAll('.reader-head .recips .recip')].some((e) => /<.+@.+>$/.test(e.textContent)), null, { timeout: 5000 });
+      // A conversation's cards follow it too.
+      await page.locator('.folder-layer .view-menu-btn').click();
+      await page.locator('.view-menu .vm-item', { hasText: 'Group by conversation' }).click();
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.folder-layer .row');
+      await page.locator('.folder-layer .row').first().click();
+      await page.locator('.card-msg .reader-from-name').first().waitFor();
+      assert.equal(await page.locator('.card-msg .reader-from-addr').count(), 0, 'no address on the cards either');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('collapsible groups', () => {
   const heads = (page, layer) => page.locator(`${layer} .group-head .group-label`).allTextContents();
   const head = (page, layer, label) => page.locator(`${layer} .group-head`, { has: page.locator('.group-label', { hasText: new RegExp(`^${label}$`, 'i') }) });

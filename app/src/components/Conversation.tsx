@@ -1,4 +1,5 @@
 import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch, untrack } from 'solid-js';
+import { showSenderAddress } from '../lib/addresses';
 import { createStore, reconcile } from 'solid-js/store';
 import { api, errorMessage, events, type MessageSummary, type ThreadSummary } from '../api';
 import { createMessageBody } from '../lib/body';
@@ -137,7 +138,7 @@ function ExpandedCard(props: { m: MessageSummary; me: Me; folderTag?: string; ac
             <span class="reader-from-name" onContextMenu={(e) => addressMenu(e, { name: props.m.fromName || null, addr: props.m.fromAddr })}>
               {props.m.fromName || props.m.fromAddr}
             </span>
-            <Show when={props.m.fromName}>
+            <Show when={props.m.fromName && showSenderAddress()}>
               <span class="reader-from-addr" onContextMenu={(e) => addressMenu(e, { name: props.m.fromName || null, addr: props.m.fromAddr })}>
                 &lt;{props.m.fromAddr}&gt;
               </span>
