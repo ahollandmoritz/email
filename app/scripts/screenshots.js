@@ -161,7 +161,8 @@ const SCENES = [
       await page.evaluate(() => localStorage.setItem('mock.aiKey', 'sk-ant-demo'));
       await openRow(page, '.row:has-text("Morning Brief")');
       const popup = context.waitForEvent('page');
-      await page.click('.reader [aria-label="Reply"] >> nth=0');
+      await page.focus('.list-scroll');
+      await page.keyboard.press('r');
       const w = await popup;
       await w.setViewportSize({ width: 760, height: 560 });
       await w.waitForSelector('.ProseMirror');
@@ -190,6 +191,70 @@ const SCENES = [
       await page.click('[aria-label="Address book"]');
       await page.waitForSelector('.ct-row');
       await page.click('.ct-row:has-text("Hannah")');
+      await shot(page);
+    },
+  },
+  {
+    // Snooze: the times offered, and a day on the calendar with a time typed.
+    name: 'snooze',
+    async run({ page, shot }) {
+      await openRow(page, '.row:has-text("Morning Brief")');
+      await page.click('.reader [aria-label^="Snooze"] >> nth=0');
+      await page.waitForSelector('.snz-cal');
+      await shot(page);
+    },
+  },
+  {
+    // A conversation: a reply of yours in Sent, hidden here, as a row where it falls.
+    name: 'conversation',
+    async run({ page, shot }) {
+      const rows = page.locator('.folder-layer .row');
+      const sent = page.locator('.reveal-row[data-reveal="show"]', { hasText: 'in Sent' });
+      for (let i = 0; i < 10 && !(await sent.count()); i++) {
+        await rows.nth(i).click();
+        await page.waitForSelector('.conv-scroll .card-slot');
+        await page.waitForTimeout(300);
+      }
+      await bodyShown(page);
+      await shot(page);
+    },
+  },
+  {
+    // ⌘F: a word found in the open message, the current match marked.
+    name: 'find',
+    async run({ page, shot }) {
+      await openRow(page, '.row:has-text("Morning Brief")');
+      await page.keyboard.press('Meta+f');
+      await page.waitForSelector('.find-bar input');
+      await page.keyboard.type('the');
+      await page.waitForTimeout(400);
+      await shot(page);
+    },
+  },
+  {
+    // Settings › Accounts: a Microsoft account's addresses to send as, and its shared mailbox.
+    name: 'account',
+    query: '&shared',
+    async run({ page, shot }) {
+      // (tags and snooze already asked about for it: no offer over the shot)
+      await page.evaluate(() => localStorage.setItem('graph.offered', JSON.stringify(['john@example.net'])));
+      await page.reload();
+      await page.waitForSelector('.row');
+      await page.keyboard.press('Control+Comma');
+      await page.click('.st-nav-acct:has-text("john@example.net")');
+      await page.waitForSelector('.sa-list');
+      await page.waitForTimeout(300);
+      await shot(page);
+    },
+  },
+  {
+    // The Paper theme (Settings › General › Theme).
+    name: 'paper',
+    async run({ page, shot }) {
+      await page.evaluate(() => localStorage.setItem('ui.theme', JSON.stringify('paper')));
+      await page.reload();
+      await page.waitForSelector('.row');
+      await openRow(page, '.row:has-text("Morning Brief")');
       await shot(page);
     },
   },

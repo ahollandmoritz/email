@@ -45,3 +45,20 @@ a { color: var(--accent); }
 }
 footer { border-top: 1px solid var(--rule); margin-top: 56px; padding-top: 16px; }
 footer a { margin-right: 18px; }
+/* Screenshots: the Features page is wider, and a picture fills the column (its own size set
+   in the page, so its space is kept while it loads). */
+main.wide { max-width: 56rem; }
+figure { margin: 1.2em 0 1.8em; }
+figure img, .hero img { display: block; width: 100%; height: auto; }
+figure.narrow { max-width: 40rem; }
+.hero { display: block; margin: 0 -8% 1.6em; }
+.toc { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 1em; }
+section { scroll-margin-top: 16px; }
+header a { display: contents; }
+kbd {
+  font: 0.85em ui-monospace, monospace;
+  padding: 1px 6px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+}
+@media (max-width: 52rem) { .hero { margin-inline: 0; } }

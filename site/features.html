@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Features · Vibe-Coded Email Client</title>
+<meta name="description" content="What the Vibe-Coded Email Client does: every account in one window, fast search, tags, snooze, writing help and a keyboard shortcut for everything.">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="wide">
+  <header>
+    <a href="index.html"><img src="icon.png" alt="Home"></a>
+    <h1>Features</h1>
+  </header>
+  <p class="lead">A tour of Email: what it does, and how it looks. All the pictures are of the app
+  itself, with made-up mail.</p>
+
+  <nav class="toc" aria-label="Contents">
+    <a href="#accounts">Accounts</a>
+    <a href="#reading">Reading</a>
+    <a href="#writing">Writing</a>
+    <a href="#organizing">Organizing</a>
+    <a href="#search">Search</a>
+    <a href="#people">People</a>
+    <a href="#keyboard">Keyboard</a>
+    <a href="#themes">Themes</a>
+    <a href="#ai-apps">AI apps</a>
+    <a href="#settings">Settings</a>
+  </nav>
+
+  <section id="accounts">
+    <h2>Every account in one window</h2>
+    <p>Gmail and Google Workspace (with their labels), Outlook.com and Microsoft 365, and any
+    other IMAP account sit side by side in one sidebar. Email keeps a copy of your mail on your
+    computer, so the list scrolls through tens of thousands of messages without waiting, searches
+    instantly and works offline. New mail arrives as it's delivered.</p>
+    <p>On Microsoft 365, a <strong>shared mailbox</strong> you have access to is added by its
+    address and opens as an account of its own. An account can also <strong>send as</strong>
+    other addresses, such as an alias, each with its own name and signatures. Replies go out from
+    the address the mail came to.</p>
+    <figure>
+      <a href="screenshots/account.png"><img src="screenshots/account.png" width="1376" height="896" loading="lazy"
+        alt="Settings for a Microsoft account, listing its Send as addresses and a shared mailbox"></a>
+    </figure>
+  </section>
+
+  <section id="reading">
+    <h2>Reading</h2>
+    <p>A message and its replies are shown together as one conversation, even when they're in
+    different folders. Mail from elsewhere, such as your own reply in Sent, is shown where it falls
+    in the conversation, folded to a line until you ask to see it.</p>
+    <figure>
+      <a href="screenshots/conversation.png"><img src="screenshots/conversation.png" width="1376" height="896" loading="lazy"
+        alt="A conversation with a folded line between two messages: 1 message in Sent, Show"></a>
+    </figure>
+    <p><strong>Find in a message</strong> with Ctrl+F (⌘F on a Mac), with each match marked.</p>
+    <figure>
+      <a href="screenshots/find.png"><img src="screenshots/find.png" width="1376" height="896" loading="lazy"
+        alt="The find bar over a message, showing match 1 of 7"></a>
+    </figure>
+    <p>Pictures in messages are blocked until you choose to load them, so senders can't tell
+    you've opened their mail. If you like, <strong>sender pictures</strong> show beside each
+    message: a contact's own photo, or their company's logo. They're off until you turn them on,
+    and you choose how far they go.</p>
+  </section>
+
+  <section id="writing">
+    <h2>Writing</h2>
+    <p>Mail is written in its own window, with formatting (or Markdown as you type), pictures
+    pasted into the text and attachments dropped in. Addresses are suggested from the people you
+    write to most. <strong>Signatures</strong> can have pictures, with a default for each address
+    for new mail and for replies. Sending waits 10 seconds, so you can undo it.</p>
+    <figure class="narrow">
+      <a href="screenshots/compose.png"><img src="screenshots/compose.png" width="856" height="585" loading="lazy"
+        alt="A compose window with address suggestions open"></a>
+    </figure>
+    <p><strong>Writing help</strong>, with no subscription: add your own Anthropic API key, then
+    describe a reply in a few words and Email writes it. It can also make what you wrote shorter,
+    more formal or friendlier, fix the spelling or translate it. You see the result first and
+    choose whether to use it.</p>
+    <figure class="narrow">
+      <a href="screenshots/writing-help.png"><img src="screenshots/writing-help.png" width="856" height="685" loading="lazy"
+        alt="Writing help drafting a reply from a few words"></a>
+    </figure>
+  </section>
+
+  <section id="organizing">
+    <h2>Organizing</h2>
+    <p><strong>Sort and group</strong> the list by date, by sender, or by size to find what takes
+    the space. Filter it to unread, starred or mail with attachments.</p>
+    <figure>
+      <a href="screenshots/sorted.png"><img src="screenshots/sorted.png" width="1376" height="896" loading="lazy"
+        alt="A folder sorted by sender, each sender's messages grouped under their name"></a>
+    </figure>
+    <p><strong>Tags</strong> are colored labels you add with a key from 1 to 9. They're shared with
+    Thunderbird, and on Microsoft accounts they're Outlook categories, so other apps show them too.</p>
+    <figure>
+      <a href="screenshots/tags.png"><img src="screenshots/tags.png" width="1376" height="896" loading="lazy"
+        alt="The Tag menu open on a tagged message"></a>
+    </figure>
+    <p><strong>Snooze</strong> a message to be reminded of it later: pick a time, or a day on the
+    calendar. When it's due, the message comes back to the top of your Inbox, unread, on every
+    computer you use Email on.</p>
+    <figure>
+      <a href="screenshots/snooze.png"><img src="screenshots/snooze.png" width="1376" height="896" loading="lazy"
+        alt="The snooze menu: times offered, and a calendar with a day and time chosen"></a>
+    </figure>
+    <p><strong>Folders</strong> can be made, renamed and deleted from the sidebar, and messages
+    dragged onto them. Keep the folders you use most at the top as favorites. Select several
+    messages, or all of them, to move, delete, mark or tag them together.</p>
+  </section>
+
+  <section id="search">
+    <h2>Search</h2>
+    <p>Results appear as you type, from senders, recipients, subjects, the text of your mail and
+    the names of attachments, in every account at once or just one folder. Narrow it down with
+    <code>from:</code>, <code>to:</code>, <code>subject:</code>, <code>"exact phrases"</code> and
+    <code>-exclusions</code>. The words you searched for are marked in the message you open.</p>
+    <figure>
+      <a href="screenshots/search.png"><img src="screenshots/search.png" width="1376" height="896" loading="lazy"
+        alt="Search results for from:sarah roadmap, with the first one open"></a>
+    </figure>
+  </section>
+
+  <section id="people">
+    <h2>People</h2>
+    <p><strong>Everything from a sender</strong> is a keypress away: a panel beside the message
+    lists all their mail, in every folder. Select it all to archive, delete or move it at once,
+    the quickest way to clear out a newsletter.</p>
+    <figure>
+      <a href="screenshots/sender.png"><img src="screenshots/sender.png" width="1376" height="896" loading="lazy"
+        alt="The sender panel beside a message, with three of the sender's messages selected"></a>
+    </figure>
+    <p>The <strong>address book</strong> keeps the people you know, with their addresses, phone
+    numbers, company and notes. It can sync both ways with Google Contacts, and anyone in it comes
+    first when you type an address.</p>
+    <figure>
+      <a href="screenshots/contacts.png"><img src="screenshots/contacts.png" width="1376" height="896" loading="lazy"
+        alt="The address book, with a contact open"></a>
+    </figure>
+  </section>
+
+  <section id="keyboard">
+    <h2>Keyboard and getting around</h2>
+    <p>There's a keyboard shortcut for everything. Choose Gmail-style or Thunderbird-style keys and
+    change any of them, and press <kbd>?</kbd> to see them all.</p>
+    <figure>
+      <a href="screenshots/shortcuts.png"><img src="screenshots/shortcuts.png" width="1376" height="896" loading="lazy"
+        alt="The sheet of keyboard shortcuts"></a>
+    </figure>
+    <p>Jump to any folder in any account by typing a few letters of its name, or fold the sidebar
+    into a slim rail to give the mail more room.</p>
+    <figure>
+      <a href="screenshots/goto.png"><img src="screenshots/goto.png" width="1376" height="896" loading="lazy"
+        alt="The folder switcher, filtered as you type"></a>
+    </figure>
+    <figure>
+      <a href="screenshots/rail.png"><img src="screenshots/rail.png" width="1376" height="896" loading="lazy"
+        alt="The sidebar folded into a rail, with the folders slid out over the list"></a>
+    </figure>
+  </section>
+
+  <section id="themes">
+    <h2>Themes</h2>
+    <p>Light, dark, or following your system, plus Paper (warm paper with a terracotta accent)
+    and Solarized light and dark. Messages themselves stay on white, as they were written.</p>
+    <figure>
+      <a href="screenshots/paper.png"><img src="screenshots/paper.png" width="1376" height="896" loading="lazy"
+        alt="Email in the Paper theme"></a>
+    </figure>
+    <figure>
+      <a href="screenshots/inbox-dark.png"><img src="screenshots/inbox-dark.png" width="1376" height="896" loading="lazy"
+        alt="Email in the dark theme"></a>
+    </figure>
+  </section>
+
+  <section id="ai-apps">
+    <h2>AI apps</h2>
+    <p>If you use Claude Desktop, Claude Code or another app that speaks MCP, you can let it read,
+    search, draft and tidy your mail. It's off until you turn it on, and deleting or sending always
+    asks you first. You can also ask Claude about a message's source: is it genuine, who really
+    sent it, why wasn't it marked as spam.</p>
+  </section>
+
+  <section id="settings">
+    <h2>Settings</h2>
+    <p>Settings has a page for each account, for signatures, writing help, AI apps, notifications
+    and the keyboard. Anything that contacts a service, such as sender pictures, Google Contacts
+    or writing help, is off until you turn it on, and says what it contacts.</p>
+    <figure>
+      <a href="screenshots/keyboard.png"><img src="screenshots/keyboard.png" width="1376" height="896" loading="lazy"
+        alt="Settings, open at Keyboard, with each shortcut's keys"></a>
+    </figure>
+  </section>
+
+  <p><a class="button" href="https://github.com/rickhall/email/releases/tag/latest">Download</a></p>
+
+  <footer class="muted">
+    <a href="index.html">Home</a>
+    <a href="privacy.html">Privacy policy</a>
+    <a href="https://github.com/rickhall/email">Source code</a>
+    <a href="https://github.com/rickhall/email/issues">Contact</a>
+  </footer>
+</main>
+</body>
+</html>

@@ -121,6 +121,8 @@ so Outlook shows them too.
 stays where it is and comes back to the top of your Inbox, unread, when it's due, on every
 computer you use Email on.
 
+![The snooze menu with a day and time chosen](docs/screenshots/snooze.png)
+
 **Help writing (AI)**, without a subscription: add your own Anthropic API key in Settings › AI,
 then ✨ AI in a message (Ctrl/⌘+J) drafts a reply or a new message from a few words, or makes
 what you wrote better, shorter, more formal or friendlier, fixes the spelling, or translates it.
@@ -154,6 +156,8 @@ first).
 **Themes:** Settings › General › Theme: Auto (the system's light or dark), Light, Dark, Paper
 (warm paper with a terracotta accent, light or dark with the system), Solarized Light and Solarized Dark.
 Messages themselves stay on white, as they were written.
+
+![Email in the Paper theme](docs/screenshots/paper.png)
 
 **Addresses in a message's header:** the sender's address shows after their name and the
 recipients' don't (hover over a name for it). Settings › General › Appearance turns either way

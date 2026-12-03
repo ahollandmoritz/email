@@ -25,7 +25,7 @@ Shared mailboxes (Microsoft 365): one the account has Full Access to is added by
 
 The browser mock takes URL flags: `?empty` (onboarding), `?auth` (rejected password), `?limited` (connection limit), `?error` (sync error), `?many` (six accounts), `?demo` (no test samples, already synced: what the screenshots use); they can be combined.
 
-`npm run screenshots [name]` serves the preview with `?demo`, pins the clock, time zone and window size, and saves each scene in `app/scripts/screenshots.js` to `docs/screenshots/` (unchanged UI, unchanged files). Add a scene there for a new feature, and reference its image in the README.
+`npm run screenshots [name]` serves the preview with `?demo`, pins the clock, time zone and window size, and saves each scene in `app/scripts/screenshots.js` to `docs/screenshots/` (unchanged UI, unchanged files). Add a scene there for a new feature, and reference its image in the README and on the website's Features page (`site/features.html`, which uses them as `screenshots/<name>.png`: the pages workflow copies `docs/screenshots/` into the site when it deploys).
 
 Data lives in `~/.local/share/dev.mailclient.desktop/` on Linux (`~/Library/Application Support/dev.mailclient.desktop/` on macOS, `%APPDATA%\dev.mailclient.desktop\` on Windows): `mail.db` (accounts, folders, headers, threads, search index) and `bodies.db` (raw messages). Window size is in `~/.config/dev.mailclient.desktop/window.json`.
 

@@ -1,13 +1,14 @@
 name: pages
 
-# The website (site/): the app's home page and privacy policy, which Google's sign-in screen
-# links to. The custom domain is set in the repository's Settings › Pages, not here.
+# The website (site/): the app's home page, its features and the privacy policy, which Google's
+# sign-in screen links to. The pictures are the README's, docs/screenshots/, copied in here.
+# The custom domain is set in the repository's Settings › Pages, not here.
 # Actions are pinned to a commit (its tag in a comment), as in build.yml.
 
 on:
   push:
     branches: [main]
-    paths: [site/**, .github/workflows/pages.yml]
+    paths: [site/**, docs/screenshots/**, .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:
@@ -27,6 +28,7 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: cp -r docs/screenshots site/screenshots
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: site

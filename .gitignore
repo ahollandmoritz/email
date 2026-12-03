@@ -4,3 +4,4 @@
 /app/src-tauri/gen/schemas
 .DS_Store
 /scripts/mac-signing.env
+/site/screenshots
