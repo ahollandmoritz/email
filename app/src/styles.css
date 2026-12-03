@@ -4204,6 +4204,15 @@ html.macos .app.rail-mode .search-bar {
   margin-top: 4px;
 }
 
+/* Settings in a window of its own: the dialog's two columns, filling it. */
+.settings-window {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  background: var(--bg-elev);
+  outline: none;
+}
 .modal.settings {
   width: min(880px, calc(100vw - 48px));
   max-width: none;
@@ -6004,6 +6013,9 @@ body.dragging-message * {
 }
 .st-input.ai-key {
   width: 300px;
+  /* gives way before Save would leave the page (a narrow Settings window) */
+  min-width: 120px;
+  flex: 0 1 auto;
 }
 .sel.ai-model {
   width: 300px;
@@ -7274,8 +7286,10 @@ body.dragging-message iframe {
    or typed in, so the rows read as a table that edits in place. */
 .sa-list {
   display: grid;
-  /* the signature columns are a fixed width, so adding an address moves nothing */
-  grid-template-columns: 48px minmax(150px, max-content) minmax(130px, 1fr) 104px 104px 24px;
+  /* the signature columns keep their width (adding an address moves nothing) unless the page is
+     too narrow for them; then they, the address and the name all give way (Settings' window can
+     be made narrow), and nothing scrolls sideways */
+  grid-template-columns: 48px minmax(100px, max-content) minmax(90px, 1fr) minmax(76px, 104px) minmax(76px, 104px) 24px;
   column-gap: 8px;
   align-items: center;
   margin-top: 6px;

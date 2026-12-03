@@ -1324,13 +1324,24 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
         let app = app.handle().clone();
         let main = window.clone();
         window.on_window_event(move |event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if cfg!(target_os = "macos") {
-                    api.prevent_close();
-                    let _ = main.hide();
-                } else if ask_before_closing(&app, false) {
-                    api.prevent_close();
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    if cfg!(target_os = "macos") {
+                        api.prevent_close();
+                        let _ = main.hide();
+                    } else if ask_before_closing(&app, false) {
+                        api.prevent_close();
+                    }
                 }
+                // Gone (closed, or `close_anyway`): Settings goes with it. A compose window keeps
+                // the app; Settings alone wouldn't make sense, and hidden (see `open_settings`)
+                // it would keep the app running with no window.
+                tauri::WindowEvent::Destroyed => {
+                    if let Some(s) = app.get_webview_window("settings") {
+                        let _ = s.destroy();
+                    }
+                }
+                _ => {}
             }
         });
     }
@@ -1691,10 +1702,91 @@ async fn open_compose(app: tauri::AppHandle, draft_id: i64) -> Res<()> {
     Ok(())
 }
 
+/// When Settings' window was asked for (`open_settings`): how long it takes to show is logged
+/// (`settings_shown`).
+static SETTINGS_ASKED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Open Settings in its own window (`settings`), at section `at` and the account `account_id`'s
+/// page; or, already made, show it and bring it forward (false: the app then tells it where to
+/// go). Closing it only hides it, so it opens at once from then on (made, it takes a moment:
+/// index.html draws its outline meanwhile); it goes when the main window does.
+#[tauri::command]
+async fn open_settings(app: tauri::AppHandle, at: Option<String>, account_id: Option<i64>) -> Res<bool> {
+    if let Some(w) = app.get_webview_window("settings") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        return Ok(false);
+    }
+    let asked = std::time::Instant::now();
+    *SETTINGS_ASKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(asked);
+    let opener = app.clone();
+    let nav_opener = app.clone();
+    let saved = window_state::load(&app, window_state::SETTINGS);
+    let requested = saved.as_ref().map(|s| (s.width, s.height)).unwrap_or((980.0, 680.0));
+    let start = serde_json::json!({ "at": at, "accountId": account_id });
+    let mut builder = WebviewWindowBuilder::new(&app, "settings", WebviewUrl::default())
+        .title("Settings")
+        .background_color(settings_background(&app))
+        .initialization_script(format!("window.__EMAIL_WINDOW = 'settings'; window.__SETTINGS_AT = {start};"))
+        .inner_size(requested.0, requested.1)
+        // Narrower and an account's address table no longer fits.
+        .min_inner_size(720.0, 420.0);
+    if let Some(state) = &saved {
+        builder = window_state::apply(&app, builder, state, window_state::SETTINGS);
+    }
+    let window = builder
+        .on_new_window(move |url, _features| {
+            let _ = opener.opener().open_url(url.as_str(), None::<&str>);
+            tauri::webview::NewWindowResponse::Deny
+        })
+        .on_navigation(move |url| {
+            if is_app_url(url) {
+                return true;
+            }
+            let _ = nav_opener.opener().open_url(url.as_str(), None::<&str>);
+            false
+        })
+        .on_page_load(move |_w, p| {
+            if matches!(p.event(), tauri::webview::PageLoadEvent::Finished) {
+                tracing::info!(ms = asked.elapsed().as_millis() as u64, "settings window: page loaded");
+            }
+        })
+        .build()
+        .map_err(|e| e.to_string())?;
+    tracing::info!(ms = asked.elapsed().as_millis() as u64, "settings window: made");
+    window_state::track(&window, saved, requested, window_state::SETTINGS);
+    {
+        let w = window.clone();
+        window.on_window_event(move |event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = w.hide();
+            }
+        });
+    }
+    Ok(true)
+}
+
+/// Settings' window has drawn itself: how long since it was asked for.
+#[tauri::command]
+fn settings_shown() {
+    if let Some(asked) = SETTINGS_ASKED.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        tracing::info!(ms = asked.elapsed().as_millis() as u64, "settings window: shown");
+    }
+}
+
 /// The composer's background (styles.css --bg-reader) in the main window's theme.
 fn compose_background(app: &tauri::AppHandle) -> tauri::window::Color {
     let dark = app.get_webview_window("main").and_then(|w| w.theme().ok()) == Some(tauri::Theme::Dark);
     if dark { tauri::window::Color(0x1f, 0x1f, 0x22, 255) } else { tauri::window::Color(255, 255, 255, 255) }
+}
+
+/// Settings' pane (styles.css --bg-elev) in the main window's theme: the window's colour before
+/// index.html's outline is drawn.
+fn settings_background(app: &tauri::AppHandle) -> tauri::window::Color {
+    let dark = app.get_webview_window("main").and_then(|w| w.theme().ok()) == Some(tauri::Theme::Dark);
+    if dark { tauri::window::Color(0x26, 0x26, 0x2a, 255) } else { tauri::window::Color(255, 255, 255, 255) }
 }
 
 #[tauri::command]
@@ -2017,6 +2109,8 @@ pub fn run() {
             open_draft,
             delete_draft,
             open_compose,
+            open_settings,
+            settings_shown,
             file_info,
             account_details,
             show_data_dir,

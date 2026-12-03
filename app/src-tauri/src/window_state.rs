@@ -32,6 +32,7 @@ pub struct Kind {
 }
 pub const MAIN: Kind = Kind { file: "window.json", position: true };
 pub const COMPOSE: Kind = Kind { file: "compose-window.json", position: false };
+pub const SETTINGS: Kind = Kind { file: "settings-window.json", position: false };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WindowState {

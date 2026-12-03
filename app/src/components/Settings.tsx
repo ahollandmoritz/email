@@ -27,7 +27,7 @@ import {
 } from '../lib/shortcuts';
 import { ChevronIcon, CloseIcon } from './Icons';
 import { api, errorMessage, events, type Account, type AccountDetails, type AccountStorage, type AttachmentCounts } from '../api';
-import { accountMark, accounts, notifyDetails, notifyInUse, notifyNewMail, reloadAccounts, setAddingAccount, setNotifyDetails, setNotifyInUse, setNotifyNewMail, folderById, selectedFolderId, accountName } from '../state';
+import { loadAccountsOnly, accountMark, accounts, notifyDetails, notifyInUse, notifyNewMail, reloadAccounts, setAddingAccount, setNotifyDetails, setNotifyInUse, setNotifyNewMail, folderById, selectedFolderId, accountName } from '../state';
 import { MARK_COLORS } from '../lib/accountMarks';
 import { AccountTools } from './AccountTools';
 import { askCompact, compacted, offerCompact, WORTH_COMPACTING } from './Compact';
@@ -39,6 +39,12 @@ import { autoUpdates, checkForUpdate, restartToUpdate, setAutoUpdates, updateSta
 import { AiSection } from './AiSettings';
 import { platform } from '../lib/platform';
 import { Modal } from './Modal';
+import { broadcast, endBoot, focusThisWindow, isSettingsWindow, onBroadcast, openSettingsWindow, type SettingsAt } from '../lib/windows';
+import { isTauri } from '../api';
+import { ToastHost } from './Toast';
+import { ConfirmHost } from './Actions';
+import { ContextMenuHost } from './ContextMenu';
+import { CompactHost } from './Compact';
 
 // Settings: sections on the left, the chosen one on the right (each with its own heading,
 // scrolling and buttons). Fixed size, so switching sections never moves the dialog.
@@ -74,8 +80,17 @@ export function showAccountPage(accountId: number): void {
   setAccountTab('identity');
 }
 
+/** Settings in a window of its own (the desktop app, on this branch: the proof of concept);
+ *  the browser preview, which the tests drive, keeps the dialog. */
+const inWindow = isTauri;
+
 /** Open Settings (at `at`, else where it was last). */
 export function openSettings(at?: SettingsSection): void {
+  if (inWindow && !isSettingsWindow) {
+    const accountId = folderById(selectedFolderId())?.accountId ?? (accounts()?.length === 1 ? accounts()![0]!.id : null);
+    void openSettingsWindow({ at: at ?? null, accountId }).catch((e) => console.warn('open_settings', e));
+    return;
+  }
   if (at) setSection(at);
   if (open()) return;
   returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -1423,40 +1438,58 @@ function TroubleshootingSection() {
 
 // ------------------------------------------------------------- the dialog
 
+/** Esc inside Settings: what's open in it closes first. False: leave the key to what has the
+ *  focus; true: taken; null: nothing open (the dialog closes, a window stays). */
+function escapeInside(e: KeyboardEvent): boolean | null {
+  // A shortcut being recorded takes the key (`SettingsBody`).
+  if (recording()) return false;
+  // And a form that Esc empties first (an address being added), while something's typed.
+  const esc = e.target instanceof Element ? e.target.closest('[data-esc-empties]') : null;
+  if (esc && [...esc.querySelectorAll('input')].some((i) => i.value)) return false;
+  if (presetMenu()) setPresetMenu(false);
+  // The shortcuts' search empties first.
+  else if (section() === 'keyboard' && keySearch()) setKeySearch('');
+  else return null;
+  return true;
+}
+
+/** Settings as a dialog over the mail. */
 function Panel() {
   let card!: HTMLDivElement;
+  // Esc, while Settings is the dialog on top: closes it, or what's open in it first.
+  const onEscape = (e: KeyboardEvent): boolean => {
+    const r = escapeInside(e);
+    if (r !== null) return r;
+    close();
+    return true;
+  };
+  return (
+    <Modal label="Settings" class="settings" ref={(el) => (card = el)} onClose={close} onEscape={onEscape} focusCard>
+      <SettingsBody focus={() => card.focus({ preventScroll: true })} onClose={close} />
+    </Modal>
+  );
+}
+
+/** Settings' sections and pages: in the dialog (`onClose`), or filling a window of its own. */
+function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
   onMount(() => {
     // (Not closed when the window loses focus: a file dialog — a picture for a marker or a
     // signature — takes it, and Settings must be there when it's chosen.)
     // Capture on the window: while a shortcut is being recorded the key is the shortcut (and
-    // reaches nothing else, even with focus fallen out of the dialog). Other keys go where
+    // reaches nothing else, even with focus fallen out of Settings). Other keys go where
     // they're typed (the password field…).
     const onKey = (e: KeyboardEvent) => {
-      if (recordKeyPress(e, () => card.focus({ preventScroll: true }))) e.stopImmediatePropagation();
+      if (recordKeyPress(e, props.focus)) e.stopImmediatePropagation();
     };
     window.addEventListener('keydown', onKey, true);
     onCleanup(() => window.removeEventListener('keydown', onKey, true));
   });
 
-  // Esc, while Settings is the dialog on top: closes it, or what's open in it first.
-  function onEscape(e: KeyboardEvent): boolean {
-    // A shortcut being recorded takes the key (above).
-    if (recording()) return false;
-    // And a form that Esc empties first (an address being added), while something's typed.
-    const esc = e.target instanceof Element ? e.target.closest('[data-esc-empties]') : null;
-    if (esc && [...esc.querySelectorAll('input')].some((i) => i.value)) return false;
-    if (presetMenu()) setPresetMenu(false);
-    // The shortcuts' search empties first.
-    else if (section() === 'keyboard' && keySearch()) setKeySearch('');
-    else close();
-    return true;
-  }
-
   // The account whose page is shown (one since removed: the list again).
   const accountShown = () => (accounts() ?? []).find((a) => a.id === accountPage());
   const title = () => SECTIONS.find((s) => s.id === section())?.title ?? '';
   return (
-    <Modal label="Settings" class="settings" ref={(el) => (card = el)} onClose={close} onEscape={onEscape} focusCard>
+    <>
       <nav class="st-nav" aria-label="Settings sections">
         <h2>Settings</h2>
         <For each={SECTIONS}>
@@ -1525,16 +1558,23 @@ function Panel() {
               <button
                 class="btn secondary"
                 onClick={() => {
-                  close();
-                  setAddingAccount(true);
+                  // Adding an account happens over the mail: from a window of its own, there.
+                  if (props.onClose) {
+                    props.onClose();
+                    setAddingAccount(true);
+                  } else broadcast('add-account', {});
                 }}
               >
                 + Add account
               </button>
             </Show>
-            <button class="icon-btn" onClick={close} aria-label="Close">
-              <CloseIcon />
-            </button>
+            <Show when={props.onClose}>
+              {(onClose) => (
+                <button class="icon-btn" onClick={onClose()} aria-label="Close">
+                  <CloseIcon />
+                </button>
+              )}
+            </Show>
           </div>
         </header>
         <Switch>
@@ -1564,7 +1604,56 @@ function Panel() {
           </Match>
         </Switch>
       </div>
-    </Modal>
+    </>
+  );
+}
+
+// The main window adds an account when Settings' window asks (it's done over the mail).
+if (!isSettingsWindow) {
+  onBroadcast('add-account', () => {
+    focusThisWindow();
+    setAddingAccount(true);
+  });
+}
+
+/** Show `to` (Settings' window: as it opens, and when it's asked for again). */
+function showAt(to: SettingsAt) {
+  if (to.at && SECTIONS.some((x) => x.id === to.at)) setSection(to.at as SettingsSection);
+  setAccountPage(to.accountId);
+}
+
+/** The whole page of Settings' window. */
+export function SettingsWindow() {
+  let root!: HTMLDivElement;
+  const first = (window as unknown as { __SETTINGS_AT?: SettingsAt }).__SETTINGS_AT;
+  const q = new URLSearchParams(location.search);
+  showAt(first ?? { at: q.get('at'), accountId: q.has('account') ? Number(q.get('account')) : null });
+  onBroadcast('settings-show', showAt);
+  onMount(() => {
+    // The outline index.html drew goes once the accounts are listed (under Accounts: the nav
+    // items after them would move down as they came).
+    void loadAccountsOnly()
+      .catch((e) => console.warn('accounts', e))
+      .then(() => {
+        endBoot();
+        requestAnimationFrame(() => void api.settingsShown().catch(() => {}));
+      });
+    // Esc closes what's open in it; the window itself stays (it closes as windows do).
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || document.querySelector('.modal-backdrop')) return;
+      if (escapeInside(e)) e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    onCleanup(() => window.removeEventListener('keydown', onKey));
+  });
+  return (
+    <div class="settings settings-window" ref={root} tabIndex={-1}>
+      <SettingsBody focus={() => root.focus({ preventScroll: true })} />
+      <ToastHost />
+      <ConfirmHost />
+      <ContextMenuHost />
+      <CompactHost />
+    </div>
   );
 }
 

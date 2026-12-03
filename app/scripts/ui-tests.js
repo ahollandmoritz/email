@@ -1957,6 +1957,37 @@ describe('settings in every window', () => {
       await close();
     }
   });
+
+  test('Settings in a window of its own: its outline goes once it is drawn; an account removed there goes from the main window, its open folder too', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      const names = () => page.locator('.sidebar .account-name').allTextContents();
+      const before = await names();
+      // The folder open is the first account's: remove that one, from Settings' window.
+      const who = before[0];
+      assert.equal(await page.locator('.sidebar .folder.selected').count(), 1);
+      const win = await context.newPage();
+      const winErrors = [];
+      win.on('pageerror', (e) => winErrors.push(e.message));
+      await win.goto(base + '?demo&settings');
+      await win.locator('.settings-window .st-nav').waitFor();
+      await win.waitForFunction(() => !document.getElementById('boot') && !document.documentElement.classList.contains('booting-settings'));
+      assert.equal(Math.round((await win.locator('.st-nav').boundingBox()).width), 210, 'as wide as the outline drew it');
+      await win.locator('.st-nav-acct', { hasText: who }).click();
+      await win.locator('.st-acct').getByRole('button', { name: 'Remove account…' }).click();
+      await win.locator('.acct-dialog').getByRole('button', { name: 'Remove account' }).click();
+      await win.waitForSelector('.acct-dialog', { state: 'detached', timeout: 8000 });
+      await page.waitForFunction((w) => ![...document.querySelectorAll('.sidebar .account-name')].some((e) => e.textContent === w), who, { timeout: 4000 });
+      assert.deepEqual(await names(), before.filter((n) => n !== who));
+      // Another account's folder opened in its place.
+      await page.locator('.sidebar .folder.selected').waitFor({ timeout: 3000 });
+      await page.locator('.folder-layer .row').first().waitFor({ timeout: 3000 });
+      assert.deepEqual(errors, []);
+      assert.deepEqual(winErrors, []);
+    } finally {
+      await close();
+    }
+  });
 });
 
 describe('mac title band', () => {

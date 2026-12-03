@@ -296,6 +296,10 @@ export const api = {
   draftAttachmentFiles: (messageId: number): Promise<string[]> => call('draft_attachment_files', { messageId }),
   /** Open (or focus) the compose window of draft `draftId` (at the last compose window's size). */
   openCompose: (draftId: number): Promise<void> => call('open_compose', { draftId }),
+  /** Open Settings' window at `at` (a section) and `accountId`'s page; false: it was open, only brought forward. */
+  openSettings: (at: string | null, accountId: number | null): Promise<boolean> => call('open_settings', { at, accountId }),
+  /** Settings' window has drawn itself: the core logs how long it took (the proof of concept). */
+  settingsShown: (): Promise<void> => call('settings_shown', {}),
   /** Prefill a reply / reply-all / forward of a message (downloads it first if needed). */
   replyContext: (id: number, mode: ReplyMode): Promise<ReplyContext> => call('reply_context', { id, mode }),
   /** Take back a queued (or failed) message: its draft, to reopen the composer. */

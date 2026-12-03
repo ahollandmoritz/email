@@ -2,7 +2,7 @@
 import { render } from 'solid-js/web';
 import './lib/platform';
 import './lib/theme';
-import { isComposeWindow } from './lib/windows';
+import { isComposeWindow, isSettingsWindow } from './lib/windows';
 import './styles.css';
 
 const root = document.getElementById('root');
@@ -11,6 +11,8 @@ if (!root) throw new Error('#root missing');
 // composer's editor is loaded on demand, so the main window starts without it.
 if (isComposeWindow) {
   void import('./components/ComposeWindow').then(({ ComposeWindow }) => render(() => <ComposeWindow />, root));
+} else if (isSettingsWindow) {
+  void import('./components/Settings').then(({ SettingsWindow }) => render(() => <SettingsWindow />, root));
 } else {
   void import('./App').then(({ App }) => render(() => <App />, root));
 }

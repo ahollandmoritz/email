@@ -1722,6 +1722,13 @@ export function createMockBackend(): Backend {
   const handlers: { [K in CommandName]: (args: CommandMap[K]['args']) => Promise<CommandMap[K]['ret']> } = {
     async list_accounts() {
       await latency();
+      // Removed in another page (Settings' window): gone here too.
+      const removed = JSON.parse(localStorage.getItem('mock.removedAccounts') ?? '[]') as number[];
+      for (const id of removed) {
+        const i = accounts.findIndex((a) => a.id === id);
+        if (i >= 0) accounts.splice(i, 1);
+        for (const f of [...folders.values()]) if (f.accountId === id) folders.delete(f.id);
+      }
       return accounts.map((a) => ({ ...a }));
     },
     async add_account(a: AddAccountArgs) {
@@ -2914,6 +2921,9 @@ export function createMockBackend(): Backend {
       const i = accounts.findIndex((a) => a.id === accountId);
       if (i >= 0) accounts.splice(i, 1);
       for (const f of [...folders.values()]) if (f.accountId === accountId) folders.delete(f.id);
+      // In localStorage, like the signatures: another page (Settings' window) sees it gone.
+      const removed = JSON.parse(localStorage.getItem('mock.removedAccounts') ?? '[]') as number[];
+      localStorage.setItem('mock.removedAccounts', JSON.stringify([...removed, accountId]));
       emit('folders-changed', { accountId });
     },
     async forget_address({ addr }) {
@@ -3009,6 +3019,10 @@ export function createMockBackend(): Backend {
       await sleep(3);
       return paths.map((p) => ({ path: p, name: p.split('/').pop() ?? p, size: 1000 + p.length * 37_000 }));
     },
+    async open_settings() {
+      return true;
+    },
+    async settings_shown() {},
     async open_compose() {
       // The preview opens compose popups itself (lib/windows.ts).
     },

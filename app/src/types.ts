@@ -840,6 +840,8 @@ export interface CommandMap {
   open_draft: { args: { id: number }; ret: unknown };
   delete_draft: { args: { id: number }; ret: void };
   open_compose: { args: { draftId: number }; ret: void };
+  open_settings: { args: { at: string | null; accountId: number | null }; ret: boolean };
+  settings_shown: { args: Record<string, never>; ret: void };
   file_info: { args: { paths: string[] }; ret: FileInfo[] };
   suggest_addresses: { args: { query: string; limit: number | null }; ret: Addr[] };
   account_details: { args: undefined; ret: AccountDetails[] };

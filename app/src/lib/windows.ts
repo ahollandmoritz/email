@@ -9,28 +9,58 @@ import { api, isTauri, type FileInfo } from '../api';
 // browser preview a compose window is a popup page (?compose=<id>), and windows talk over a
 // BroadcastChannel instead of Tauri events.
 
-/** This page's window label: "main" or "compose-<draft id>". */
+/** This page's window label: "main", "compose-<draft id>" or "settings". */
 export const windowLabel: string = isTauri
   ? getCurrentWindow().label
   : (() => {
-      const id = new URLSearchParams(location.search).get('compose');
-      return id ? `compose-${id}` : 'main';
+      const q = new URLSearchParams(location.search);
+      const id = q.get('compose');
+      return id ? `compose-${id}` : q.has('settings') ? 'settings' : 'main';
     })();
 
 /** The draft this window edits (compose windows only). */
 export const composeDraftId: number | null = windowLabel.startsWith('compose-') ? Number(windowLabel.slice(8)) : null;
 export const isComposeWindow = composeDraftId != null;
 
-/** The compose outline index.html shows while the app loads: gone (the composer is drawn). */
+export const isSettingsWindow = windowLabel === 'settings';
+
+/** Where Settings opens: a section (null: where it was) and the account whose page is shown. */
+export interface SettingsAt {
+  at: string | null;
+  accountId: number | null;
+}
+
+/** Open Settings in its window, at `to` (or bring it forward and show `to` there). */
+export async function openSettingsWindow(to: SettingsAt): Promise<void> {
+  if (isTauri) {
+    const made = await api.openSettings(to.at, to.accountId);
+    if (!made) broadcast('settings-show', to);
+    return;
+  }
+  const q = new URLSearchParams({ settings: '' });
+  if (to.at) q.set('at', to.at);
+  if (to.accountId != null) q.set('account', String(to.accountId));
+  const w = window.open(`${location.pathname}?${q}`, 'settings', 'width=980,height=680');
+  w?.focus();
+}
+
+/** The outline index.html shows while the app loads (a compose window's, Settings'): gone
+ *  (the window is drawn). */
 export function endBoot(): void {
   document.getElementById('boot')?.remove();
-  document.documentElement.classList.remove('booting-compose');
+  document.documentElement.classList.remove('booting-compose', 'booting-settings');
 }
 
 /** Open draft `id` in its compose window (or bring that window forward). */
 export async function openComposeWindow(id: number): Promise<void> {
   if (isTauri) return api.openCompose(id);
   window.open(`${location.pathname}?compose=${id}`, `compose-${id}`, 'width=760,height=720');
+}
+
+/** Bring this window forward (the main window, asked by Settings' to add an account). */
+export function focusThisWindow(): void {
+  if (isTauri) void getCurrentWindow().setFocus().catch(() => {});
+  else window.focus();
 }
 
 export async function closeThisWindow(): Promise<void> {
@@ -63,6 +93,10 @@ export interface WindowEvents {
   changed: { what: import('./settings').Shared };
   /** a choice the core keeps changed (lib/settings.ts `coreSetting`): windows ask it again */
   'setting-changed': { name: string };
+  /** Settings' window, already open: show this */
+  'settings-show': SettingsAt;
+  /** Settings' window asks the main window to add an account (over the mail) */
+  'add-account': Record<string, never>;
 }
 
 const channel = !isTauri && typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('email-windows') : null;

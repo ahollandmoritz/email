@@ -529,11 +529,26 @@ export async function reloadAccounts(tell = true): Promise<Account[]> {
   if (tell) tellChanged('accounts');
   return list;
 }
-// Changed in another window: a compose window only needs the accounts (for From).
-onChanged('accounts', () => void (isComposeWindow ? loadAccountsOnly() : reloadAccounts(false)).catch(() => {}));
+// Changed in another window: a compose window only needs the accounts (for From). One removed
+// there (in Settings' window) goes here as it does where it's removed.
+onChanged('accounts', () => {
+  if (isComposeWindow) return void loadAccountsOnly().catch(() => {});
+  void (async () => {
+    const now = new Set((await api.listAccounts()).map((a) => a.id));
+    for (const id of Object.keys(foldersByAccount).map(Number)) if (!now.has(id)) forgetAccount(id);
+    await reloadAccounts(false);
+  })().catch(() => {});
+});
 
 /** After remove_account: its folders go, and if one was open, another account's Inbox opens. */
 export async function onAccountRemoved(id: number): Promise<void> {
+  forgetAccount(id);
+  await reloadAccounts();
+}
+
+/** An account removed: its folders and sync state go; one of its folders open, it's closed
+ *  (`reloadAccounts` then opens another account's Inbox). */
+function forgetAccount(id: number): void {
   batch(() => {
     const open = folderById(selectedFolderId())?.accountId === id;
     setFoldersByAccount(produce((all) => void delete all[id]));
@@ -544,7 +559,6 @@ export async function onAccountRemoved(id: number): Promise<void> {
       selectThread(null);
     }
   });
-  await reloadAccounts();
 }
 
 /** After add_account succeeds: refresh and jump to the new account's inbox. */
