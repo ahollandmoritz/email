@@ -138,7 +138,7 @@ value or the account's address ("keychain: secret saved", "secret moved in from 
 ## Microsoft Graph (tags and snooze on Exchange)
 
 Exchange keeps no custom IMAP keywords, so a Microsoft account the user allows it for
-(Settings › Accounts › Tags & snooze; `accounts.graph`) keeps them through Microsoft Graph
+(Settings › Accounts › Services › Tags & snooze; `accounts.graph`) keeps them through Microsoft Graph
 (`crates/mail-core/src/graph.rs`): tags as Outlook categories by name (the account's category
 list gets new ones in the nearest Outlook colour), the app's markers (`$snooze-…`, `$woke-…`) in
 an extended property of the app's own. Changes go out through the outbox (`ServerOp::Graph`,
@@ -151,6 +151,12 @@ scopes; Graph then keeps a refresh token of its own (keychain entry `<address>#g
 the second refused. A refused Graph renewal is retried after an hour (mail's stay refused until
 a new sign-in). `mailsync graph-probe <email>` checks it,
 read-only.
+
+It's set on each computer, and nothing on one tells another, so it's offered
+(`components/GraphOffer.tsx`): right after a Microsoft account is added, once on each
+computer a few seconds after start for one without it (answered once: `graph.offered` in
+localStorage), and whenever tags or snooze are used on one (the buttons stay on for it). Shared
+mailboxes aren't offered it: theirs would be their account's.
 
 ## Test against real servers
 

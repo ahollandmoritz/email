@@ -9,6 +9,7 @@ import { SnoozeMenu } from './Snooze';
 import { showToast } from './Toast';
 import { clearHeaderHandler, runAction, setHeaderHandler, type BarCommand } from '../lib/actions';
 import { foldersByAccount, folderById, keywordsOk } from '../state';
+import { graphMissing, offerGraph } from './GraphOffer';
 import { ArchiveIcon, ClockIcon, DeleteForeverIcon, ForwardIcon, InboxIcon, JunkIcon, MoreIcon, MoveIcon, ReadIcon, ReplyAllIcon, ReplyIcon, RoleIcon, StarFilledIcon, StarIcon, TagIcon, TrashIcon, UnreadIcon } from './Icons';
 import { startReply } from '../lib/compose';
 
@@ -382,15 +383,26 @@ function useActions(t: () => ActionTarget | null) {
     const x = t();
     return !!x && foldersOf(x).every((f) => keywordsOk(f));
   };
-  const noKeywords = () => showToast({ kind: 'error', text: NO_KEYWORDS });
+  /** A Microsoft account without Graph on this computer: tags and snooze offer to turn it on. */
+  const missingGraph = () => {
+    const x = t();
+    return x && !canKeywords() ? graphMissing(foldersOf(x)) : undefined;
+  };
+  /** Tags and snooze can be used, or offered (turned on, then used). */
+  const keywordsReachable = () => canKeywords() || !!missingGraph();
+  const noKeywords = () => {
+    const a = missingGraph();
+    if (a) offerGraph(a, 'needed');
+    else showToast({ kind: 'error', text: NO_KEYWORDS });
+  };
   /** Snooze brings mail back to the Inbox; deleted or spam isn't (and isn't woken: see the
    *  core's `snoozed_due`), so it isn't offered for any of it. */
   const deletedOrSpam = () => {
     const x = t();
     return !!x && foldersOf(x).some((f) => ['trash', 'junk'].includes(folderById(f)?.role ?? ''));
   };
-  const canSnooze = () => canKeywords() && !deletedOrSpam();
-  const snoozeOff = () => (!canKeywords() ? NO_KEYWORDS : NO_SNOOZE_DELETED);
+  const canSnooze = () => keywordsReachable() && !deletedOrSpam();
+  const snoozeOff = () => (deletedOrSpam() ? NO_SNOOZE_DELETED : NO_KEYWORDS);
   const [picker, setPicker] = createSignal<HTMLElement | null>(null);
   const [snoozeMenu, setSnoozeMenu] = createSignal<HTMLElement | null>(null);
 
@@ -440,7 +452,8 @@ function useActions(t: () => ActionTarget | null) {
         if (!canKeywords()) return noKeywords();
         return clearTags();
       case 'snooze':
-        if (!canSnooze()) return showToast({ kind: 'error', text: snoozeOff() });
+        if (deletedOrSpam()) return showToast({ kind: 'error', text: NO_SNOOZE_DELETED });
+        if (!canKeywords()) return noKeywords();
         if (anchor) setSnoozeMenu(snoozeMenu() ? null : anchor);
         return;
       case 'reply':
@@ -539,10 +552,11 @@ function useActions(t: () => ActionTarget | null) {
       />
     );
   };
-  return { command, inTrash, inSpam, canKeywords, canSnooze, snoozeOff, pickerEl, tagMenuEl, snoozeMenuEl, toggleTag };
+  return { command, inTrash, inSpam, canKeywords, keywordsReachable, missingGraph, canSnooze, snoozeOff, pickerEl, tagMenuEl, snoozeMenuEl, toggleTag };
 }
 
 const NO_KEYWORDS = "This account's mail server doesn't keep tags or snooze times. For a Microsoft account, turn them on in Settings › Accounts.";
+const GRAPH_OFF = 'not on for this account on this computer (turn it on…)';
 const NO_SNOOZE_DELETED = 'Deleted mail and spam can’t be snoozed: move it back first.';
 
 function Btn(props: {
@@ -648,9 +662,16 @@ export function HeaderActions(props: { target: ActionTarget | null }) {
           <StarFilledIcon class="icon starred" />
         </Show>
       </Btn>
-      {/* Off (not hidden) where the server can't keep the time, and for deleted mail or spam. */}
+      {/* Off (not hidden) where the server can't keep the time, and for deleted mail or spam; a
+          Microsoft account that could keep it offers to (GraphOffer). */}
       <Btn
-        label={!x() || a.canSnooze() ? 'Snooze: remind me later…' : `Snooze: ${a.snoozeOff()}`}
+        label={
+          !x() || (a.canSnooze() && a.canKeywords())
+            ? 'Snooze: remind me later…'
+            : a.canSnooze()
+              ? `Snooze: ${GRAPH_OFF}`
+              : `Snooze: ${a.snoozeOff()}`
+        }
         key={!x() || a.canSnooze() ? hint('snooze') : undefined}
         disabled={!!x() && !a.canSnooze()}
         ref={(e) => (snoozeBtn = e)}
@@ -659,9 +680,9 @@ export function HeaderActions(props: { target: ActionTarget | null }) {
         <ClockIcon />
       </Btn>
       <Btn
-        label={a.canKeywords() ? 'Tag' : `Tags: ${NO_KEYWORDS}`}
-        key={a.canKeywords() ? `${hint('tag-n')}, ${hint('tag-clear')}` : undefined}
-        disabled={!!x() && !a.canKeywords()}
+        label={a.canKeywords() ? 'Tag' : a.keywordsReachable() ? `Tags: ${GRAPH_OFF}` : `Tags: ${NO_KEYWORDS}`}
+        key={a.keywordsReachable() ? `${hint('tag-n')}, ${hint('tag-clear')}` : undefined}
+        disabled={!!x() && !a.keywordsReachable()}
         ref={(e) => (tagBtn = e)}
         onClick={(el) => void a.command('tag-menu', el)}
       >
@@ -701,7 +722,7 @@ export function CardActions(props: { target: ActionTarget }) {
             anchor={anchor()}
             target={props.target}
             inSpam={a.inSpam()}
-            canKeywords={a.canKeywords()}
+            canKeywords={a.keywordsReachable()}
             canSnooze={a.canSnooze()}
             onClose={(refocus) => {
               setMenu(null);

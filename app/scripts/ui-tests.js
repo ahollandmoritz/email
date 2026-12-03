@@ -1976,7 +1976,12 @@ describe('themes', () => {
 
 describe('shared mailboxes', () => {
   test("listed on the account's Identity tab and folded under it in Settings (its entry as wide as the others); one added opens its page; removing the account takes them too", async () => {
-    const { page, errors, close } = await open({ threaded: false, query: '&shared' });
+    // (Tags and snooze already offered for john@example.net: see GraphOffer's tests.)
+    const { page, errors, close } = await open({
+      threaded: false,
+      query: '&shared',
+      init: () => localStorage.setItem('graph.offered', JSON.stringify(['john@example.net'])),
+    });
     try {
       await page.keyboard.press('ControlOrMeta+,');
       const nav = (who) => page.locator('.st-nav-acct', { hasText: who });
@@ -2340,16 +2345,48 @@ describe('accounts', () => {
       await page.fill('input[placeholder="you@example.com"]', 'jane@outlook.com');
       await page.getByRole('button', { name: 'Continue with Microsoft' }).click();
       await page.waitForSelector('.sidebar .account-name:has-text("jane@outlook.com")', { timeout: 15000 });
+      // Added: offered at once (a sign-in of its own); Not now.
+      const offer = page.locator('.graph-offer');
+      await offer.getByText('Keep tags and snooze for jane@outlook.com?').waitFor({ timeout: 15000 });
+      await offer.getByRole('button', { name: 'Not now' }).click();
+      await offer.waitFor({ state: 'detached' });
       await page.waitForSelector('.folder-layer .row', { timeout: 15000 });
       await page.locator('.folder-layer .row').first().click();
+      // Tags and snooze then offer it again, rather than refuse.
       const tag = page.locator('.reader .act-btn[aria-label^="Tag"]').first();
-      assert.match(await tag.getAttribute('aria-label'), /doesn't keep tags/);
+      assert.match(await tag.getAttribute('aria-label'), /not on for this account on this computer/);
+      assert.equal(await tag.isDisabled(), false);
+      await page.locator('.reader .act-btn[aria-label^="Snooze"]').first().click();
+      await offer.getByText('Tags and snooze aren’t on for this account on this computer.').waitFor();
+      await offer.getByRole('button', { name: 'Turn on…' }).click();
+      await offer.waitFor({ state: 'detached' });
+      await page.locator('.toast', { hasText: 'Tags and snooze are on for jane@outlook.com' }).waitFor();
+      await page.waitForFunction(() => document.querySelector('.reader .act-btn[aria-label^="Tag"]')?.getAttribute('aria-label') === 'Tag');
+      // Settings says so (and turns it off and on there too).
       await page.keyboard.press('Control+,');
       const acct = await accountCard(page, 'jane@outlook.com', 'Services');
-      await acct.getByRole('button', { name: 'Turn on…' }).click();
       await acct.getByText('On, as Outlook categories').waitFor();
       await page.keyboard.press('Escape');
-      await page.waitForFunction(() => document.querySelector('.reader .act-btn[aria-label^="Tag"]')?.getAttribute('aria-label') === 'Tag');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a Microsoft account without tags and snooze on this computer is offered them once', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&shared' });
+    try {
+      // A while after start: john@example.net (Microsoft), not team@ (shared: it's john's).
+      const offer = page.locator('.graph-offer');
+      await offer.getByText('Keep tags and snooze for john@example.net?').waitFor({ timeout: 10000 });
+      await offer.getByText(/any set on another computer don’t show here/).waitFor();
+      await offer.getByRole('button', { name: 'Not now' }).click();
+      await offer.waitFor({ state: 'detached' });
+      // Once: not again after a restart.
+      await page.reload();
+      await page.waitForSelector('.folder-layer .row');
+      await page.waitForTimeout(4500);
+      assert.equal(await offer.count(), 0, 'not offered again');
       assert.deepEqual(errors, []);
     } finally {
       await close();
