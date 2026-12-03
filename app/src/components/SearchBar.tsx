@@ -27,7 +27,7 @@ function focusList(selectFirst: boolean) {
   }
 }
 
-/** Focus the quick-search field (shortcut `/`, ⌘F, macOS menu "Find"). */
+/** Focus the quick-search field (shortcut `/`, macOS menu "Search", ⌘F with no message open). */
 export function focusSearch() {
   const el = document.querySelector<HTMLInputElement>('.search-field input');
   el?.focus();

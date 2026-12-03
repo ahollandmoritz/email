@@ -1301,6 +1301,74 @@ describe('search', () => {
     }
   });
 
+  test('Ctrl/⌘+F finds text in the open message: counted, stepped through, cleared on Esc', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const found = () =>
+        page.evaluate(() => {
+          const frames = [...document.querySelectorAll('.reader iframe')];
+          const marks = frames.flatMap((f) => [...(f.contentDocument?.querySelectorAll('mark.find-hit') ?? [])]);
+          return {
+            marks: marks.map((m) => m.textContent.toLowerCase()),
+            current: marks.findIndex((m) => m.style.background.includes('255, 150, 50')),
+            painted: CSS.highlights?.get('find-hit')?.size ?? 0,
+            currentPainted: CSS.highlights?.get('find-current')?.size ?? 0,
+            frame: frames.length > 0,
+          };
+        });
+      const count = () => page.locator('.find-count').textContent();
+      // An HTML message and a plain one, both with the word in them.
+      await page.fill('.search-field input', 'body:launch');
+      await page.waitForSelector('.search-layer .row');
+      const seen = new Set();
+      const rows = page.locator('.search-layer .row');
+      for (let k = 0; k < Math.min(20, await rows.count()) && seen.size < 2; k++) {
+        await rows.nth(k).click();
+        await page.waitForFunction(() => document.querySelector('.reader iframe, .reader .plain'));
+        await page.waitForTimeout(400);
+        const kind = (await page.locator('.reader iframe').count()) ? 'html' : 'plain';
+        if (seen.has(kind)) continue;
+        seen.add(kind);
+        await page.keyboard.press('ControlOrMeta+f');
+        await page.waitForFunction(() => document.activeElement === document.querySelector('.find-bar input'));
+        await page.keyboard.type('LAUNCH');
+        await page.waitForFunction(() => /^1 of \d+$/.test(document.querySelector('.find-count')?.textContent ?? ''));
+        const total = Number((await count()).split(' of ')[1]);
+        const on = await found();
+        if (kind === 'html') {
+          assert.equal(on.marks.length, total, `${kind}: one mark a match: ${JSON.stringify(on)}`);
+          assert.ok(on.marks.every((w) => w === 'launch'), `only the word, any case: ${on.marks}`);
+          assert.equal(on.current, 0, 'the first one is the current one');
+        } else {
+          assert.equal(on.painted, total, `${kind}: painted: ${JSON.stringify(on)}`);
+          assert.equal(on.currentPainted, 1, 'the current one painted over');
+        }
+        // Enter: the next (round to the first after the last); Shift+Enter: back.
+        await page.keyboard.press('Enter');
+        assert.equal(await count(), `${total > 1 ? 2 : 1} of ${total}`);
+        if (kind === 'html') assert.equal((await found()).current, total > 1 ? 1 : 0);
+        await page.keyboard.press('Shift+Enter');
+        assert.equal(await count(), `1 of ${total}`);
+        // Nothing found.
+        await page.keyboard.type('zzqq');
+        await page.waitForFunction(() => document.querySelector('.find-count')?.textContent === 'None');
+        // Esc: the bar and its marks are gone.
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('.find-bar', { state: 'detached' });
+        const off = await found();
+        assert.equal(off.marks.length + off.painted + off.currentPainted, 0, `cleared: ${JSON.stringify(off)}`);
+        // Opened again: the text is kept, and looked for anew.
+        await page.keyboard.press('ControlOrMeta+f');
+        await page.waitForFunction(() => document.querySelector('.find-count')?.textContent === 'None');
+        await page.keyboard.press('Escape');
+      }
+      assert.equal(seen.size, 2, `both kinds among the results: ${[...seen]}`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test("the search's words are marked in the open message's text until the search is cleared", async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {

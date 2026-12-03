@@ -34,6 +34,8 @@ import {
   checkNow,
 } from './state';
 import { focusSearch, SearchBar } from './components/SearchBar';
+import { FindBar } from './components/FindBar';
+import { bodyShown, findOpen, openFind } from './lib/findInMessage';
 import { Rail } from './components/Rail';
 import { Flyout } from './components/Flyout';
 import { FolderSwitcherHost, openFolderSwitcher } from './components/FolderSwitcher';
@@ -97,6 +99,13 @@ export function App() {
       if (ready && e.altKey && (platform === 'macos' ? e.metaKey : e.ctrlKey) && e.code === 'KeyU') {
         e.preventDefault();
         openSource(readerMessageId() ?? selectedMessageId() ?? selectedThread()?.latestMessageId);
+        return;
+      }
+      // Ctrl/⌘+F: find in the open message, from anywhere; the search field when none is open.
+      if (ready && (platform === 'macos' ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        if (mainView() === 'mail' && !multiPicked() && bodyShown()) openFind();
+        else focusSearch();
         return;
       }
       // Checking for mail works from a text field too, when its key isn't one that types (F5).
@@ -373,6 +382,9 @@ export function App() {
               }
             >
               <MultiPane search={searchActive() ? { folderId: searchSpec()?.folderId ?? null } : undefined} />
+            </Show>
+            <Show when={findOpen() && !multiPicked()}>
+              <FindBar />
             </Show>
             <AttachmentToast />
           </div>

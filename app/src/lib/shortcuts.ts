@@ -106,6 +106,7 @@ export const COMMANDS: CommandSection[] = [
       c('search', 'Focus search'),
       c('search-help', 'Search help (in an empty search field)', ['?']),
       c('search-clear', 'Clear search', ['Escape']),
+      c('find', 'Find in the message (Enter / Shift+Enter: next / previous)', ['Mod+F']),
     ],
   },
   {
