@@ -1,6 +1,6 @@
 import { batch, createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, untrack } from 'solid-js';
 import { favoriteFolders, favoriteIndex, moveFavorite, pinFavorites } from '../lib/favorites';
-import { folderMenu } from './ContextMenu';
+import { accountMenu, folderMenu } from './ContextMenu';
 import { hint } from '../lib/shortcuts';
 import { createStore } from 'solid-js/store';
 import { api, errorMessage, type Account, type Folder, type FolderRole, type SyncStatus } from '../api';
@@ -57,6 +57,12 @@ export function toggleAccount(id: number) {
 export const isAccountCollapsed = (id: number) => !!ui.collapsedAccounts[id];
 function isExpanded(n: TreeNode) {
   return ui.expanded[n.key] ?? n.depth === 0;
+}
+/** Unfold the account and the folders above `f`, so it shows (a folder just made). */
+export function revealFolder(f: Folder) {
+  if (ui.collapsedAccounts[f.accountId]) toggleAccount(f.accountId);
+  for (let i = 1; i < f.path.length; i++) setUi('expanded', `${f.accountId}/${f.path.slice(0, i).join('\u0001')}`, true);
+  savePref('ui.expanded', ui.expanded);
 }
 function toggleNode(n: TreeNode) {
   setUi('expanded', n.key, !isExpanded(n));
@@ -174,7 +180,7 @@ function ProgressTrack(props: { active: boolean; pct: number | null }) {
 }
 
 /** One account in the status popover: fixed-height row (+ the error text when failing). */
-function SyncPopoverRow(props: { account: Account; status: SyncStatus | undefined; onFix: () => void }) {
+function SyncPopoverRow(props: { account: Account; status: SyncStatus | undefined; waiting: number; onFix: () => void }) {
   const phase = () => props.status?.phase ?? 'idle';
   const active = () => ACTIVE_PHASES.has(phase());
   const pct = () => {
@@ -203,9 +209,36 @@ function SyncPopoverRow(props: { account: Account; status: SyncStatus | undefine
       <Show when={(phase() === 'error' || phase() === 'limited' || phase() === 'offline') && props.status?.message}>
         <div class="sp-error" classList={{ warn: phase() !== 'error' }}>{props.status?.message}</div>
       </Show>
+      <Show when={props.waiting > 0}>
+        <div class="sp-waiting">{`${fmtNum(props.waiting)} ${props.waiting === 1 ? 'change' : 'changes'} to send`}</div>
+      </Show>
     </div>
   );
 }
+
+/** Per account, the changes waiting to be sent (`pending_actions`), asked every 2 s while a
+ *  footer shows: a big batch of Gmail label changes goes at about one a second. */
+const [pending, setPending] = createSignal<Record<number, number>>({});
+let pendingUsers = 0;
+let pendingTimer: ReturnType<typeof setInterval> | undefined;
+function watchPending(): () => void {
+  const ask = () =>
+    api.pendingActions().then(
+      (list) => {
+        const next = Object.fromEntries(list.map((p) => [p.accountId, p.commands]));
+        if (JSON.stringify(next) !== JSON.stringify(pending())) setPending(next);
+      },
+      () => {},
+    );
+  if (pendingUsers++ === 0) {
+    void ask();
+    pendingTimer = setInterval(ask, 2000);
+  }
+  return () => {
+    if (--pendingUsers === 0) clearInterval(pendingTimer);
+  };
+}
+const changesLabel = (n: number) => `${fmtNum(n)} ${n === 1 ? 'change' : 'changes'} to send`;
 
 /**
  * One fixed-height summary row pinned to the sidebar bottom; clicking it opens a popover
@@ -215,6 +248,8 @@ function SyncPopoverRow(props: { account: Account; status: SyncStatus | undefine
 export function SyncFooter(props: { compact?: boolean }) {
   const [open, setOpen] = createSignal(false);
   const [fixFor, setFixFor] = createSignal<Account | null>(null);
+  onCleanup(watchPending());
+  const waiting = () => Object.values(pending()).reduce((n, c) => n + c, 0);
   let rowEl!: HTMLButtonElement;
   let popEl: HTMLDivElement | undefined;
 
@@ -271,6 +306,16 @@ export function SyncFooter(props: { compact?: boolean }) {
     return { phase: 'headers', text, active: true, pct };
   });
 
+  // Changes waiting to be sent go in the same row, so nothing moves when they come and go:
+  // alone ("460 changes to send", sending), or after what's syncing.
+  const shown = createMemo(() => {
+    const st = summary();
+    const n = waiting();
+    if (n === 0) return st;
+    if (st.phase === 'idle') return { phase: 'headers', text: changesLabel(n), active: true, pct: null as number | null };
+    return { ...st, text: `${st.text} · ${changesLabel(n)}` };
+  });
+
   // Close on Esc / outside click while open.
   createEffect(() => {
     if (!open()) return;
@@ -314,7 +359,7 @@ export function SyncFooter(props: { compact?: boolean }) {
             )}
           </Show>
           <For each={snap()}>
-            {(x) => <SyncPopoverRow account={x.account} status={x.status} onFix={() => setFixFor(x.account)} />}
+            {(x) => <SyncPopoverRow account={x.account} status={x.status} waiting={pending()[x.account.id] ?? 0} onFix={() => setFixFor(x.account)} />}
           </For>
           <div class="sp-version">{appVersion() ? `Email ${appVersion()}` : '\u00a0'}</div>
         </div>
@@ -338,25 +383,32 @@ export function SyncFooter(props: { compact?: boolean }) {
           </button>
         )}
       </Show>
+      <div class="sf-main">
       <button
         ref={rowEl}
         class="sf-row sf-summary"
-        classList={{ error: isAttention(summary().phase), warn: isWarning(summary().phase), active: summary().active, open: open() }}
+        classList={{ error: isAttention(shown().phase), warn: isWarning(shown().phase), active: shown().active, open: open() }}
         aria-expanded={open()}
-        aria-label={`Sync status: ${summary().text}`}
-        title={summary().text}
+        aria-label={`Sync status: ${shown().text}`}
+        title={shown().text}
         onClick={() => setOpen((v) => !v)}
       >
-        <StatusGlyph phase={summary().phase} />
+        <StatusGlyph phase={shown().phase} />
+        {/* The rail: the count on the glyph, over it (no room for the text). */}
+        <Show when={props.compact && waiting() > 0}>
+          <span class="sf-queue-badge" aria-hidden="true">
+            {waiting() > 999 ? '999+' : fmtNum(waiting())}
+          </span>
+        </Show>
         <Show when={!props.compact}>
-          <span class="sf-text sf-summary-text">{summary().text}</span>
+          <span class="sf-text sf-summary-text">{shown().text}</span>
           {/* room for the check button, which sits over it (a button can't hold a button) */}
           <span class="sf-check-room" aria-hidden="true" />
           <span class="sf-chevron" aria-hidden="true">
             <ChevronIcon size={12} />
           </span>
         </Show>
-        <ProgressTrack active={summary().active} pct={summary().pct} />
+        <ProgressTrack active={shown().active} pct={shown().pct} />
       </button>
       <Show when={!props.compact}>
         <button
@@ -370,6 +422,7 @@ export function SyncFooter(props: { compact?: boolean }) {
           <RefreshIcon size={13} />
         </button>
       </Show>
+      </div>
       <Show when={fixFor()}>{(a) => <PasswordDialog account={a()} onClose={() => setFixFor(null)} />}</Show>
     </footer>
   );
@@ -485,7 +538,7 @@ function TreeItem(props: { node: TreeNode }) {
         }}
         onContextMenu={(e) => {
           const f = n().folder;
-          if (f?.selectable) folderMenu(e, f);
+          if (f) folderMenu(e, f);
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
@@ -725,6 +778,7 @@ function AccountSection(props: { account: Account; index: number }) {
           }
           toggleAccount(props.account.id);
         }}
+        onContextMenu={(e) => accountMenu(e, props.account)}
         aria-expanded={!collapsed()}
         title={`${accountTitle(props.account)}\nDrag (or ${platform === 'macos' ? '⌥' : 'Alt'}+↑/↓) to reorder`}
       >

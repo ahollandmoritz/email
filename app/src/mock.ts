@@ -726,6 +726,8 @@ export function createMockBackend(): Backend {
   const statuses = new Map<number, SyncStatus>();
 
   let nextFolderId = 1;
+  /** Changes waiting to be sent (set by the UI tests; the demo's actions go at once). */
+  let pendingActions: { accountId: number; commands: number }[] = [];
   let nextMsgId = 1;
   let nextAccountId = 1;
 
@@ -1239,6 +1241,11 @@ export function createMockBackend(): Backend {
       __newInboxMail: () => string;
       __askClose: (quit: boolean) => boolean;
       __mcpAsk: (c: EventMap['mcp-confirm']) => Promise<boolean>;
+      __pendingActions: (list: { accountId: number; commands: number }[]) => void;
+    };
+    // Changes waiting to be sent, as the core would count them (the demo sends at once).
+    w.__pendingActions = (list) => {
+      pendingActions = list;
     };
     // An AI app asking (delete, send), as the core would: resolves with the user's answer.
     w.__mcpAsk = (c) =>
@@ -1885,6 +1892,94 @@ export function createMockBackend(): Backend {
         sizes: ms.map((m) => m.size ?? 0),
       };
     },
+    async create_folder({ accountId, parentId, name }) {
+      await sleep(250);
+      const parent = parentId == null ? null : folders.get(parentId);
+      if (parentId != null && !parent) throw new Error('no such folder');
+      const n = name.trim();
+      if (!n) throw new Error('Give the folder a name.');
+      if (n.includes('/')) throw new Error('A folder\'s name can\'t have "/" in it (it separates folders on this server).');
+      const base = parent?.path ?? [];
+      const clash = [...folders.values()].find(
+        (f) => f.accountId === accountId && f.path.length === base.length + 1 && base.every((p, i) => f.path[i] === p) && f.path[base.length]?.toLowerCase() === n.toLowerCase(),
+      );
+      if (clash) throw new Error(`There's already a folder called “${clash.path[base.length]}” there.`);
+      const f: Folder = { id: nextFolderId++, accountId, path: [...base, n], displayName: n, role: null, selectable: true, total: 0, unread: 0, syncedCount: 0 };
+      folders.set(f.id, f);
+      folderMsgs.set(f.id, []);
+      emit('folders-changed', { accountId });
+      return f.id;
+    },
+    async delete_folder({ folderId, seen }) {
+      await sleep(250);
+      const f = folders.get(folderId);
+      if (!f) throw new Error('no such folder');
+      if (f.role || f.path[0] === '[Gmail]') throw new Error(`${f.displayName} can't be deleted.`);
+      const doomed = [...folders.values()].filter((g) => g.accountId === f.accountId && g.path.length >= f.path.length && f.path.every((p, i) => g.path[i] === p));
+      // Outside Gmail, into Trash (renamed there, "Work 2" if it has a "Work"), as the core does.
+      const gmail = accounts.find((a) => a.id === f.accountId)?.provider === 'gmail';
+      const trash = [...folders.values()].find((t) => t.accountId === f.accountId && t.role === 'trash');
+      const inTrash = !!trash && f.path.length > trash.path.length && trash.path.every((p, i) => f.path[i] === p);
+      if (!gmail && trash && !inTrash) {
+        const leaf = f.path[f.path.length - 1] ?? 'Folder';
+        const taken = (n: string) =>
+          [...folders.values()].some((g) => g.accountId === f.accountId && g.path.length === trash.path.length + 1 && trash.path.every((p, i) => g.path[i] === p) && g.path[trash.path.length]?.toLowerCase() === n.toLowerCase());
+        let name = leaf;
+        for (let k = 2; taken(name); k++) name = `${leaf} ${k}`;
+        const depth = f.path.length;
+        for (const g of doomed) {
+          g.path = [...trash.path, name, ...g.path.slice(depth)];
+          g.displayName = g.path[g.path.length - 1] ?? g.displayName;
+        }
+        emit('folders-changed', { accountId: f.accountId });
+        return { deleted: true, messages: 0, trashed: true, kept: true };
+      }
+      const messages = doomed.reduce((n, g) => n + (folderMsgs.get(g.id)?.length ?? 0), 0);
+      if (messages > seen) return { deleted: false, messages, trashed: false, kept: false };
+      for (const g of doomed) {
+        folders.delete(g.id);
+        folderMsgs.delete(g.id);
+      }
+      emit('folders-changed', { accountId: f.accountId });
+      return { deleted: true, messages, trashed: false, kept: false };
+    },
+    async move_folder({ folderId, parentId, name }) {
+      await sleep(250);
+      const f = folders.get(folderId);
+      if (!f) throw new Error('no such folder');
+      const parent = parentId == null ? null : folders.get(parentId);
+      const base = parent?.path ?? [];
+      const old = [...f.path];
+      for (const g of folders.values()) {
+        if (g.accountId === f.accountId && g.path.length >= old.length && old.every((p, i) => g.path[i] === p)) {
+          g.path = [...base, name, ...g.path.slice(old.length)];
+          g.displayName = g.path[g.path.length - 1] ?? g.displayName;
+        }
+      }
+      emit('folders-changed', { accountId: f.accountId });
+    },
+    async rename_folder({ folderId, name }) {
+      await sleep(250);
+      const f = folders.get(folderId);
+      if (!f) throw new Error('no such folder');
+      if (f.role || f.path[0] === '[Gmail]') throw new Error(`${f.displayName} can't be renamed.`);
+      const n = name.trim();
+      if (!n) throw new Error('Give the folder a name.');
+      if (n.includes('/')) throw new Error('A folder\'s name can\'t have "/" in it (it separates folders on this server).');
+      const depth = f.path.length - 1;
+      const clash = [...folders.values()].find(
+        (g) => g.id !== f.id && g.accountId === f.accountId && g.path.length === f.path.length && f.path.slice(0, depth).every((p, i) => g.path[i] === p) && g.path[depth]?.toLowerCase() === n.toLowerCase(),
+      );
+      if (clash) throw new Error(`There's already a folder called “${clash.path[depth]}” there.`);
+      const old = [...f.path];
+      for (const g of folders.values()) {
+        if (g.accountId === f.accountId && g.path.length >= old.length && old.every((p, i) => g.path[i] === p)) {
+          g.path = [...g.path.slice(0, depth), n, ...g.path.slice(depth + 1)];
+          if (!g.role) g.displayName = g.path[g.path.length - 1] ?? g.displayName;
+        }
+      }
+      emit('folders-changed', { accountId: f.accountId });
+    },
     async mark_folder_read({ folderId }) {
       await sleep(3);
       const unread = (folderMsgs.get(folderId) ?? []).filter((m) => m.unread);
@@ -2296,6 +2391,9 @@ export function createMockBackend(): Backend {
         const name = n === 1 || dot < 0 ? a.name : `${a.name.slice(0, dot)} (${n - 1})${a.name.slice(dot)}`;
         return `/home/user/Downloads/${name}`;
       });
+    },
+    async pending_actions() {
+      return pendingActions.map((p) => ({ ...p }));
     },
     async app_version() {
       await sleep(3);

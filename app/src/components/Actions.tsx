@@ -100,6 +100,95 @@ export function ConfirmHost() {
   );
 }
 
+// ------------------------------------------------------------- name prompt
+
+/** Ask for a name (a new folder's): `submit` does the work and returns why it couldn't (shown
+ *  in the dialog, which stays open to fix it) or null when done. */
+export interface PromptReq {
+  title: string;
+  text?: string;
+  label: string;
+  ok: string;
+  /** What the field starts with (selected, to type over). */
+  value?: string;
+  submit: (value: string) => Promise<string | null>;
+}
+const [promptReq, setPromptReq] = createSignal<PromptReq | null>(null);
+export function promptDialog(req: PromptReq): void {
+  setPromptReq(req);
+}
+export function PromptHost() {
+  const [value, setValue] = createSignal('');
+  createEffect(() => setValue(promptReq()?.value ?? ''));
+  const [error, setError] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const close = () => {
+    if (busy()) return;
+    setPromptReq(null);
+    setValue('');
+    setError(null);
+  };
+  const submit = async (e: Event) => {
+    e.preventDefault();
+    const r = promptReq();
+    if (!r || busy() || !value().trim()) return;
+    setBusy(true);
+    setError(null);
+    const why = await r.submit(value()).catch((err) => String(err?.message ?? err));
+    setBusy(false);
+    if (why) setError(why);
+    else close();
+  };
+  return (
+    <Show when={promptReq()}>
+      {(r) => (
+        <Modal label={r().title} class="confirm prompt" backdropClass="confirm-backdrop" onClose={close} onKeyDown={(e) => e.stopPropagation()}>
+          <h2 class="prompt-title">{r().title}</h2>
+          <Show when={r().text}>
+            <p class="confirm-text">{r().text}</p>
+          </Show>
+          <form class="form" onSubmit={submit} novalidate>
+            <label class="field">
+              <span class="field-label">{r().label}</span>
+              <input
+                type="text"
+                spellcheck={false}
+                value={value()}
+                onInput={(e) => {
+                  setValue(e.currentTarget.value);
+                  setError(null);
+                }}
+                disabled={busy()}
+                ref={(el) =>
+                  queueMicrotask(() => {
+                    el.focus();
+                    el.select();
+                  })
+                }
+              />
+            </label>
+            <Show when={error()}>
+              <div class="form-error" role="alert">
+                <span>{error()}</span>
+              </div>
+            </Show>
+            <div class="form-actions">
+              <button type="button" class="btn secondary" onClick={close} disabled={busy()}>
+                Cancel
+              </button>
+              <button type="submit" class="btn primary" disabled={busy() || !value().trim()}>
+                <Show when={busy()} fallback={r().ok}>
+                  <span class="spinner small on-accent" /> {r().ok}
+                </Show>
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </Show>
+  );
+}
+
 // ------------------------------------------------------------- move picker
 
 const ROLE_ORDER: Exclude<FolderRole, null>[] = ['inbox', 'flagged', 'important', 'sent', 'drafts', 'archive', 'all', 'junk', 'trash'];

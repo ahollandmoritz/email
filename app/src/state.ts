@@ -486,6 +486,9 @@ function showFolder(id: number): void {
   api.openFolder(id).catch((e) => console.warn('open_folder failed', e));
 }
 
+/** Read an account's folders again now (after making or deleting one), not on the next event. */
+export const refreshFolders = (accountId: number): Promise<Folder[]> => loadFolders(accountId);
+
 async function loadFolders(accountId: number): Promise<Folder[]> {
   const list = await api.listFolders(accountId);
   setFoldersByAccount(accountId, reconcile(list, { key: 'id' }));

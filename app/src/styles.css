@@ -3181,6 +3181,18 @@ html.macos .sidebar-title {
   max-width: 380px;
   padding: 22px 24px 20px;
 }
+/* name prompt (a new folder's) */
+.modal.prompt {
+  width: 380px;
+}
+.prompt-title {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.modal.prompt .form-error {
+  margin-top: 10px;
+}
 .confirm-text {
   margin: 0 0 18px;
   font-size: 14px;
@@ -3378,6 +3390,32 @@ html.macos .rail-top {
 }
 .sync-footer.compact {
   padding: 4px 6px;
+}
+/* Changes waiting to be sent, in the rail: the count on the status glyph (over it: the row
+   keeps its size). In the sidebar it's in the status row's text. */
+.sf-queue-badge {
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  margin-left: 2px;
+  padding: 0 3px;
+  min-width: 14px;
+  height: 13px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 13px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.sp-waiting {
+  margin: -4px 12px 8px 34px;
+  font-size: 11.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
 }
 .sync-footer.compact .sf-summary,
 .sync-footer.compact .sf-update {
@@ -7122,10 +7160,16 @@ body.dragging-message iframe {
 .sf-summary {
   grid-template-columns: 14px minmax(0, 1fr) 22px 14px;
 }
+/* The status row and its check button: the button sits over the row (a button can't hold a
+   button), centred on it, whatever shows under it. */
+.sf-main {
+  position: relative;
+}
 .sf-check {
   position: absolute;
   right: 38px;
-  bottom: 11px;
+  top: 50%;
+  transform: translateY(-50%);
   width: 22px;
   height: 22px;
   display: grid;

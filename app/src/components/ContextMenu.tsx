@@ -1,9 +1,12 @@
 import { createEffect, createRoot, createSignal, For, onCleanup, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
-import { api, errorMessage, type Folder } from '../api';
+import { api, errorMessage, type Account, type Folder } from '../api';
+import { accountName, accounts, foldersByAccount, refreshFolders, selectedFolderId, selectFolder } from '../state';
+import { confirmDialog, promptDialog } from './Actions';
+import { revealFolder } from './Sidebar';
 import { favoriteFolders, favoriteIndex, isFavorite, moveFavorite, toggleFavorite } from '../lib/favorites';
 import { fmtNum } from '../lib/format';
-import { showToast } from './Toast';
+import { hideToast, showToast } from './Toast';
 import { CheckIcon } from './Icons';
 
 // A right-click menu: the webview's own (Reload, Inspect…) is replaced by the app's, at the
@@ -52,29 +55,209 @@ export function markFolderRead(f: Folder): void {
   );
 }
 
-/** A folder's menu (sidebar, rail). */
+/** Gmail's own folders ("[Gmail]/Sent Mail" and such). */
+const gmailSystem = (f: Folder) => f.path[0] === '[Gmail]' || f.path[0] === '[Google Mail]';
+const isInbox = (f: Folder) => f.role === 'inbox' || (f.path.length === 1 && f.path[0]?.toUpperCase() === 'INBOX');
+const providerOf = (f: Folder) => (accounts() ?? []).find((a) => a.id === f.accountId)?.provider;
+/** Not Inbox, Sent, Trash and the like, nor Gmail's own (as the core has it: folder_rules). */
+export const deletableFolder = (f: Folder) => !f.role && !isInbox(f) && !gmailSystem(f);
+/** Gmail takes a label under a label of the user's only; other servers under any folder. */
+const takesSubfolder = (f: Folder) => (providerOf(f) === 'gmail' ? deletableFolder(f) : true);
+/** `f` and the folders under it. */
+const withSubfolders = (f: Folder) =>
+  (foldersByAccount[f.accountId] ?? []).filter((g) => g.path.length >= f.path.length && f.path.every((p, i) => g.path[i] === p));
+
+/** Ask for a name and make the folder: under `parent`, or at the top of the account. It shows,
+ *  its parents unfolded, but doesn't open: a folder is usually made to move mail into, from the
+ *  one on screen. */
+export function newFolder(accountId: number, parent: Folder | null): void {
+  const account = (accounts() ?? []).find((a) => a.id === accountId);
+  const where = parent ? `“${parent.displayName}”` : account ? accountName(account) : 'this account';
+  promptDialog({
+    title: parent ? 'New subfolder' : 'New folder',
+    text: `In ${where}.`,
+    label: 'Name',
+    ok: 'Create',
+    submit: async (name) => {
+      try {
+        const id = await api.createFolder(accountId, parent?.id ?? null, name.trim());
+        const list = await refreshFolders(accountId);
+        const made = list.find((f) => f.id === id);
+        if (made) revealFolder(made);
+        return null;
+      } catch (err) {
+        return errorMessage(err);
+      }
+    },
+  });
+}
+
+/** Ask for a new name and rename the folder where it is (its subfolders move along). It keeps
+ *  its id, so it stays open if it was; favourites follow it. */
+export function renameFolder(f: Folder): void {
+  const moved = withSubfolders(f).map((g) => ({ id: g.id, fav: isFavorite(g), was: { ...g, path: [...g.path] } }));
+  promptDialog({
+    title: 'Rename folder',
+    label: 'Name',
+    ok: 'Rename',
+    value: f.displayName,
+    submit: async (name) => {
+      try {
+        await api.renameFolder(f.id, name.trim());
+        const list = await refreshFolders(f.accountId);
+        for (const m of moved) {
+          const now = list.find((g) => g.id === m.id);
+          if (!m.fav || !now) continue;
+          if (isFavorite(m.was)) toggleFavorite(m.was);
+          if (!isFavorite(now)) toggleFavorite(now);
+        }
+        const now = list.find((g) => g.id === f.id);
+        if (now) revealFolder(now);
+        return null;
+      } catch (err) {
+        return errorMessage(err);
+      }
+    },
+  });
+}
+
+/** Where deleting `f` puts it (as the core's `folder_rules::trash_for`): the account's Trash,
+ *  outside Gmail, unless it's in Trash already. Undefined: deleted for good. */
+function trashFor(f: Folder): Folder | undefined {
+  if (providerOf(f) === 'gmail') return undefined;
+  const trash = (foldersByAccount[f.accountId] ?? []).find((t) => t.role === 'trash' && t.selectable);
+  if (!trash) return undefined;
+  const inside = f.path.length > trash.path.length && trash.path.every((p, i) => f.path[i] === p);
+  return inside ? undefined : trash;
+}
+
+/** Away from a folder about to go (the folder on screen is the one the app watches there). */
+function leave(doomed: Folder[], accountId: number): void {
+  if (!doomed.some((g) => g.id === selectedFolderId())) return;
+  const inbox = (foldersByAccount[accountId] ?? []).find((g) => g.role === 'inbox' && g.selectable);
+  if (inbox) selectFolder(inbox.id);
+}
+
+/** Delete a folder and its subfolders. Outside Gmail it goes into Trash, with its mail, as in
+ *  Thunderbird and Outlook: nothing is lost, so nothing is asked, and Undo puts it back. On
+ *  Gmail (the label goes, the mail stays in All Mail), from Trash, or without one, it's deleted
+ *  for good: asked first when it has mail or subfolders, and the server's count decides (with
+ *  more than the app knew of, it asks again with that). */
+export async function deleteFolder(f: Folder): Promise<void> {
+  const doomed = withSubfolders(f);
+  const subs = doomed.length - 1;
+  const gmail = providerOf(f) === 'gmail';
+  // It's done on the server, which can take a moment (actions queued on it go first): say so.
+  const busy = (text: string) => showToast({ kind: 'ok', text, ms: 600_000 });
+  if (trashFor(f)) {
+    const name = f.path[f.path.length - 1] ?? f.displayName;
+    const parentPath = f.path.slice(0, -1);
+    const parent = parentPath.length ? (foldersByAccount[f.accountId] ?? []).find((g) => g.path.join('\u0001') === parentPath.join('\u0001')) : undefined;
+    leave(doomed, f.accountId);
+    const shown = busy(`Moving “${f.displayName}” to Trash…`);
+    let r;
+    try {
+      r = await api.deleteFolder(f.id, 0);
+    } catch (err) {
+      showToast({ kind: 'error', text: errorMessage(err) });
+      return;
+    }
+    hideToast(shown);
+    void refreshFolders(f.accountId);
+    if (!r.kept) {
+      // Trash takes no folders there: only the mail went, the folders are gone.
+      for (const g of doomed) if (isFavorite(g)) toggleFavorite(g);
+      showToast({ kind: 'ok', text: `Moved the mail in “${f.displayName}” to Trash`, ms: 5000 });
+      return;
+    }
+    showToast({
+      kind: 'ok',
+      text: `Moved “${f.displayName}” to Trash`,
+      ms: 8000,
+      action: {
+        label: 'Undo',
+        run: () =>
+          void api.moveFolder(f.id, parent?.id ?? null, name).then(
+            () => void refreshFolders(f.accountId),
+            (err) => showToast({ kind: 'error', text: errorMessage(err) }),
+          ),
+      },
+    });
+    return;
+  }
+  const inTrash = !gmail && (foldersByAccount[f.accountId] ?? []).some((t) => t.role === 'trash');
+  let known = doomed.reduce((n, g) => n + Math.max(g.total, g.syncedCount), 0);
+  for (;;) {
+    if (known > 0 || subs > 0) {
+      const what = `Delete the folder “${f.displayName}”${subs > 0 ? ` and the ${fmtNum(subs)} ${subs === 1 ? 'folder' : 'folders'} in it` : ''}${inTrash ? ' for good' : ''}?`;
+      const mail =
+        known === 0
+          ? ''
+          : gmail
+            ? ` The ${fmtNum(known)} ${known === 1 ? 'message' : 'messages'} in it lose this label and stay in All Mail.`
+            : ` ${known === 1 ? 'The message' : `All ${fmtNum(known)} messages`} in it will be deleted from the server for good${inTrash ? '' : ' (this account has no Trash)'}.`;
+      if (!(await confirmDialog(what + mail, 'Delete'))) return;
+    }
+    leave(doomed, f.accountId);
+    let r;
+    const shown = busy(`Deleting “${f.displayName}”…`);
+    try {
+      r = await api.deleteFolder(f.id, known);
+    } catch (err) {
+      showToast({ kind: 'error', text: errorMessage(err) });
+      return;
+    }
+    hideToast(shown);
+    if (r.deleted) {
+      for (const g of doomed) if (isFavorite(g)) toggleFavorite(g);
+      showToast({ kind: 'ok', text: `Deleted “${f.displayName}”`, ms: 3000 });
+      void refreshFolders(f.accountId);
+      return;
+    }
+    known = r.messages;
+  }
+}
+
+/** A folder's menu (sidebar, rail). Containers that can't be opened only have the folder
+ *  items. */
 export function folderMenu(e: MouseEvent, f: Folder): void {
-  openContextMenu(e, [
-    {
-      label: isFavorite(f) ? 'Remove from favorites' : 'Add to favorites',
-      run: () => toggleFavorite(f),
-    },
-    ...(isFavorite(f) && favoriteFolders().length > 1
-      ? [
-          { label: 'Move up in favorites', disabled: favoriteIndex(f) <= 0, run: () => moveFavorite(f, favoriteIndex(f) - 1) },
-          {
-            label: 'Move down in favorites',
-            disabled: favoriteIndex(f) >= favoriteFolders().length - 1,
-            run: () => moveFavorite(f, favoriteIndex(f) + 1),
-          },
-        ]
-      : []),
-    {
-      label: 'Mark all as read',
-      disabled: f.unread === 0,
-      run: () => markFolderRead(f),
-    },
-  ]);
+  const items: MenuItem[] = [];
+  if (f.selectable) {
+    items.push(
+      {
+        label: isFavorite(f) ? 'Remove from favorites' : 'Add to favorites',
+        run: () => toggleFavorite(f),
+      },
+      ...(isFavorite(f) && favoriteFolders().length > 1
+        ? [
+            { label: 'Move up in favorites', disabled: favoriteIndex(f) <= 0, run: () => moveFavorite(f, favoriteIndex(f) - 1) },
+            {
+              label: 'Move down in favorites',
+              disabled: favoriteIndex(f) >= favoriteFolders().length - 1,
+              run: () => moveFavorite(f, favoriteIndex(f) + 1),
+            },
+          ]
+        : []),
+      {
+        label: 'Mark all as read',
+        disabled: f.unread === 0,
+        run: () => markFolderRead(f),
+      },
+    );
+  }
+  if (takesSubfolder(f)) items.push({ label: 'New subfolder…', separatorBefore: items.length > 0, run: () => newFolder(f.accountId, f) });
+  if (deletableFolder(f)) {
+    items.push(
+      { label: 'Rename folder…', separatorBefore: !takesSubfolder(f) && items.length > 0, run: () => renameFolder(f) },
+      { label: 'Delete folder…', run: () => void deleteFolder(f) },
+    );
+  }
+  if (items.length) openContextMenu(e, items);
+}
+
+/** An account's menu (its header in the sidebar). */
+export function accountMenu(e: MouseEvent, a: Account): void {
+  openContextMenu(e, [{ label: 'New folder…', run: () => newFolder(a.id, null) }], e.currentTarget as Element);
 }
 
 export function ContextMenuHost() {

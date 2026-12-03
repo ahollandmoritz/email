@@ -1076,6 +1076,167 @@ impl Core {
         self.store.folders(account_id)
     }
 
+    /// Make a folder `name` on the server: under the folder `parent_id`, or with None at the
+    /// top of the account (under INBOX on servers that keep every folder there). Its id once
+    /// the folder list is read again.
+    pub async fn create_folder(&self, account_id: i64, parent_id: Option<i64>, name: &str) -> Result<i64> {
+        let account = self.store.accounts()?.into_iter().find(|a| a.id == account_id).ok_or_else(|| anyhow!("no such account"))?;
+        let folders = self.store.folders(account_id)?;
+        let parent = match parent_id {
+            Some(id) => Some(folders.iter().find(|f| f.id == id).ok_or_else(|| anyhow!("no such folder"))?),
+            None => folder_rules::top_parent(&folders),
+        };
+        if let Some(p) = parent.filter(|_| parent_id.is_some()) {
+            if account.provider == Provider::Gmail && !folder_rules::takes_gmail_label(p) {
+                bail!("Gmail can't have labels under {}.", p.display_name);
+            }
+        }
+        if let Some(clash) = folder_rules::sibling_named(&folders, parent, name) {
+            bail!("There's already a folder called “{}” there.", clash.path.last().cloned().unwrap_or_default());
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let op = sync::FolderOp::Create { parent: parent.map(|p| p.raw_name.clone()), name: name.to_string() };
+        match self.running.lock().unwrap().get(&account_id) {
+            Some(s) => s.folder_op(sync::FolderRequest { op, touches: Vec::new(), reply: tx }),
+            None => bail!("This account isn't connected."),
+        }
+        let raw = match folder_reply(rx).await? {
+            sync::FolderDone::Created(raw) => raw,
+            other => bail!("unexpected: {other:?}"),
+        };
+        self.store
+            .folders(account_id)?
+            .into_iter()
+            .find(|f| f.raw_name == raw)
+            .map(|f| f.id)
+            .ok_or_else(|| anyhow!("The folder was made, but the server doesn't list it."))
+    }
+
+    /// Delete a folder and its subfolders. Outside Gmail it goes into Trash (renamed there, its
+    /// subfolders and mail along, keeping its id; "Work 2" if Trash has a "Work"), as Thunderbird
+    /// and Outlook do: nothing is lost, and `move_folder` puts it back. Where Trash takes no
+    /// folders, its mail goes to Trash and the emptied folders are deleted. On Gmail (labels:
+    /// the mail stays in All Mail), for a folder already in Trash, or on an account without
+    /// one, it's deleted on the server for good, unless the server counts more than `seen`
+    /// messages in it (the number the user was warned about; 0 when not): then nothing is
+    /// deleted and the count comes back, to warn about. Not Inbox, Sent, Trash and the like.
+    pub async fn delete_folder(&self, folder_id: i64, seen: u32) -> Result<FolderDeleted> {
+        let (account_id, _) = self.store.folder(folder_id)?.ok_or_else(|| anyhow!("no such folder"))?;
+        let account = self.store.accounts()?.into_iter().find(|a| a.id == account_id).ok_or_else(|| anyhow!("no such account"))?;
+        let folders = self.store.folders(account_id)?;
+        let f = folders.iter().find(|f| f.id == folder_id).ok_or_else(|| anyhow!("no such folder"))?;
+        if !folder_rules::deletable(f) {
+            bail!("{} can't be deleted.", f.display_name);
+        }
+        let doomed = folder_rules::with_subfolders(&folders, f);
+        if let Some(locked) = doomed.iter().find(|d| !folder_rules::deletable(d)) {
+            bail!("{} can't be deleted: {} is in it.", f.display_name, locked.display_name);
+        }
+        let touches: Vec<i64> = doomed.iter().map(|d| d.id).collect();
+        let raws: Vec<(String, bool)> = doomed.iter().map(|d| (d.raw_name.clone(), d.selectable)).collect();
+        let trash = folder_rules::trash_for(account.provider, &folders, f);
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let op = match trash {
+            Some(t) => sync::FolderOp::Move {
+                raw: f.raw_name.clone(),
+                subfolders: raws.iter().filter(|(r, _)| *r != f.raw_name).map(|(r, _)| r.clone()).collect(),
+                to: Some(t.raw_name.clone()),
+                name: folder_rules::free_name(&folders, Some(t), f.path.last().map(String::as_str).unwrap_or("Folder")),
+                fallback: true,
+                folders: raws,
+            },
+            None => sync::FolderOp::Delete { folders: raws, seen },
+        };
+        match self.running.lock().unwrap().get(&account_id) {
+            Some(s) => s.folder_op(sync::FolderRequest { op, touches, reply: tx }),
+            None => bail!("This account isn't connected."),
+        }
+        Ok(match folder_reply(rx).await? {
+            sync::FolderDone::Deleted => FolderDeleted { deleted: true, messages: seen, trashed: false, kept: false },
+            sync::FolderDone::HasMessages(messages) => FolderDeleted { deleted: false, messages, trashed: false, kept: false },
+            sync::FolderDone::Moved(_) => FolderDeleted { deleted: true, messages: 0, trashed: true, kept: true },
+            sync::FolderDone::MailMoved => FolderDeleted { deleted: true, messages: 0, trashed: true, kept: false },
+            other => bail!("unexpected: {other:?}"),
+        })
+    }
+
+    /// Move a folder (its subfolders along) under `parent_id` (None: at the top of the
+    /// account), as `name`: a folder put in Trash by `delete_folder`, back where it was (Undo).
+    /// It keeps its id, messages and sync state.
+    pub async fn move_folder(&self, folder_id: i64, parent_id: Option<i64>, name: &str) -> Result<()> {
+        let (account_id, _) = self.store.folder(folder_id)?.ok_or_else(|| anyhow!("no such folder"))?;
+        let folders = self.store.folders(account_id)?;
+        let f = folders.iter().find(|f| f.id == folder_id).ok_or_else(|| anyhow!("no such folder"))?;
+        if !folder_rules::deletable(f) {
+            bail!("{} can't be moved.", f.display_name);
+        }
+        let parent = match parent_id {
+            Some(id) => Some(folders.iter().find(|p| p.id == id).ok_or_else(|| anyhow!("The folder it was in is gone."))?),
+            None => folder_rules::top_parent(&folders),
+        };
+        if let Some(clash) = folder_rules::sibling_named(&folders, parent, name).filter(|c| c.id != f.id) {
+            bail!("There's already a folder called “{}” there.", clash.path.last().cloned().unwrap_or_default());
+        }
+        let moved = folder_rules::with_subfolders(&folders, f);
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let op = sync::FolderOp::Move {
+            raw: f.raw_name.clone(),
+            subfolders: moved.iter().filter(|g| g.id != f.id).map(|g| g.raw_name.clone()).collect(),
+            to: parent.map(|p| p.raw_name.clone()),
+            name: name.to_string(),
+            fallback: false,
+            folders: Vec::new(),
+        };
+        let touches = moved.iter().map(|g| g.id).collect();
+        match self.running.lock().unwrap().get(&account_id) {
+            Some(s) => s.folder_op(sync::FolderRequest { op, touches, reply: tx }),
+            None => bail!("This account isn't connected."),
+        }
+        match folder_reply(rx).await? {
+            sync::FolderDone::Moved(_) => Ok(()),
+            other => bail!("unexpected: {other:?}"),
+        }
+    }
+
+    /// Rename a folder (its subfolders move along), keeping it where it is. Not Inbox, Sent,
+    /// Trash and the like. Its id, messages and sync state are kept.
+    pub async fn rename_folder(&self, folder_id: i64, name: &str) -> Result<()> {
+        let (account_id, _) = self.store.folder(folder_id)?.ok_or_else(|| anyhow!("no such folder"))?;
+        let folders = self.store.folders(account_id)?;
+        let f = folders.iter().find(|f| f.id == folder_id).ok_or_else(|| anyhow!("no such folder"))?;
+        if !folder_rules::deletable(f) {
+            bail!("{} can't be renamed.", f.display_name);
+        }
+        let parent_path = &f.path[..f.path.len().saturating_sub(1)];
+        let parent = folders.iter().find(|p| p.path == parent_path);
+        if let Some(clash) = folder_rules::sibling_named(&folders, parent, name).filter(|c| c.id != f.id) {
+            bail!("There's already a folder called “{}” there.", clash.path.last().cloned().unwrap_or_default());
+        }
+        if f.path.last().is_some_and(|l| l == name.trim()) {
+            return Ok(());
+        }
+        let renamed = folder_rules::with_subfolders(&folders, f);
+        let subfolders = renamed.iter().filter(|g| g.id != f.id).map(|g| g.raw_name.clone()).collect();
+        let touches = renamed.iter().map(|g| g.id).collect();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let op = sync::FolderOp::Rename { raw: f.raw_name.clone(), subfolders, name: name.to_string() };
+        match self.running.lock().unwrap().get(&account_id) {
+            Some(s) => s.folder_op(sync::FolderRequest { op, touches, reply: tx }),
+            None => bail!("This account isn't connected."),
+        }
+        match folder_reply(rx).await? {
+            sync::FolderDone::Renamed(_) => Ok(()),
+            other => bail!("unexpected: {other:?}"),
+        }
+    }
+
+    /// Per account, how many changes (server commands) are waiting to be sent: a big batch of
+    /// label changes goes at about one a second on Gmail.
+    pub fn pending_actions(&self) -> Result<Vec<PendingActions>> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+        Ok(self.store.pending_action_counts(now)?.into_iter().map(|(account_id, commands)| PendingActions { account_id, commands }).collect())
+    }
+
     pub fn open_folder(&self, folder_id: i64) -> Result<()> {
         let (account_id, _) = self.store.folder(folder_id)?.ok_or_else(|| anyhow!("no such folder"))?;
         if let Some(s) = self.running.lock().unwrap().get(&account_id) {
@@ -2602,6 +2763,188 @@ fn not_suggested(store: &Store) -> Result<Vec<String>> {
     let mut out: Vec<String> = store.accounts()?.into_iter().map(|a| a.email.to_ascii_lowercase()).collect();
     out.extend(store.forgotten_addresses()?);
     Ok(out)
+}
+
+/// A folder change's answer. Not waited for with a time limit: the queued actions on its
+/// folders go first (a batch of label changes can take minutes on Gmail), and each step has its
+/// own (the NOOP before it 10 s, every command a stalled-connection limit).
+async fn folder_reply(rx: tokio::sync::oneshot::Receiver<Result<sync::FolderDone>>) -> Result<sync::FolderDone> {
+    rx.await.map_err(|_| anyhow!("the account stopped syncing"))?
+}
+
+/// An account's changes waiting to be sent (`Core::pending_actions`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingActions {
+    pub account_id: i64,
+    pub commands: u32,
+}
+
+/// What `Core::delete_folder` did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct FolderDeleted {
+    /// false: not deleted, because it has more messages than the user was warned about.
+    pub deleted: bool,
+    /// The messages in it (and its subfolders), as the server counts them (deleted for good).
+    pub messages: u32,
+    /// It went into Trash, nothing lost (outside Gmail).
+    pub trashed: bool,
+    /// The folder itself is in Trash, its subfolders and mail in it: `move_folder` puts it back.
+    /// (Not where Trash takes no folders: then only its mail went there.)
+    pub kept: bool,
+}
+
+/// Which folders can be made and deleted where.
+pub mod folder_rules {
+    use crate::model::{Folder, FolderRole};
+
+    /// Gmail's own folders ("[Gmail]/Sent Mail" and such), whatever their role.
+    fn gmail_system(f: &Folder) -> bool {
+        matches!(f.path.first().map(String::as_str), Some("[Gmail]" | "[Google Mail]"))
+    }
+
+    fn inbox(f: &Folder) -> bool {
+        f.role == Some(FolderRole::Inbox) || f.raw_name.eq_ignore_ascii_case("INBOX")
+    }
+
+    /// Not Inbox, Sent, Trash and the like, nor Gmail's own.
+    pub fn deletable(f: &Folder) -> bool {
+        f.role.is_none() && !inbox(f) && !gmail_system(f)
+    }
+
+    /// Gmail takes a label under a label of the user's, not under Inbox or its own folders.
+    pub fn takes_gmail_label(f: &Folder) -> bool {
+        deletable(f)
+    }
+
+    /// Where a folder "at the top" goes: under INBOX on servers that keep every folder there
+    /// (Courier and some Dovecot setups: INBOX.Work), else at the top (None).
+    pub fn top_parent(folders: &[Folder]) -> Option<&Folder> {
+        let inbox = folders.iter().find(|f| inbox(f) && f.path.len() == 1)?;
+        let others: Vec<_> = folders.iter().filter(|f| f.id != inbox.id).collect();
+        let all_under = !others.is_empty() && others.iter().all(|f| f.path.len() > 1 && f.path[0].eq_ignore_ascii_case(&inbox.path[0]));
+        all_under.then_some(inbox)
+    }
+
+    /// A folder beside where `name` would go that's already called that (ignoring case).
+    pub fn sibling_named<'a>(folders: &'a [Folder], parent: Option<&Folder>, name: &str) -> Option<&'a Folder> {
+        let base: &[String] = parent.map_or(&[], |p| &p.path);
+        let name = name.trim();
+        folders
+            .iter()
+            .find(|f| f.path.len() == base.len() + 1 && f.path.starts_with(base) && f.path.last().is_some_and(|l| l.eq_ignore_ascii_case(name)))
+    }
+
+    /// Where deleting `f` puts it: the account's Trash, outside Gmail (deleting a label keeps
+    /// its mail in All Mail, and Gmail takes no labels under Trash), unless `f` is in Trash
+    /// already (deleted for good from there). None: deleted for good.
+    pub fn trash_for<'a>(provider: crate::model::Provider, folders: &'a [Folder], f: &Folder) -> Option<&'a Folder> {
+        if provider == crate::model::Provider::Gmail {
+            return None;
+        }
+        let trash = folders.iter().find(|t| t.role == Some(FolderRole::Trash) && t.selectable)?;
+        let inside = f.path.len() > trash.path.len() && f.path.starts_with(&trash.path);
+        (!inside).then_some(trash)
+    }
+
+    /// `name`, or "name 2", "name 3"… : the first that isn't taken under `parent`.
+    pub fn free_name(folders: &[Folder], parent: Option<&Folder>, name: &str) -> String {
+        let name = name.trim();
+        (1..)
+            .map(|n| if n == 1 { name.to_string() } else { format!("{name} {n}") })
+            .find(|c| sibling_named(folders, parent, c).is_none())
+            .unwrap_or_else(|| name.to_string())
+    }
+
+    /// `f` and the folders under it, deepest first (IMAP's DELETE doesn't take subfolders along).
+    pub fn with_subfolders<'a>(folders: &'a [Folder], f: &Folder) -> Vec<&'a Folder> {
+        let mut out: Vec<&Folder> = folders.iter().filter(|g| g.account_id == f.account_id && g.path.len() >= f.path.len() && g.path.starts_with(&f.path)).collect();
+        out.sort_by(|a, b| b.path.len().cmp(&a.path.len()).then_with(|| a.raw_name.cmp(&b.raw_name)));
+        out
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn folder(id: i64, raw: &str, sep: char, role: Option<FolderRole>) -> Folder {
+            let path: Vec<String> = raw.split(sep).map(str::to_string).collect();
+            Folder {
+                id,
+                account_id: 1,
+                display_name: path.last().cloned().unwrap_or_default(),
+                path,
+                role,
+                selectable: true,
+                total: 0,
+                unread: 0,
+                synced_count: 0,
+                raw_name: raw.to_string(),
+            }
+        }
+
+        #[test]
+        fn what_can_be_deleted() {
+            assert!(!deletable(&folder(1, "INBOX", '/', Some(FolderRole::Inbox))));
+            assert!(!deletable(&folder(2, "Sent", '/', Some(FolderRole::Sent))));
+            assert!(!deletable(&folder(3, "[Gmail]/Starred", '/', None)), "Gmail's own");
+            assert!(!deletable(&folder(4, "[Gmail]", '/', None)));
+            assert!(deletable(&folder(5, "Receipts", '/', None)));
+            assert!(deletable(&folder(6, "INBOX.Receipts", '.', None)), "under INBOX on Courier");
+        }
+
+        #[test]
+        fn subfolders_go_first() {
+            let fs = vec![
+                folder(1, "INBOX", '/', Some(FolderRole::Inbox)),
+                folder(2, "Work", '/', None),
+                folder(3, "Work/2025", '/', None),
+                folder(4, "Work/2025/Q1", '/', None),
+                folder(5, "Workshop", '/', None),
+            ];
+            let ids: Vec<i64> = with_subfolders(&fs, &fs[1]).iter().map(|f| f.id).collect();
+            assert_eq!(ids, vec![4, 3, 2], "deepest first, not Workshop");
+        }
+
+        #[test]
+        fn where_a_top_folder_goes() {
+            let gmail = vec![folder(1, "INBOX", '/', Some(FolderRole::Inbox)), folder(2, "[Gmail]/Sent Mail", '/', Some(FolderRole::Sent)), folder(3, "Work", '/', None)];
+            assert!(top_parent(&gmail).is_none());
+            let courier = vec![
+                folder(1, "INBOX", '.', Some(FolderRole::Inbox)),
+                folder(2, "INBOX.Sent", '.', Some(FolderRole::Sent)),
+                folder(3, "INBOX.Trash", '.', Some(FolderRole::Trash)),
+            ];
+            assert_eq!(top_parent(&courier).map(|f| f.id), Some(1));
+            assert!(top_parent(&courier[..1]).is_none(), "only INBOX: nothing says so");
+        }
+
+        #[test]
+        fn deleting_goes_to_trash_outside_gmail() {
+            use crate::model::Provider;
+            let fs = vec![
+                folder(1, "INBOX", '/', Some(FolderRole::Inbox)),
+                folder(2, "Trash", '/', Some(FolderRole::Trash)),
+                folder(3, "Work", '/', None),
+                folder(4, "Trash/Work", '/', None),
+                folder(5, "Trash/Work 2", '/', None),
+            ];
+            assert_eq!(trash_for(Provider::Imap, &fs, &fs[2]).map(|t| t.id), Some(2));
+            assert!(trash_for(Provider::Imap, &fs, &fs[3]).is_none(), "already in Trash: for good");
+            assert!(trash_for(Provider::Gmail, &fs, &fs[2]).is_none(), "Gmail: the label goes");
+            assert!(trash_for(Provider::Imap, &fs[..1], &fs[0]).is_none(), "no Trash: for good");
+            assert_eq!(free_name(&fs, Some(&fs[1]), "Work"), "Work 3");
+            assert_eq!(free_name(&fs, Some(&fs[1]), "Play"), "Play");
+        }
+
+        #[test]
+        fn a_name_already_there() {
+            let fs = vec![folder(1, "INBOX", '/', Some(FolderRole::Inbox)), folder(2, "Work", '/', None), folder(3, "Work/Clients", '/', None)];
+            assert_eq!(sibling_named(&fs, None, " work ").map(|f| f.id), Some(2));
+            assert_eq!(sibling_named(&fs, Some(&fs[1]), "CLIENTS").map(|f| f.id), Some(3));
+            assert!(sibling_named(&fs, None, "Clients").is_none(), "only beside it");
+        }
+    }
 }
 
 #[cfg(test)]

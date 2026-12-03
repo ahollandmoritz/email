@@ -959,6 +959,38 @@ describe('check for new mail', () => {
   });
 });
 
+describe('changes waiting to be sent', () => {
+  test('in the sync status row (nothing moves as they come and go), per account in its popover', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const ids = await page.locator('.sidebar .account').evaluateAll((els) => els.map((e) => Number(e.getAttribute('data-account-id'))));
+      const boxes = async () => ({ row: await page.locator('.sf-summary').boundingBox(), check: await page.locator('.sf-check').boundingBox(), footer: await page.locator('.sync-footer').first().boundingBox() });
+      const status = () => page.locator('.sf-summary').getAttribute('title');
+      const before = await boxes();
+      assert.equal(await status(), 'All accounts up to date');
+      await page.evaluate((id) => window.__pendingActions([{ accountId: id, commands: 1460 }]), ids[0]);
+      await page.waitForFunction(() => document.querySelector('.sf-summary')?.getAttribute('title') === '1,460 changes to send', null, { timeout: 4000 });
+      assert.deepEqual(await boxes(), before, 'the row, its check button and the footer stay where they were');
+      // Per account, in the status popover.
+      await page.evaluate((list) => window.__pendingActions(list), [
+        { accountId: ids[0], commands: 1460 },
+        { accountId: ids[1], commands: 1 },
+      ]);
+      await page.waitForFunction(() => document.querySelector('.sf-summary')?.getAttribute('title') === '1,461 changes to send', null, { timeout: 4000 });
+      await page.locator('.sf-summary').click();
+      assert.deepEqual(await page.locator('.sync-popover .sp-waiting').allTextContents(), ['1,460 changes to send', '1 change to send']);
+      await page.keyboard.press('Escape');
+      // All sent: back, still in place.
+      await page.evaluate(() => window.__pendingActions([]));
+      await page.waitForFunction(() => document.querySelector('.sf-summary')?.getAttribute('title') === 'All accounts up to date', null, { timeout: 4000 });
+      assert.deepEqual(await boxes(), before);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('selected row colours', () => {
   test('a message body (its own frame) counts as the window: clicking in it stays blue, and brings the window back', async () => {
     const { page, errors, close } = await open({ threaded: false, query: '&picture' });
@@ -2573,6 +2605,148 @@ describe('subfolders of special folders', () => {
       const gmail = page.locator('.sidebar .account').nth(0);
       assert.equal(await gmail.locator('.folder-kids').count(), 0);
       assert.ok((await rowText(gmail.locator('.folder:not(.role)'))).includes('Work'));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe('making and deleting folders', () => {
+  const account = (page, i) => page.locator('.sidebar .account').nth(i);
+  const folderIn = (page, i, name) => account(page, i).locator('.folder', { has: page.locator('.folder-name', { hasText: new RegExp(`^${name}$`) }) });
+  const menuItems = async (page) => (await page.locator('.ctx-menu .vm-item').allTextContents()).map((t) => t.trim());
+  const prompt = (page) => page.locator('.modal.prompt');
+  /** Right-click a row, scrolled into view first (scrolling closes a menu). */
+  const rightClick = async (page, row) => {
+    await row.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(150);
+    await row.click({ button: 'right' });
+  };
+
+  test('right-click an account for a folder, a folder for a subfolder; deleting asks only about mail and subfolders', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      // The account's menu: a new folder at the top.
+      await rightClick(page, account(page, 0).locator('.account-head'));
+      assert.deepEqual(await menuItems(page), ['New folder…']);
+      await page.locator('.ctx-menu .vm-item', { hasText: 'New folder…' }).click();
+      await prompt(page).locator('input').fill('receipts');
+      await prompt(page).getByRole('button', { name: 'Create' }).click();
+      await hasText(prompt(page).locator('.form-error'), 'There\'s already a folder called “Receipts” there.', 'a name taken');
+      await prompt(page).locator('input').fill('Tax 2026');
+      await prompt(page).locator('input').press('Enter');
+      await prompt(page).waitFor({ state: 'detached' });
+      await folderIn(page, 0, 'Tax 2026').waitFor();
+      assert.equal(await folderIn(page, 0, 'Tax 2026').getAttribute('aria-selected'), 'false', 'shown, not opened: the Inbox stays');
+      assert.match(await folderIn(page, 0, 'Inbox').first().getAttribute('class'), /\bselected\b/);
+      // A subfolder under it: shown, its parent unfolded, and open.
+      await rightClick(page, folderIn(page, 0, 'Tax 2026'));
+      await page.locator('.ctx-menu .vm-item', { hasText: 'New subfolder…' }).click();
+      await prompt(page).locator('input').fill('Q1');
+      await prompt(page).getByRole('button', { name: 'Create' }).click();
+      await folderIn(page, 0, 'Q1').waitFor();
+      assert.equal(await folderIn(page, 0, 'Q1').getAttribute('aria-selected'), 'false', 'shown under it, its parent unfolded');
+      // Deleting it with its subfolder while one of them is open: asked (it has one), then both
+      // go, and the Inbox opens.
+      await folderIn(page, 0, 'Q1').click();
+      await rightClick(page, folderIn(page, 0, 'Tax 2026'));
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Delete folder…' }).click();
+      await hasText(page.locator('.modal.confirm .confirm-text'), 'Delete the folder “Tax 2026” and the 1 folder in it?', 'asked');
+      await page.locator('.modal.confirm').getByRole('button', { name: 'Delete' }).click();
+      await folderIn(page, 0, 'Tax 2026').waitFor({ state: 'detached' });
+      assert.equal(await folderIn(page, 0, 'Q1').count(), 0);
+      assert.match(await folderIn(page, 0, 'Inbox').first().getAttribute('class'), /\bselected\b/, 'the Inbox instead');
+      // An empty folder goes without asking.
+      await rightClick(page, account(page, 0).locator('.account-head'));
+      await page.locator('.ctx-menu .vm-item', { hasText: 'New folder…' }).click();
+      await prompt(page).locator('input').fill('Scratch');
+      await prompt(page).locator('input').press('Enter');
+      await folderIn(page, 0, 'Scratch').waitFor();
+      await rightClick(page, folderIn(page, 0, 'Scratch'));
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Delete folder…' }).click();
+      await folderIn(page, 0, 'Scratch').waitFor({ state: 'detached' });
+      assert.equal(await page.locator('.modal.confirm').count(), 0, 'not asked');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('rename a folder: its subfolders move along, it stays open, a taken name is refused', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      // Open Work, then rename it.
+      await folderIn(page, 0, 'Work').click();
+      await rightClick(page, folderIn(page, 0, 'Work'));
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Rename folder…' }).click();
+      const input = prompt(page).locator('input');
+      assert.equal(await input.inputValue(), 'Work', 'starts with its name');
+      await input.fill('receipts');
+      await prompt(page).getByRole('button', { name: 'Rename' }).click();
+      await hasText(prompt(page).locator('.form-error'), 'There\'s already a folder called “Receipts” there.', 'a name taken');
+      await input.fill('Job');
+      await input.press('Enter');
+      await prompt(page).waitFor({ state: 'detached' });
+      await folderIn(page, 0, 'Job').waitFor();
+      assert.equal(await folderIn(page, 0, 'Work').count(), 0);
+      assert.equal(await folderIn(page, 0, 'Job').getAttribute('aria-selected'), 'true', 'still open');
+      // Its subfolders came along.
+      const job = folderIn(page, 0, 'Job');
+      if ((await job.getAttribute('aria-expanded')) === 'false') await job.locator('.disclosure').click();
+      await folderIn(page, 0, 'Clients').waitFor();
+      assert.equal(await folderIn(page, 0, 'Clients').getAttribute('title'), 'Job / Clients');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('deleting: Gmail warns with the count; elsewhere into Trash (Undo), and from there for good; Inbox and the like have no Delete', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      // Gmail: the messages stay in All Mail. Cancel keeps it.
+      await rightClick(page, folderIn(page, 0, 'Newsletters'));
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Delete folder…' }).click();
+      const text = (await page.locator('.modal.confirm .confirm-text').textContent()).trim();
+      assert.match(text, /^Delete the folder “Newsletters”\? The [\d,]+ messages in it lose this label and stay in All Mail\.$/);
+      await page.locator('.modal.confirm').getByRole('button', { name: 'Cancel' }).click();
+      assert.equal(await folderIn(page, 0, 'Newsletters').count(), 1, 'kept');
+      // Gmail's Inbox: neither a subfolder nor Delete.
+      await rightClick(page, folderIn(page, 0, 'Inbox'));
+      const inbox = await menuItems(page);
+      assert.ok(!inbox.includes('Delete folder…') && !inbox.includes('New subfolder…'), inbox.join(', '));
+      await page.keyboard.press('Escape');
+      // Another server: a container (no mail of its own) has only the folder items. Deleted, it
+      // goes into Trash with its folders and mail: nothing asked, Undo puts it back.
+      await rightClick(page, folderIn(page, 1, 'Projects'));
+      assert.deepEqual(await menuItems(page), ['New subfolder…', 'Rename folder…', 'Delete folder…']);
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Delete folder…' }).click();
+      await page.locator('.toast', { hasText: 'Moved “Projects” to Trash' }).waitFor();
+      assert.equal(await page.locator('.modal.confirm').count(), 0, 'not asked');
+      const projects = folderIn(page, 1, 'Projects');
+      await page.waitForFunction(() => [...document.querySelectorAll('.sidebar .folder')].some((e) => e.getAttribute('title') === 'Trash / Projects'));
+      await page.locator('.toast .toast-action', { hasText: 'Undo' }).click();
+      await page.waitForFunction(() => [...document.querySelectorAll('.sidebar .folder')].some((e) => e.getAttribute('title') === 'Projects'));
+      // In Trash, deleted again: for good, asked with its count.
+      await rightClick(page, projects);
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Delete folder…' }).click();
+      await page.locator('.toast', { hasText: 'Moved “Projects” to Trash' }).waitFor();
+      await page.waitForFunction(() => [...document.querySelectorAll('.sidebar .folder')].some((e) => e.getAttribute('title') === 'Trash / Projects'));
+      await rightClick(page, projects);
+      await page.locator('.ctx-menu .vm-item', { hasText: 'Delete folder…' }).click();
+      assert.match(
+        (await page.locator('.modal.confirm .confirm-text').textContent()).trim(),
+        /^Delete the folder “Projects” and the 2 folders in it for good\? All [\d,]+ messages in it will be deleted from the server for good\.$/,
+      );
+      await page.locator('.modal.confirm').getByRole('button', { name: 'Delete' }).click();
+      await projects.waitFor({ state: 'detached' });
+      assert.equal(await folderIn(page, 1, 'Atlas').count(), 0);
+      // Sent there: a subfolder, but no Delete.
+      await rightClick(page, folderIn(page, 1, 'Sent'));
+      const sent = await menuItems(page);
+      assert.ok(sent.includes('New subfolder…') && !sent.includes('Delete folder…') && !sent.includes('Rename folder…'), sent.join(', '));
+      await page.keyboard.press('Escape');
       assert.deepEqual(errors, []);
     } finally {
       await close();

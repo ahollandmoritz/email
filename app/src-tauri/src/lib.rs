@@ -858,6 +858,38 @@ async fn mark_folder_read(core: State<'_, Arc<Core>>, folder_id: i64) -> Res<usi
     core.mark_folder_read(folder_id).map_err(err)
 }
 
+/// Make a folder: under `parent_id`, or at the top of the account. Its id.
+#[tauri::command]
+async fn create_folder(core: State<'_, Arc<Core>>, account_id: i64, parent_id: Option<i64>, name: String) -> Res<i64> {
+    core.create_folder(account_id, parent_id, &name).await.map_err(err)
+}
+
+/// Delete a folder and its subfolders, unless the server has more than `seen` messages in them
+/// (then `deleted: false` and their count, to warn about).
+#[tauri::command]
+async fn delete_folder(core: State<'_, Arc<Core>>, folder_id: i64, seen: u32) -> Res<mail_core::FolderDeleted> {
+    core.delete_folder(folder_id, seen).await.map_err(err)
+}
+
+/// Move a folder (its subfolders along) under `parent_id` (null: at the top) as `name`: one
+/// deleted into Trash, back where it was (Undo). It keeps its id.
+#[tauri::command]
+async fn move_folder(core: State<'_, Arc<Core>>, folder_id: i64, parent_id: Option<i64>, name: String) -> Res<()> {
+    core.move_folder(folder_id, parent_id, &name).await.map_err(err)
+}
+
+/// Rename a folder (its subfolders move along); it keeps its id.
+#[tauri::command]
+async fn rename_folder(core: State<'_, Arc<Core>>, folder_id: i64, name: String) -> Res<()> {
+    core.rename_folder(folder_id, &name).await.map_err(err)
+}
+
+/// Per account, the changes waiting to be sent (the sidebar's status shows them).
+#[tauri::command]
+async fn pending_actions(core: State<'_, Arc<Core>>) -> Res<Vec<mail_core::PendingActions>> {
+    core.pending_actions().map_err(err)
+}
+
 #[tauri::command]
 async fn undo_action(core: State<'_, Arc<Core>>, op_id: i64) -> Res<()> {
     core.undo_action(op_id).map_err(err)
@@ -1882,6 +1914,11 @@ pub fn run() {
             set_allow_remote,
             list_threads,
             mark_folder_read,
+            create_folder,
+            delete_folder,
+            rename_folder,
+            move_folder,
+            pending_actions,
             list_item_ids,
             selection_info,
             sender_folders,

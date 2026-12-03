@@ -320,6 +320,48 @@ enum Job {
     /// Sync this folder now (e.g. Sent right after sending), rather than in the headers task's
     /// turn.
     Refresh(i64),
+    Folder(FolderRequest),
+}
+
+/// Make or delete folders on the server (`Core::create_folder`, `Core::delete_folder`).
+pub enum FolderOp {
+    /// `name` (as typed) under `parent` (a raw name; None: at the top).
+    Create { parent: Option<String>, name: String },
+    /// These folders (raw name, selectable), deepest first, unless the server counts more than
+    /// `seen` messages in them: the number the user was warned about (0: not warned).
+    Delete { folders: Vec<(String, bool)>, seen: u32 },
+    /// `raw` to `name` (as typed), under the same parent; `subfolders` (raw names) move along.
+    Rename { raw: String, subfolders: Vec<String>, name: String },    /// `raw` (its `subfolders` along) to `name` under `to` (a raw name; None: at the top): into
+    /// Trash, or back out of it. With `fallback`, where `to` takes no folders (`\NoInferiors`) or
+    /// the server refuses, the mail in `folders` (raw name, selectable; deepest first) goes to
+    /// `to` instead, and the folders, emptied, are deleted.
+    Move { raw: String, subfolders: Vec<String>, to: Option<String>, name: String, fallback: bool, folders: Vec<(String, bool)> },
+}
+
+/// What a [`FolderOp`] did.
+#[derive(Debug, PartialEq)]
+pub enum FolderDone {
+    /// Its raw name.
+    Created(String),
+    Deleted,
+    /// Its new raw name.
+    Renamed(String),
+    /// Moved (its subfolders along): its new raw name.
+    Moved(String),
+    /// Not moved (the place took no folders): its mail went there, and the folders are deleted.
+    MailMoved,
+    /// Not deleted: the folders have this many messages, more than the user was warned about.
+    HasMessages(u32),
+}
+
+pub struct FolderRequest {
+    pub op: FolderOp,
+    /// The folders it changes (ids: the folder and those under it). The queued actions on them
+    /// go to the server first, even those still in their undo window: sent after a rename or a
+    /// delete, they'd name a folder that's gone (and outside Gmail, mail moved out of a folder
+    /// just before it's deleted would go with it).
+    pub touches: Vec<i64>,
+    pub reply: tokio::sync::oneshot::Sender<Result<FolderDone>>,
 }
 
 /// Download one omitted attachment (a single MIME part) of a stored message, or with `whole`
@@ -477,6 +519,13 @@ impl AccountSync {
     /// A message was queued for sending (or taken back): re-check the send queue.
     pub fn wake_sender(&self) {
         self.shared.sender.notify_one();
+    }
+
+    /// Make or delete folders, on the interactive connection.
+    pub fn folder_op(&self, req: FolderRequest) {
+        if let Err(mpsc::error::SendError(Job::Folder(req))) = self.urgent_tx.send(Job::Folder(req)) {
+            let _ = req.reply.send(Err(anyhow::anyhow!("This account isn't connected.")));
+        }
     }
 
     /// Fetch an omitted attachment on the interactive connection.
@@ -1378,7 +1427,9 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
 
         // Queued user actions go first: they're what the user is waiting on.
         if let Some(c) = conn.as_mut() {
-            if let Err(e) = run_outbox(&shared, c).await {
+            // It steps aside for what the user asked for meanwhile (an opened message, a folder
+            // change), and goes on after it.
+            if let Err(e) = run_outbox(&shared, c, Some(&rx), None).await {
                 tracing::debug!("outbox: {}", crate::imap::readable(&e));
                 conn = None;
                 tokio::time::sleep(Duration::from_secs(2)).await;
@@ -1389,6 +1440,9 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
         let until_due = next_due.map(|t| Duration::from_millis((t - now_ms()).max(0) as u64)).unwrap_or(KEEPALIVE);
 
         let first = tokio::select! {
+            // What the user asked for first (the outbox may have stepped aside for it, its next
+            // command already due).
+            biased;
             job = rx.recv() => match job {
                 Some(j) => j,
                 None => return,
@@ -1420,6 +1474,7 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
         let mut bodies = Vec::new();
         let mut parts = Vec::new();
         let mut refresh: Vec<i64> = Vec::new();
+        let mut folder_ops = Vec::new();
         for j in jobs {
             match j {
                 // Bodies may have landed via a background worker in the meantime.
@@ -1428,6 +1483,7 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
                 }
                 Job::Body(id) => bodies.push(id),
                 Job::Part(p) => parts.push(p),
+                Job::Folder(f) => folder_ops.push(f),
                 Job::Refresh(f) => {
                     if !refresh.contains(&f) {
                         refresh.push(f);
@@ -1507,6 +1563,55 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
             }
             let _ = part.reply.send(result);
         }
+        for req in folder_ops {
+            match &req.op {
+                FolderOp::Create { parent, name } => tracing::info!(?parent, name, "folder change: create"),
+                FolderOp::Delete { folders, seen } => {
+                    tracing::info!(folders = ?folders.iter().map(|f| &f.0).collect::<Vec<_>>(), seen, "folder change: delete")
+                }
+                FolderOp::Rename { raw, name, .. } => tracing::info!(raw, name, "folder change: rename"),
+                FolderOp::Move { raw, to, name, .. } => tracing::info!(raw, ?to, name, "folder change: move"),
+            }
+            // A connection proven alive, then one try: a CREATE that landed before the
+            // connection broke would fail again as "already exists".
+            // Bounded: a connection the server dropped quietly can leave a NOOP unanswered for
+            // many minutes (and every folder change after it waiting).
+            if let Some(c) = conn.as_mut() {
+                if !matches!(tokio::time::timeout(Duration::from_secs(10), c.session.noop()).await, Ok(Ok(_))) {
+                    tracing::info!("folder change: the connection didn't answer; a new one");
+                    conn = None;
+                }
+            }
+            if conn.is_none() {
+                match shared.connect().await {
+                    Ok(c) => conn = Some(c),
+                    Err(e) => {
+                        let _ = req.reply.send(Err(e));
+                        continue;
+                    }
+                }
+            }
+            let c = conn.as_mut().unwrap();
+            let result = async {
+                let queued = shared.store.ops_touching(shared.account.id, &req.touches)?;
+                if !queued.is_empty() {
+                    tracing::info!(actions = queued.len(), "folder change: sending the queued actions on its folders first");
+                    run_outbox(&shared, c, None, Some(&queued)).await?;
+                }
+                // One that couldn't go (waiting to try again), or queued meanwhile: not yet.
+                if !shared.store.ops_touching(shared.account.id, &req.touches)?.is_empty() {
+                    anyhow::bail!("Changes to messages in this folder are still waiting to be sent. Try again once they've gone.");
+                }
+                let activity = c.activity.clone();
+                imap::stall_timeout(&activity, Duration::from_secs(60), "changing folders", folder_job(&shared, c, &req.op)).await?
+            }
+            .await;
+            if let Err(e) = &result {
+                tracing::warn!("folder change failed: {}", crate::imap::readable(e));
+                conn = None;
+            }
+            let _ = req.reply.send(result);
+        }
         for folder_id in refresh {
             if conn.is_none() {
                 match shared.connect().await {
@@ -1523,7 +1628,7 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
             // Actions queued just before (replied/forwarded markers) go first: the folder sync
             // waits for them, and this task is the one that sends them.
             let synced = async {
-                run_outbox(&shared, c).await?;
+                run_outbox(&shared, c, None, None).await?;
                 sync_pushed_folder(&shared, c, folder_id).await
             };
             if let Err(e) = synced.await {
@@ -1534,6 +1639,101 @@ async fn interactive_task(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<J
             }
         }
     }
+}
+
+/// Do a [`FolderOp`], then list the folders again (also after a failure partway: some may have
+/// gone), so the sidebar shows what the server has.
+async fn folder_job(shared: &Shared, c: &mut Connection, op: &FolderOp) -> Result<FolderDone> {
+    let done = async {
+        match op {
+            FolderOp::Create { parent, name } => {
+                let sep = c.separator(parent.as_deref()).await?;
+                let raw = imap::new_folder_raw(parent.as_deref(), name, &sep).map_err(|m| anyhow::anyhow!(m))?;
+                c.create_folder(&raw).await?;
+                tracing::info!(folder = raw, "folder created");
+                Ok(FolderDone::Created(raw))
+            }
+            FolderOp::Delete { folders, seen } => {
+                // Counted on the server: the app may not have caught up with a folder yet, and
+                // outside Gmail its messages go with it.
+                let mut n = 0u32;
+                for (raw, selectable) in folders {
+                    if *selectable {
+                        n += c.status(raw).await?.0;
+                    }
+                }
+                if n > *seen {
+                    return Ok(FolderDone::HasMessages(n));
+                }
+                for (raw, _) in folders {
+                    c.delete_folder(raw).await?;
+                    tracing::info!(folder = raw, messages = n, "folder deleted");
+                }
+                Ok(FolderDone::Deleted)
+            }
+            FolderOp::Rename { raw, subfolders, name } => {
+                let sep = c.separator(Some(raw)).await?;
+                let to = imap::renamed_raw(raw, name, &sep).map_err(|m| anyhow::anyhow!(m))?;
+                c.rename_folder(raw, &to).await?;
+                for sub in subfolders {
+                    if let Some(rest) = sub.strip_prefix(raw.as_str()) {
+                        c.resubscribe(sub, &format!("{to}{rest}")).await;
+                    }
+                }
+                // Before the list is read again: as new names, they'd be new folders (their
+                // messages dropped and downloaded again).
+                shared.store.rename_folder_rows(shared.account.id, raw, &to, &sep)?;
+                tracing::info!(from = raw, to, "folder renamed");
+                Ok(FolderDone::Renamed(to))
+            }
+            FolderOp::Move { raw, subfolders, to, name, fallback, folders } => {
+                let (sep, takes) = c.folder_room(to.as_deref()).await?;
+                let target = imap::new_folder_raw(to.as_deref(), name, &sep).map_err(|m| anyhow::anyhow!(m))?;
+                let moved = if takes {
+                    c.rename_folder(raw, &target).await
+                } else {
+                    Err(anyhow::anyhow!("{} takes no folders", to.as_deref().unwrap_or("the top")))
+                };
+                match moved {
+                    Ok(()) => {
+                        for sub in subfolders {
+                            if let Some(rest) = sub.strip_prefix(raw.as_str()) {
+                                c.resubscribe(sub, &format!("{target}{rest}")).await;
+                            }
+                        }
+                        shared.store.rename_folder_rows(shared.account.id, raw, &target, &sep)?;
+                        tracing::info!(from = raw, to = target, "folder moved");
+                        Ok(FolderDone::Moved(target))
+                    }
+                    Err(e) if *fallback && (!takes || is_rejection(&e)) => {
+                        let Some(to) = to.as_deref() else { return Err(e) };
+                        tracing::info!(folder = raw, to, "the folder can't go there: its mail goes, then the emptied folders: {}", crate::imap::readable(&e));
+                        for (f, selectable) in folders {
+                            if *selectable {
+                                c.move_all(f, to).await?;
+                            }
+                        }
+                        // Each deleted only once the server counts nothing left in it.
+                        for (f, selectable) in folders {
+                            if *selectable && c.status(f).await?.0 > 0 {
+                                anyhow::bail!("Some mail in {} didn't move to Trash, so the folder was kept.", crate::imap::decode_mutf7(f));
+                            }
+                            c.delete_folder(f).await?;
+                        }
+                        Ok(FolderDone::MailMoved)
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+        }
+    }
+    .await;
+    if done.is_ok() || matches!(tokio::time::timeout(Duration::from_secs(10), c.session.noop()).await, Ok(Ok(_))) {
+        let listed = c.list_folders().await?;
+        shared.store.sync_folder_list(shared.account.id, &listed)?;
+        shared.emit(CoreEvent::FoldersChanged { account_id: shared.account.id });
+    }
+    done
 }
 
 /// Outgoing mail. Waits for each queued message's send time (the undo window), sends it over
@@ -1725,9 +1925,29 @@ fn is_rejection(e: &anyhow::Error) -> bool {
 /// puts back just that message (its other commands aren't sent) and the rest go on; one that
 /// can't be tied to its messages rolls the whole action back. Either way the user is told.
 /// Connection trouble retries with backoff.
-async fn run_outbox(shared: &Shared, conn: &mut Connection) -> Result<()> {
+///
+/// With `yield_to`, it stops between two commands when a job is waiting there (the user's: an
+/// opened message, a folder change), leaving the rest queued (the commands sent so far are
+/// recorded as each goes, and the action stays started, so it can't be undone halfway); the
+/// next call goes on from there. A batch of hundreds of label changes takes minutes on Gmail.
+///
+/// With `only`, it sends just those actions (op ids), due or not: those on a folder about to
+/// change (see `FolderRequest::touches`).
+async fn run_outbox(
+    shared: &Shared,
+    conn: &mut Connection,
+    yield_to: Option<&mpsc::UnboundedReceiver<Job>>,
+    only: Option<&[i64]>,
+) -> Result<()> {
     use crate::actions::ServerOp;
-    while let Some(op) = shared.store.claim_due_op(shared.account.id, now_ms())? {
+    // Commands sent in this call: it steps aside only after at least one, so a stream of jobs
+    // (new mail's bodies come through the same channel) can't keep it from sending anything.
+    let mut sent_now = 0usize;
+    let next = || match only {
+        Some(ids) => shared.store.claim_op_among(shared.account.id, ids),
+        None => shared.store.claim_due_op(shared.account.id, now_ms()),
+    };
+    while let Some(op) = next()? {
         let mut ops: Vec<ServerOp> = serde_json::from_str(&op.ops).unwrap_or_default();
         let folders: Vec<i64> = serde_json::from_str(&op.folders).unwrap_or_default();
         let snapshot: crate::store::Snapshot = serde_json::from_str(&op.snapshot).unwrap_or_default();
@@ -1736,7 +1956,13 @@ async fn run_outbox(shared: &Shared, conn: &mut Connection) -> Result<()> {
         let mut refused: Vec<i64> = Vec::new();
         let mut first_refusal: Option<anyhow::Error> = None;
         let (count, mut done) = (ops.len(), 0usize);
+        let mut paused = false;
         while !ops.is_empty() {
+            if sent_now > 0 && yield_to.is_some_and(|rx| !rx.is_empty()) {
+                tracing::info!(op = op.id, done, left = ops.len(), "queued action steps aside for the user's request");
+                paused = true;
+                break;
+            }
             let activity = conn.activity.clone();
             let sent = if let ServerOp::Graph { .. } | ServerOp::GraphReport { .. } = &ops[0] {
                 run_graph_op(shared, &ops[0]).await
@@ -1747,6 +1973,7 @@ async fn run_outbox(shared: &Shared, conn: &mut Connection) -> Result<()> {
                 Ok(()) => {
                     ops.remove(0);
                     done += 1;
+                    sent_now += 1;
                     shared.store.update_op(op.id, &serde_json::to_string(&ops)?)?;
                 }
                 Err(e) => {
@@ -1783,6 +2010,7 @@ async fn run_outbox(shared: &Shared, conn: &mut Connection) -> Result<()> {
                             shared.store.update_op(op.id, &serde_json::to_string(&ops)?)?;
                             refused.extend(these);
                             first_refusal.get_or_insert(e);
+                            sent_now += 1;
                             continue;
                         }
                     }
@@ -1816,6 +2044,10 @@ async fn run_outbox(shared: &Shared, conn: &mut Connection) -> Result<()> {
                 },
             });
             shared.emit(CoreEvent::FoldersChanged { account_id: shared.account.id });
+        }
+        // Stepped aside: the rest stays queued (said above what was put back so far).
+        if paused {
+            return Ok(());
         }
         match failure {
             None => {

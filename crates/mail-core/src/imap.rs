@@ -498,6 +498,85 @@ impl Connection {
         Ok((mb.exists, mb.unseen.unwrap_or(0)))
     }
 
+    /// The server's hierarchy separator under `parent` (a raw name), or at the top ("" when it
+    /// has no hierarchy).
+    pub async fn separator(&mut self, parent: Option<&str>) -> Result<String> {
+        let names: Vec<_> = self.session.list(Some(""), Some(parent.unwrap_or(""))).await?.try_collect().await?;
+        Ok(names.first().and_then(|n| n.delimiter()).unwrap_or("/").to_string())
+    }
+
+    /// Where a folder could go: the server's separator under `parent` (a raw name; None: at the
+    /// top), and whether that folder takes folders under it (not with `\NoInferiors`).
+    pub async fn folder_room(&mut self, parent: Option<&str>) -> Result<(String, bool)> {
+        let names: Vec<_> = self.session.list(Some(""), Some(parent.unwrap_or(""))).await?.try_collect().await?;
+        let Some(n) = names.first() else { return Ok(("/".into(), parent.is_none())) };
+        let takes = parent.is_none() || !n.attributes().iter().any(|a| matches!(a, NameAttribute::NoInferiors));
+        Ok((n.delimiter().unwrap_or("/").to_string(), takes))
+    }
+
+    /// Move every message in `from` to `to` (raw names): UID MOVE, or COPY, \Deleted and EXPUNGE.
+    pub async fn move_all(&mut self, from: &str, to: &str) -> Result<()> {
+        let mb = self.select(from).await?;
+        if mb.exists == 0 {
+            return Ok(());
+        }
+        if self.caps.move_ext {
+            self.session.uid_mv("1:*", to).await.with_context(|| format!("moving the mail in {from} to {to}"))?;
+        } else {
+            self.session.uid_copy("1:*", to).await.with_context(|| format!("copying the mail in {from} to {to}"))?;
+            let r: Vec<_> = self.session.uid_store("1:*", "+FLAGS.SILENT (\\Deleted)").await?.try_collect().await?;
+            drop(r);
+            // The folder goes next: expunging all of it takes nothing of another client's.
+            let r: Vec<_> = self.session.expunge().await?.try_collect().await?;
+            drop(r);
+        }
+        Ok(())
+    }
+
+    /// Make the folder `raw_name` and subscribe to it (Exchange shows only subscribed folders;
+    /// see `list_folders`). A refused subscription is only logged: the folder is there.
+    pub async fn create_folder(&mut self, raw_name: &str) -> Result<()> {
+        self.session.create(raw_name).await.with_context(|| format!("creating {raw_name}"))?;
+        if let Err(e) = self.session.subscribe(raw_name).await {
+            tracing::warn!("subscribing to the new folder {raw_name}: {}", readable(&anyhow::Error::from(e)));
+        }
+        Ok(())
+    }
+
+    /// Delete the folder `raw_name` on the server (on Gmail its label: the messages stay in All
+    /// Mail; elsewhere the messages in it go with it). Not one with subfolders: delete those first.
+    pub async fn delete_folder(&mut self, raw_name: &str) -> Result<()> {
+        // Not while it's selected here (some servers refuse; CLOSE only expunges what was
+        // already marked deleted, in a folder about to go).
+        if self.selected.as_deref() == Some(raw_name) {
+            self.session.close().await.with_context(|| format!("closing {raw_name}"))?;
+            self.selected = None;
+        }
+        let _ = self.session.unsubscribe(raw_name).await;
+        self.session.delete(raw_name).await.with_context(|| format!("deleting {raw_name}"))?;
+        Ok(())
+    }
+
+    /// Rename the folder `from` to `to` (raw names); its subfolders move along (RFC 3501). The
+    /// subscription follows it, best effort.
+    pub async fn rename_folder(&mut self, from: &str, to: &str) -> Result<()> {
+        if self.selected.as_deref() == Some(from) {
+            self.session.close().await.with_context(|| format!("closing {from}"))?;
+            self.selected = None;
+        }
+        self.session.rename(from, to).await.with_context(|| format!("renaming {from} to {to}"))?;
+        self.resubscribe(from, to).await;
+        Ok(())
+    }
+
+    /// Move a subscription from a folder's old name to its new one (a rename), best effort.
+    pub async fn resubscribe(&mut self, from: &str, to: &str) {
+        let _ = self.session.unsubscribe(from).await;
+        if let Err(e) = self.session.subscribe(to).await {
+            tracing::warn!("subscribing to the renamed folder {to}: {}", readable(&anyhow::Error::from(e)));
+        }
+    }
+
     /// The fetch query for header sync.
     pub fn header_query(&self) -> String {
         let gm = if self.caps.gmail { " X-GM-MSGID X-GM-LABELS" } else { "" };
@@ -986,6 +1065,67 @@ pub fn decode_mutf7(s: &str) -> String {
     out
 }
 
+/// Encode a mailbox name in IMAP modified UTF-7 (RFC 3501 §5.1.3): the reverse of
+/// [`decode_mutf7`].
+pub fn encode_mutf7(s: &str) -> String {
+    use base64::Engine;
+    let engine = base64::engine::general_purpose::STANDARD_NO_PAD;
+    let mut out = String::with_capacity(s.len());
+    let mut wide: Vec<u16> = Vec::new();
+    let flush = |wide: &mut Vec<u16>, out: &mut String| {
+        if wide.is_empty() {
+            return;
+        }
+        let bytes: Vec<u8> = wide.iter().flat_map(|u| u.to_be_bytes()).collect();
+        out.push('&');
+        out.push_str(&engine.encode(bytes).replace('/', ","));
+        out.push('-');
+        wide.clear();
+    };
+    for c in s.chars() {
+        if (' '..='~').contains(&c) {
+            flush(&mut wide, &mut out);
+            if c == '&' {
+                out.push_str("&-");
+            } else {
+                out.push(c);
+            }
+        } else {
+            let mut buf = [0u16; 2];
+            wide.extend_from_slice(c.encode_utf16(&mut buf));
+        }
+    }
+    flush(&mut wide, &mut out);
+    out
+}
+
+/// The raw (modified UTF-7) name of a new folder `name` under `parent` (a raw name; None: at
+/// the top), with the server's separator `sep`; or why `name` can't be one.
+pub fn new_folder_raw(parent: Option<&str>, name: &str, sep: &str) -> std::result::Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Give the folder a name.".into());
+    }
+    if !sep.is_empty() && name.contains(sep) {
+        return Err(format!("A folder's name can't have \"{sep}\" in it (it separates folders on this server)."));
+    }
+    if name.contains(['*', '%']) || name.chars().any(char::is_control) {
+        return Err("A folder's name can't have * or % in it.".into());
+    }
+    let own = encode_mutf7(name);
+    Ok(match parent {
+        Some(p) => format!("{p}{sep}{own}"),
+        None => own,
+    })
+}
+
+/// A folder's raw name after renaming it to `name`: the same parent (the part before its last
+/// separator `sep`), the new last part.
+pub fn renamed_raw(raw: &str, name: &str, sep: &str) -> std::result::Result<String, String> {
+    let parent = if sep.is_empty() { None } else { raw.rsplit_once(sep).map(|(p, _)| p) };
+    new_folder_raw(parent, name, sep)
+}
+
 /// Server settings for any address: well-known domains first, then the domain's MX records,
 /// which reveal Google Workspace and Microsoft 365 custom domains.
 pub async fn discover_server(email: &str) -> Option<(&'static str, u16, crate::model::Provider)> {
@@ -1058,6 +1198,35 @@ mod tests {
         keep_subscribed(&mut folders, &subscribed);
         let names: Vec<_> = folders.iter().map(|f| f.raw_name.as_str()).collect();
         assert_eq!(names, ["INBOX", "Sent Items", "Projects", "Projects/Acme", "Work"]);
+    }
+
+    #[test]
+    fn mutf7_both_ways() {
+        for name in ["INBOX", "Tom & Jerry", "Entwürfe", "日本語", "Ünïcødé & more / stuff", "😀 emoji", "&", "a&b&"] {
+            assert_eq!(decode_mutf7(&encode_mutf7(name)), name, "{name}");
+        }
+        assert_eq!(encode_mutf7("Tom & Jerry"), "Tom &- Jerry");
+        assert_eq!(encode_mutf7("Entwürfe"), "Entw&APw-rfe");
+        assert_eq!(encode_mutf7("日本語"), "&ZeVnLIqe-");
+    }
+
+    #[test]
+    fn a_renamed_folder_s_name() {
+        assert_eq!(renamed_raw("Work/Clients", "Customers", "/").unwrap(), "Work/Customers");
+        assert_eq!(renamed_raw("Receipts", "Bills & Receipts", "/").unwrap(), "Bills &- Receipts");
+        assert_eq!(renamed_raw("INBOX.Work", "Job", ".").unwrap(), "INBOX.Job");
+        assert!(renamed_raw("Work", "a/b", "/").is_err());
+    }
+
+    #[test]
+    fn a_new_folder_s_name() {
+        assert_eq!(new_folder_raw(None, " Receipts ", "/").unwrap(), "Receipts");
+        assert_eq!(new_folder_raw(Some("Work"), "Entwürfe", "/").unwrap(), "Work/Entw&APw-rfe");
+        assert_eq!(new_folder_raw(Some("INBOX"), "Projects", ".").unwrap(), "INBOX.Projects");
+        assert!(new_folder_raw(None, "  ", "/").is_err());
+        assert!(new_folder_raw(None, "a/b", "/").is_err(), "the separator");
+        assert!(new_folder_raw(None, "a.b", "/").is_ok(), "another server's separator is fine");
+        assert!(new_folder_raw(None, "all*", "/").is_err());
     }
 
     #[test]

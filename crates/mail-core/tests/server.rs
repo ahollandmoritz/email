@@ -627,3 +627,131 @@ async fn deleting_a_draft_that_replaced_a_server_draft_leaves_that_in_trash() {
     in_trash().await;
     assert!(a.subjects(FolderRole::Drafts).is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folders_are_made_deleted_into_trash_and_for_good_from_there() {
+    let Some(s) = servers() else { return };
+    let user = new_user("folders");
+    let mut other = other_client(&s, &user).await;
+    let a = app(&s, &user).await;
+    folders_listed(&a).await;
+    let listed = |path: &[&str]| a.core.folders(a.account.id).unwrap().into_iter().find(|f| f.path == path);
+    let by_id = |id: i64| a.core.folders(a.account.id).unwrap().into_iter().find(|f| f.id == id);
+    let names_of = |names: &[async_imap::types::Name]| names.iter().map(|n| imap::decode_mutf7(n.name())).collect::<Vec<_>>();
+
+    // At the top, then one under it, its name with characters IMAP encodes.
+    let work = a.core.create_folder(a.account.id, None, "Work & Play").await.expect("a top folder");
+    assert_eq!(listed(&["Work & Play"]).map(|f| f.id), Some(work));
+    let sub = a.core.create_folder(a.account.id, Some(work), "Entwürfe").await.expect("a subfolder");
+    assert_eq!(listed(&["Work & Play", "Entwürfe"]).map(|f| f.id), Some(sub));
+    let names: Vec<_> = other.session.list(Some(""), Some("*")).await.unwrap().try_collect::<Vec<_>>().await.unwrap();
+    let sep = names[0].delimiter().unwrap_or("/").to_string();
+    assert!(names_of(&names).contains(&format!("Work & Play{sep}Entwürfe")));
+    // Not twice, nor with the separator in its name.
+    assert!(a.core.create_folder(a.account.id, None, "work & play").await.is_err());
+    assert!(a.core.create_folder(a.account.id, None, "a/b").await.is_err());
+    // Inbox and the like stay.
+    assert!(a.core.delete_folder(a.folder(FolderRole::Inbox).id, 0).await.is_err());
+
+    // Mail in the subfolder (put there by another client). Deleted: into Trash, its subfolder
+    // and mail along, the same folders (ids) as before; nothing asked, nothing lost.
+    let raw_sub = by_id(sub).unwrap().raw_name;
+    append(&mut other, &raw_sub, &raw_message("Jane Doe <jane@example.test>", &user, "Keep me", 1), None).await;
+    let r = a.core.delete_folder(work, 0).await.expect("into Trash");
+    assert_eq!(r, mail_core::FolderDeleted { deleted: true, messages: 0, trashed: true, kept: true });
+    assert_eq!(by_id(work).unwrap().path, vec!["Trash", "Work & Play"]);
+    assert_eq!(by_id(sub).unwrap().path, vec!["Trash", "Work & Play", "Entwürfe"]);
+    let names: Vec<_> = other.session.list(Some(""), Some("*")).await.unwrap().try_collect::<Vec<_>>().await.unwrap();
+    assert!(names_of(&names).contains(&format!("Trash{sep}Work & Play{sep}Entwürfe")), "{:?}", names_of(&names));
+    assert!(!names_of(&names).contains(&"Work & Play".to_string()));
+    let raw_sub = by_id(sub).unwrap().raw_name;
+    assert_eq!(other.status(&raw_sub).await.unwrap().0, 1, "its mail with it");
+    // Undo: back where it was, still the same folders.
+    a.core.move_folder(work, None, "Work & Play").await.expect("back");
+    assert_eq!(by_id(work).unwrap().path, vec!["Work & Play"]);
+    assert_eq!(by_id(sub).unwrap().path, vec!["Work & Play", "Entwürfe"]);
+
+    // A second "Work & Play" in Trash is "Work & Play 2".
+    a.core.delete_folder(work, 0).await.unwrap();
+    let again = a.core.create_folder(a.account.id, None, "Work & Play").await.unwrap();
+    a.core.delete_folder(again, 0).await.unwrap();
+    assert_eq!(by_id(again).unwrap().path, vec!["Trash", "Work & Play 2"]);
+
+    // From Trash, deleted for good: the server's count stops it until warned about.
+    let r = a.core.delete_folder(work, 0).await.expect("asked");
+    assert_eq!(r, mail_core::FolderDeleted { deleted: false, messages: 1, trashed: false, kept: false });
+    assert!(by_id(work).is_some() && by_id(sub).is_some());
+    let r = a.core.delete_folder(work, 1).await.expect("deleted");
+    assert!(r.deleted && !r.trashed);
+    assert!(by_id(work).is_none() && by_id(sub).is_none());
+    let names: Vec<_> = other.session.list(Some(""), Some("*")).await.unwrap().try_collect::<Vec<_>>().await.unwrap();
+    assert!(!names_of(&names).iter().any(|n| n == &format!("Trash{sep}Work & Play") || n.starts_with(&format!("Trash{sep}Work & Play{sep}"))), "gone on the server");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mail_moved_out_of_a_folder_goes_before_the_folder_changes() {
+    let Some(s) = servers() else { return };
+    let user = new_user("flushfirst");
+    let mut other = other_client(&s, &user).await;
+    let a = app(&s, &user).await;
+    folders_listed(&a).await;
+    let x = a.core.create_folder(a.account.id, None, "Projects").await.unwrap();
+    let raw_x = a.core.folders(a.account.id).unwrap().into_iter().find(|f| f.id == x).unwrap().raw_name;
+    for n in 1..=3 {
+        append(&mut other, &raw_x, &raw_message("Jane Doe <jane@example.test>", &user, &format!("Plan {n}"), n), None).await;
+    }
+    a.core.open_folder(x).unwrap();
+    until("3 in Projects", 30, || a.core.list_messages(x, 0, 10).map(|p| p.total == 3).unwrap_or(false)).await;
+    // Moved to the Inbox (still in its undo window), then the folder deleted at once: the move
+    // goes first, so the mail is in the Inbox on the server, not in Trash with the folder.
+    let ids: Vec<i64> = a.core.list_messages(x, 0, 10).unwrap().messages.iter().map(|m| m.id).collect();
+    let inbox = a.folder(FolderRole::Inbox);
+    let moved = a.core.apply_action(Action::Move { target_folder_id: inbox.id }, &ids, x).unwrap();
+    assert!(moved.undoable);
+    let r = a.core.delete_folder(x, 0).await.expect("deleted");
+    assert!(r.trashed);
+    for n in 1..=3 {
+        assert_eq!(on_server(&mut other, "INBOX", &format!("Plan {n}")).await.len(), 1, "Plan {n} in the Inbox");
+    }
+    let trashed = a.core.folders(a.account.id).unwrap().into_iter().find(|f| f.id == x).unwrap().raw_name;
+    assert_eq!(other.status(&trashed).await.unwrap().0, 0, "the folder went to Trash empty");
+    // Sent: too late to undo the move.
+    assert!(a.core.undo_action(moved.op_id.unwrap()).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renamed_folder_keeps_its_mail_and_takes_its_subfolders_along() {
+    let Some(s) = servers() else { return };
+    let user = new_user("rename");
+    let mut other = other_client(&s, &user).await;
+    let a = app(&s, &user).await;
+    folders_listed(&a).await;
+    let by_id = |id: i64| a.core.folders(a.account.id).unwrap().into_iter().find(|f| f.id == id);
+
+    let projects = a.core.create_folder(a.account.id, None, "Projects").await.unwrap();
+    let year = a.core.create_folder(a.account.id, Some(projects), "2026").await.unwrap();
+    a.core.create_folder(a.account.id, None, "Done").await.unwrap();
+    let raw_year = by_id(year).unwrap().raw_name;
+    append(&mut other, &raw_year, &raw_message("Jane Doe <jane@example.test>", &user, "Plans", 1), None).await;
+    a.core.open_folder(year).unwrap();
+    until("the message in Projects/2026", 30, || a.core.list_messages(year, 0, 10).map(|p| p.total == 1).unwrap_or(false)).await;
+
+    // Not to a name beside it already.
+    assert!(a.core.rename_folder(projects, "done").await.is_err());
+    // Renamed: the same folders (ids), new names, here and on the server; the message stays.
+    a.core.rename_folder(projects, "Archive & Old").await.expect("renamed");
+    assert_eq!(by_id(projects).unwrap().path, vec!["Archive & Old"]);
+    assert_eq!(by_id(year).unwrap().path, vec!["Archive & Old", "2026"]);
+    assert_eq!(a.core.list_messages(year, 0, 10).unwrap().total, 1, "kept, not dropped");
+    let names: Vec<String> =
+        other.session.list(Some(""), Some("*")).await.unwrap().try_collect::<Vec<_>>().await.unwrap().iter().map(|n| imap::decode_mutf7(n.name())).collect();
+    assert!(names.iter().any(|n| n == "Archive & Old") && names.iter().any(|n| n.starts_with("Archive & Old") && n.ends_with("2026")), "{names:?}");
+    assert!(!names.iter().any(|n| n.starts_with("Projects")));
+    // Still in sync afterwards: mail put there now arrives.
+    let raw_year = by_id(year).unwrap().raw_name;
+    append(&mut other, &raw_year, &raw_message("Jane Doe <jane@example.test>", &user, "More plans", 2), None).await;
+    a.core.open_folder(year).unwrap();
+    until("new mail in the renamed folder", 30, || a.core.list_messages(year, 0, 10).map(|p| p.total == 2).unwrap_or(false)).await;
+    // Inbox and the like keep their names.
+    assert!(a.core.rename_folder(a.folder(FolderRole::Inbox).id, "Post").await.is_err());
+}

@@ -1287,6 +1287,30 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// A folder renamed on the server from `from` to `to` (raw names; `sep` the server's
+    /// separator), its subfolders with it: their rows take the new names and paths, keeping their
+    /// ids, messages and sync state.
+    pub fn rename_folder_rows(&self, account_id: i64, from: &str, to: &str, sep: &str) -> Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let rows: Vec<(i64, String)> = {
+            let mut stmt = tx.prepare("SELECT id, raw_name FROM folders WHERE account_id=?1")?;
+            stmt.query_map([account_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        for (id, raw) in rows {
+            let under = !sep.is_empty() && raw.strip_prefix(from).is_some_and(|rest| rest.starts_with(sep));
+            if raw != from && !under {
+                continue;
+            }
+            let new_raw = format!("{to}{}", &raw[from.len()..]);
+            let decoded = crate::imap::decode_mutf7(&new_raw);
+            let path: Vec<String> = if sep.is_empty() { vec![decoded] } else { decoded.split(sep).map(str::to_string).collect() };
+            tx.execute("UPDATE folders SET raw_name=?2, path=?3 WHERE id=?1", params![id, new_raw, serde_json::to_string(&path)?])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn folder(&self, folder_id: i64) -> Result<Option<(i64, String)>> {
         Ok(self
             .db()
@@ -3681,6 +3705,55 @@ impl Store {
         Ok(snap)
     }
 
+    /// Per account, the commands of queued actions still to go to the server: those under way or
+    /// due, and those waiting to try again; not those in their undo window (just made).
+    pub fn pending_action_counts(&self, now_ms: i64) -> Result<Vec<(i64, u32)>> {
+        let db = self.rdb();
+        let mut stmt = db.prepare_cached(
+            "SELECT account_id, sum(json_array_length(ops)) FROM pending_ops
+             WHERE started=1 OR attempts>0 OR not_before<=?1 GROUP BY account_id ORDER BY account_id",
+        )?;
+        let rows = stmt.query_map([now_ms], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The queued actions (op ids, in queue order) that touch any of `folder_ids` on the server
+    /// (as their source or target), whatever their state: due, under way, waiting to try again,
+    /// or in their undo window. A folder change sends these first (`FolderRequest::touches`).
+    pub fn ops_touching(&self, account_id: i64, folder_ids: &[i64]) -> Result<Vec<i64>> {
+        if folder_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let db = self.rdb();
+        let wanted = serde_json::to_string(folder_ids)?;
+        let mut stmt = db.prepare_cached(
+            "SELECT id FROM pending_ops p WHERE account_id=?1
+               AND EXISTS (SELECT 1 FROM json_each(p.folders) f WHERE f.value IN (SELECT value FROM json_each(?2)))
+             ORDER BY id",
+        )?;
+        let rows = stmt.query_map(params![account_id, wanted], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The first of these ops still queued (see `ops_touching`), marked started (no longer
+    /// cancellable), whether it's due yet or not.
+    pub fn claim_op_among(&self, account_id: i64, ids: &[i64]) -> Result<Option<PendingOp>> {
+        let db = self.db();
+        let wanted = serde_json::to_string(ids)?;
+        let row: Option<PendingOp> = db
+            .query_row(
+                "SELECT id, ops, snapshot, folders, attempts FROM pending_ops
+                 WHERE account_id=?1 AND id IN (SELECT value FROM json_each(?2)) ORDER BY id LIMIT 1",
+                params![account_id, wanted],
+                |r| Ok(PendingOp { id: r.get(0)?, ops: r.get(1)?, snapshot: r.get(2)?, folders: r.get(3)?, attempts: r.get(4)? }),
+            )
+            .optional()?;
+        if let Some(op) = &row {
+            db.execute("UPDATE pending_ops SET started=1 WHERE id=?1", [op.id])?;
+        }
+        Ok(row)
+    }
+
     /// The next due op for an account, marked started (no longer cancellable).
     pub fn claim_due_op(&self, account_id: i64, now_ms: i64) -> Result<Option<PendingOp>> {
         let db = self.db();
@@ -4841,6 +4914,51 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_queued_actions_on_a_folder_are_found_and_taken_first() {
+        let dir = std::env::temp_dir().join(format!("mail-core-touching-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let a = store.insert_account("a@example.com", "a", Provider::Gmail, "h", 993).unwrap();
+        let op = r#"[{"op":"labels","folder":"[Gmail]/All Mail","uid":1,"add":["Work"],"remove":["\\Inbox"]}]"#;
+        // Moved into Work (id 7) from the Inbox (1), in its undo window; one on other folders;
+        // one into Work waiting to try again.
+        let into_work = store.enqueue_ops(a.id, op, "{}", "[1,7]", i64::MAX / 2).unwrap();
+        let elsewhere = store.enqueue_ops(a.id, op, "{}", "[1,3]", 0).unwrap();
+        let again = store.enqueue_ops(a.id, op, "{}", "[7]", 0).unwrap();
+        store.retry_op(again, i64::MAX / 2).unwrap();
+        assert_eq!(store.ops_touching(a.id, &[7, 8]).unwrap(), vec![into_work, again]);
+        assert_eq!(store.ops_touching(a.id, &[3]).unwrap(), vec![elsewhere]);
+        assert!(store.ops_touching(a.id, &[]).unwrap().is_empty());
+        // Taken in queue order, due or not, and no longer undoable.
+        let first = store.claim_op_among(a.id, &[into_work, again]).unwrap().unwrap();
+        assert_eq!(first.id, into_work);
+        assert!(store.cancel_op(into_work).unwrap().is_none(), "started: too late to undo");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn changes_waiting_to_be_sent_are_counted_per_account() {
+        let dir = std::env::temp_dir().join(format!("mail-core-pending-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let a = store.insert_account("a@example.com", "a", Provider::Imap, "h", 993).unwrap();
+        let b = store.insert_account("b@example.com", "b", Provider::Imap, "h", 993).unwrap();
+        let now = 1_000_000;
+        let three = r#"[{"op":"flags","folder":"INBOX","uid":1,"flag":"\\Seen","on":true},{"op":"flags","folder":"INBOX","uid":2,"flag":"\\Seen","on":true},{"op":"flags","folder":"INBOX","uid":3,"flag":"\\Seen","on":true}]"#;
+        let one = r#"[{"op":"flags","folder":"INBOX","uid":4,"flag":"\\Seen","on":true}]"#;
+        store.enqueue_ops(a.id, three, "{}", "[]", now - 1).unwrap();
+        store.enqueue_ops(a.id, one, "{}", "[]", now - 1).unwrap();
+        // In its undo window: not counted yet.
+        let undoable = store.enqueue_ops(b.id, one, "{}", "[]", now + 5_000).unwrap();
+        assert_eq!(store.pending_action_counts(now).unwrap(), vec![(a.id, 4)]);
+        // Waiting to try again after a failure: counted.
+        store.retry_op(undoable, now + 60_000).unwrap();
+        assert_eq!(store.pending_action_counts(now).unwrap(), vec![(a.id, 4), (b.id, 1)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use std::collections::HashMap;
 
     fn rec(uid: u32, gm: u64, labels: &[&str]) -> HeaderRecord {
