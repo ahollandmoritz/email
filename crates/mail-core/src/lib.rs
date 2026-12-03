@@ -2488,6 +2488,21 @@ impl Core {
         self.store.search_ids_with(account_id, folder_id, query, fields, filter, sort, offset, limit)
     }
 
+    /// A search's groups, as `list_groups` gives a folder's (see `Store::search_groups`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn search_groups(
+        &self,
+        account_id: impl Into<Option<i64>>,
+        folder_id: Option<i64>,
+        query: &str,
+        fields: &[&str],
+        filter: &sort::ListFilter,
+        sort: sort::ListSort,
+        bounds: &[i64],
+    ) -> Result<Vec<sort::ListGroup>> {
+        self.store.search_groups(account_id, folder_id, query, fields, filter, sort, bounds)
+    }
+
     /// The folder each search result shows in (see `Store::result_folders`).
     pub fn result_folders(&self, ids: &[i64], folder_id: Option<i64>) -> Result<Vec<(i64, i64)>> {
         self.store.result_folders(ids, folder_id)

@@ -744,6 +744,10 @@ export interface CommandMap {
     args: { accountId: number | null; folderId: number | null; query: string; fields: SearchField[] | null; filter?: ListFilter | null; sort?: ListSort; id: number };
     ret: number | null;
   };
+  search_groups: {
+    args: { accountId: number | null; folderId: number | null; query: string; fields: SearchField[] | null; filter: ListFilter | null; sort: ListSort; bounds: number[] };
+    ret: ListGroup[];
+  };
   search_ids: {
     args: { accountId: number | null; folderId: number | null; query: string; fields: SearchField[] | null; filter: ListFilter | null; sort: ListSort; offset: number; limit: number };
     ret: number[];

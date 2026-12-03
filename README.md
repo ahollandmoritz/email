@@ -86,7 +86,9 @@ Drafts open again with a double-click, including ones written on your phone or i
 **Sort and group** the list from the View options: by date received (grouped into Today,
 Yesterday, this week's days, last weeks and months), or by sender or recipient, A to Z, with
 each person's messages together under their name, or by size, largest first, to find what
-takes the space. **Filter** it to unread or read mail, starred, or messages with attachments.
+takes the space. Click a group's arrow to fold it to its header (⌥/Alt-click, or View options ›
+Collapse all groups, folds them all); search results are grouped the same way. **Filter** it to
+unread or read mail, starred, or messages with attachments.
 Clicking the unread count above the list shows only unread mail (again: all of it); clicking the
 message count shows everything. In Sent and Drafts each message shows who it went to
 ("To: …"), not you.

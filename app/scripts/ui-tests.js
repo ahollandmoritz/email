@@ -2370,6 +2370,97 @@ describe('sorting', () => {
   });
 });
 
+describe('collapsible groups', () => {
+  const heads = (page, layer) => page.locator(`${layer} .group-head .group-label`).allTextContents();
+  const head = (page, layer, label) => page.locator(`${layer} .group-head`, { has: page.locator('.group-label', { hasText: new RegExp(`^${label}$`, 'i') }) });
+  const viewMenu = async (page, layer, item) => {
+    await page.locator(`${layer} .view-menu-btn`).click();
+    await page.locator('.view-menu').getByRole('menuitem', { name: item }).click();
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(250);
+  };
+
+  test('a group folds to its header (with its count), ⌥-click or View options fold them all; ↑↓ skip a folded one; kept when the folder comes back', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const L = '.folder-layer';
+      await page.locator(`${L} .group-head`).first().waitFor();
+      const [first, second] = await heads(page, L);
+      const firstRows = await page.locator(`${L} .row`).count();
+      // One folded: its header stays, with how many it holds; its rows go, the next group comes up.
+      await head(page, L, first).locator('.group-fold').click();
+      await page.waitForTimeout(250);
+      assert.equal(await head(page, L, first).locator('.group-fold').getAttribute('aria-expanded'), 'false');
+      assert.match(await head(page, L, first).locator('.group-count').textContent(), /^\d[\d,]*$/);
+      const firstBox = await head(page, L, first).boundingBox();
+      const secondBox = await head(page, L, second).boundingBox();
+      assert.ok(secondBox.y - firstBox.y < 40, `the next header right under it (${firstBox.y} → ${secondBox.y})`);
+      // ↑ from the next group's first row: past the folded group, so it stays; ↓ moves on.
+      await page.locator(`${L} .row`).first().click();
+      const sel = () => page.locator(`${L} .row.selected .row-subject`).first().textContent();
+      const top = await sel();
+      await page.keyboard.press('ArrowUp');
+      assert.equal(await sel(), top, 'nothing to go up to: the folded group is skipped');
+      await page.keyboard.press('ArrowDown');
+      assert.notEqual(await sel(), top);
+      // ⌥-click an open one: all fold; ⌥-click a folded one: all open.
+      await head(page, L, second).locator('.group-fold').click({ modifiers: ['Alt'] });
+      await page.waitForTimeout(250);
+      assert.equal(await page.locator(`${L} .row`).count(), 0, 'only headers');
+      assert.ok((await heads(page, L)).length > 5, 'every group in view');
+      await head(page, L, first).locator('.group-fold').click({ modifiers: ['Alt'] });
+      await page.waitForTimeout(250);
+      assert.ok((await page.locator(`${L} .row`).count()) >= firstRows - 1, 'all open again');
+      // View options does the same, and says ⌥-click does.
+      await page.locator(`${L} .view-menu-btn`).click();
+      assert.match(await page.locator('.view-menu .vm-item', { hasText: 'Collapse all groups' }).locator('kbd').textContent(), /click/);
+      await page.keyboard.press('Escape');
+      await viewMenu(page, L, 'Collapse all groups');
+      assert.equal(await page.locator(`${L} .row`).count(), 0);
+      await viewMenu(page, L, 'Expand all groups');
+      assert.ok((await page.locator(`${L} .row`).count()) > 0);
+      // One folded, another folder and back: still folded.
+      await head(page, L, first).locator('.group-fold').click();
+      await page.locator('.sidebar .folder', { hasText: 'Receipts' }).first().click();
+      await page.waitForTimeout(400);
+      await page.locator('.sidebar .folder', { hasText: 'Inbox' }).first().click();
+      await head(page, L, first).waitFor();
+      assert.equal(await head(page, L, first).locator('.group-fold').getAttribute('aria-expanded'), 'false', 'kept');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('search results are grouped as a folder is (by date, or by sender), and fold the same; their headers have no trash', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const L = '.search-layer';
+      await page.fill('.search-field input', 'Northwind');
+      await page.locator(`${L} .group-head`).first().waitFor();
+      assert.equal(await page.locator(`${L} .group-del`).count(), 0, 'results are in several folders: pick, then delete');
+      const total = Number((await page.locator('.search-count span').first().textContent()).replace(/[^\d]/g, ''));
+      // By sender: folded, the groups add up to the results.
+      await page.locator(`${L} .view-menu-btn`).click();
+      await page.locator('.view-menu').getByRole('menuitemradio', { name: 'From' }).click();
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(500);
+      await viewMenu(page, L, 'Collapse all groups');
+      const counts = await page.locator(`${L} .group-head .group-count`).allTextContents();
+      assert.ok(counts.length >= 2, `several senders: ${counts}`);
+      assert.equal(counts.reduce((n, c) => n + Number(c.replace(/[^\d]/g, '')), 0), total);
+      assert.ok((await heads(page, L)).some((h) => /northwind air/i.test(h)));
+      // The folder behind the search wasn't folded.
+      await page.fill('.search-field input', '');
+      await page.locator('.folder-layer .row').first().waitFor();
+      assert.ok((await page.locator('.folder-layer .row').count()) > 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('group headers', () => {
   test("a header's click picks its group; its trash deletes them all after asking", async () => {
     const { page, errors, close } = await open({ threaded: false });

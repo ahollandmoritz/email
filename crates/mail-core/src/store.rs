@@ -2054,6 +2054,77 @@ impl Store {
         Ok(ids.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// A search's groups, as `list_groups` gives a folder's, in the order its pages show the
+    /// results: by `sort`, the count in each of the date periods `bounds` mark (newest first),
+    /// or a group per sender or recipient (A to Z, labelled from its newest message), or per
+    /// size range (largest first).
+    #[allow(clippy::too_many_arguments)]
+    pub fn search_groups(
+        &self,
+        account_id: impl Into<Option<i64>>,
+        folder_id: Option<i64>,
+        query: &str,
+        fields: &[&str],
+        filter: &ListFilter,
+        sort: ListSort,
+        bounds: &[i64],
+    ) -> Result<Vec<ListGroup>> {
+        let Some((scope, args)) = self.search_scope(account_id.into(), folder_id, query, fields, filter, 0, 0)? else {
+            return Ok(vec![]);
+        };
+        let db = self.rdb();
+        // ?3/?4 unused here but kept, so the numbering is the same as the search's.
+        let scope = format!("{scope} AND ?3 IS NOT NULL AND ?4 IS NOT NULL");
+        let params = || rusqlite::params_from_iter(args.iter().map(|b| b.as_ref()));
+        match sort {
+            ListSort::Received => {
+                let mut counts = vec![0u32; bounds.len() + 1];
+                let mut stmt = db.prepare(&format!("SELECT m.date FROM messages m WHERE {scope}"))?;
+                let mut rows = stmt.query(params())?;
+                while let Some(r) = rows.next()? {
+                    let d: i64 = r.get(0)?;
+                    counts[bounds.partition_point(|&b| b > d)] += 1;
+                }
+                Ok(counts.into_iter().map(|count| ListGroup { label: None, count }).collect())
+            }
+            ListSort::Size => {
+                let mut counts = [0u32; crate::sort::SIZE_RANGES.len()];
+                let mut stmt = db.prepare(&format!("SELECT m.size FROM messages m WHERE {scope}"))?;
+                let mut rows = stmt.query(params())?;
+                while let Some(r) = rows.next()? {
+                    counts[crate::sort::size_range(r.get(0)?)] += 1;
+                }
+                Ok(counts
+                    .into_iter()
+                    .zip(crate::sort::SIZE_RANGES)
+                    .filter(|(count, _)| *count > 0)
+                    .map(|(count, (_, label))| ListGroup { label: Some(label.to_string()), count })
+                    .collect())
+            }
+            ListSort::From | ListSort::To => {
+                let k = sort.key_sql().unwrap_or_default();
+                // The label comes from the group's newest message (bare columns go with max()).
+                let mut stmt = db.prepare(&format!(
+                    "SELECT {k} AS k, m.from_name, m.from_addr, m.to_addrs, max(m.date), count(*)
+                     FROM messages m WHERE {scope} GROUP BY k ORDER BY k"
+                ))?;
+                let rows = stmt.query_map(params(), |r| {
+                    let key: String = r.get(0)?;
+                    let (name, addr, to): (String, String, String) = (r.get(1)?, r.get(2)?, r.get(3)?);
+                    let shown = if key == crate::sort::NOBODY {
+                        String::new()
+                    } else if sort == ListSort::From {
+                        crate::sort::sender_shown(&name, &addr).to_string()
+                    } else {
+                        crate::sort::recipient_shown(&to)
+                    };
+                    Ok(ListGroup { label: Some(shown), count: r.get(5)? })
+                })?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            }
+        }
+    }
+
     /// The folder each search result shows in (the one a search started in, `folder_id`, or
     /// else its most specific: see `RESULT_FOLDER`), for acting on several results at once:
     /// (message, folder) pairs, in `ids`' order; a message in no folder anymore is left out.
@@ -5944,6 +6015,31 @@ mod tests {
                 assert_eq!(store.search_index_of_with(None, None, "report", &[], &all, sort, m.id).unwrap(), Some(i as u32));
             }
         }
+        // Grouped as the pages run: each group's rows together, in the groups' order.
+        for sort in [ListSort::Received, ListSort::From, ListSort::To, ListSort::Size] {
+            let page = store.search_with(None, None, "report", &[], &all, sort, 0, 50).unwrap().messages;
+            // (By date: one period boundary between the newest result and the rest.)
+            let bounds = [page.iter().map(|m| m.date).max().unwrap()];
+            let groups = store.search_groups(None, None, "report", &[], &all, sort, &bounds).unwrap();
+            assert_eq!(groups.iter().map(|g| g.count as usize).sum::<usize>(), page.len(), "{sort:?}: every result in a group");
+            if sort == ListSort::From {
+                // One per sender, labelled with it, in the pages' order.
+                let mut at = 0;
+                for g in &groups {
+                    let label = g.label.clone().unwrap();
+                    for m in &page[at..at + g.count as usize] {
+                        assert_eq!(crate::sort::sender_shown(&m.from_name, &m.from_addr), label, "{label}'s rows together");
+                    }
+                    at += g.count as usize;
+                }
+                assert!(groups.len() >= 2, "several senders: {groups:?}");
+            }
+            if sort == ListSort::Received {
+                assert_eq!(groups.len(), 2);
+                assert!(groups[0].count >= 1, "the newest in the first period");
+            }
+        }
+        assert!(store.search_groups(None, None, "nothing-matches-this", &[], &all, ListSort::From, &[]).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
