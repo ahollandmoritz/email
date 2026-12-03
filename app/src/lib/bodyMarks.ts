@@ -25,34 +25,40 @@ const MARK = 'search-hit';
 /** Text in these isn't the message's to mark. */
 const SKIP = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'NOSCRIPT', 'TITLE']);
 
-/** Take out the marks put in before. */
-export function unmarkWords(doc: Document): void {
-  const marks = doc.querySelectorAll(`mark.${MARK}`);
+/** Take out the marks put in before (the search's, or those of `cls`). */
+export function unmarkWords(doc: Document, cls = MARK): void {
+  const marks = doc.querySelectorAll(`mark.${cls}`);
   const parents = new Set<Node>();
   for (const m of marks) {
     const p = m.parentNode;
     if (!p) continue;
-    p.replaceChild(doc.createTextNode(m.textContent ?? ''), m);
+    // Unwrapped, not replaced by its text: another kind of mark inside it (find's) stays.
+    while (m.firstChild) p.insertBefore(m.firstChild, m);
+    p.removeChild(m);
     parents.add(p);
   }
   for (const p of parents) p.normalize();
 }
 
+// As in the list's rows (set on the mark: the message's own styles are its own).
+const SEARCH_STYLE = 'background: rgba(255, 204, 0, 0.42); color: inherit; border-radius: 2px;';
+
 /** Mark every match of `re` (from `highlightRegex`: group 1 the boundary, group 2 the word) in
- *  the document's text. Returns how many. */
-export function markWords(doc: Document, re: RegExp): number {
+ *  the document's text, as `<mark class={cls} style={style}>` (the search's by default).
+ *  Returns the marks, in the text's order. */
+export function markWords(doc: Document, re: RegExp, cls = MARK, style = SEARCH_STYLE): HTMLElement[] {
   const root = doc.body;
-  if (!root) return 0;
+  if (!root) return [];
   const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: (n) => {
       const el = n.parentElement;
-      if (!el || SKIP.has(el.tagName) || el.closest(`mark.${MARK}`)) return NodeFilter.FILTER_REJECT;
+      if (!el || SKIP.has(el.tagName) || el.closest(`mark.${cls}`)) return NodeFilter.FILTER_REJECT;
       return n.nodeValue && n.nodeValue.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
     },
   });
   const nodes: Text[] = [];
   for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n as Text);
-  let count = 0;
+  const out: HTMLElement[] = [];
   for (const node of nodes) {
     const text = node.nodeValue ?? '';
     re.lastIndex = 0;
@@ -65,18 +71,17 @@ export function markWords(doc: Document, re: RegExp): number {
     for (const h of hits) {
       if (h.start > last) frag.append(text.slice(last, h.start));
       const mark = doc.createElement('mark');
-      mark.className = MARK;
-      // As in the list's rows (set here: the message's own styles are its own).
-      mark.style.cssText = 'background: rgba(255, 204, 0, 0.42); color: inherit; border-radius: 2px;';
+      mark.className = cls;
+      mark.style.cssText = style;
       mark.textContent = text.slice(h.start, h.start + h.len);
       frag.append(mark);
       last = h.start + h.len;
-      count++;
+      out.push(mark);
     }
     if (last < text.length) frag.append(text.slice(last));
     node.parentNode?.replaceChild(frag, node);
   }
-  return count;
+  return out;
 }
 
 /** Keep a message frame's marks in step with the search, until `dispose`. */
@@ -94,7 +99,7 @@ export function watchBodyMarks(frame: HTMLIFrameElement): () => void {
 }
 
 /** Ranges of every match of `re` in the element's text (for the Highlight API). */
-function matchRanges(root: Element, re: RegExp): Range[] {
+export function matchRanges(root: Element, re: RegExp): Range[] {
   const doc = root.ownerDocument;
   const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const out: Range[] = [];

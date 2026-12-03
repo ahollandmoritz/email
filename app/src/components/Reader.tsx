@@ -12,6 +12,7 @@ import { cacheClear, cacheGet, cacheMarkRemoteAllowed, cachePut, onMessageReady,
 import { linkify, longDate } from '../lib/format';
 import { domainRules } from '../lib/privacy';
 import { watchPlainMarks } from '../lib/bodyMarks';
+import { noteBodyShown } from '../lib/findInMessage';
 import { patchSelectedSummary, readChangeCount, readerMessageId, restorePending, searchActive, selectedFolderId, selectedMessageId, selectedSummary } from '../state';
 import { HeaderActions, type ActionTarget } from './Actions';
 import { pendingSnooze } from './Snooze';
@@ -219,6 +220,8 @@ export function PlainBody(props: { text: string; sender?: string; messageId?: nu
         // The search's words, painted over the text while searching.
         const stop = watchPlainMarks(el);
         onCleanup(stop);
+        // Find in the message looks again (once it's in the page).
+        queueMicrotask(noteBodyShown);
       }}
       class="plain"
       tabIndex={-1}

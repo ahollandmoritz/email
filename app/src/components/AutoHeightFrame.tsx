@@ -6,6 +6,7 @@ import { mailImageUrl } from '../api';
 import { watchFrameLinks } from './LinkPeek';
 import { watchFrameMenu } from './BodyMenu';
 import { watchBodyMarks } from '../lib/bodyMarks';
+import { noteBodyShown } from '../lib/findInMessage';
 
 /**
  * Sandboxed HTML body that grows to its content height.
@@ -92,7 +93,10 @@ export function AutoHeightFrame(props: {
       zoomableImages(doc, () => measure());
       if (props.remote && httpPictures()) rescueHttpImages(doc, mailImageUrl);
       unmark?.();
-      if (props.marks) unmark = watchBodyMarks(f);
+      if (props.marks) {
+        unmark = watchBodyMarks(f);
+        noteBodyShown();
+      }
       props.onLoad?.(f);
       last = -1;
       measure();
