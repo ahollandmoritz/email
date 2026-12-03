@@ -1208,11 +1208,13 @@ export function Composer() {
 
   // Reply ⇄ Reply all: the recipients each would fill in, to switch between them.
   const [replyCtx, setReplyCtx] = createSignal<{ reply: ReplyRecipients; replyAll: ReplyRecipients } | null>(null);
+  /** The two lists, on their way: a switch clicked before they're in waits for them. */
+  let replyCtxLoad: Promise<void> | undefined;
   onMount(() => {
     const id = c().replyingTo;
     if (id == null || (c().mode !== 'reply' && c().mode !== 'replyAll')) return;
-    void Promise.all([api.replyContext(id, 'reply'), api.replyContext(id, 'replyAll')])
-      .then(([r, all]) => setReplyCtx({ reply: { to: r.to, cc: r.cc }, replyAll: { to: all.to, cc: all.cc } }))
+    replyCtxLoad = Promise.all([api.replyContext(id, 'reply'), api.replyContext(id, 'replyAll')])
+      .then(([r, all]) => void setReplyCtx({ reply: { to: r.to, cc: r.cc }, replyAll: { to: all.to, cc: all.cc } }))
       .catch(() => {});
   });
   /** Reply all would add no one: nothing to switch to. */
@@ -1222,7 +1224,9 @@ export function Composer() {
     const set = (r: ReplyRecipients) => [...r.to, ...r.cc].map((a) => a.addr.toLowerCase()).sort().join(' ');
     return set(k.reply) === set(k.replyAll);
   };
-  function switchMode(mode: 'reply' | 'replyAll') {
+  async function switchMode(mode: 'reply' | 'replyAll') {
+    // Clicked as the window opened, before both lists were in: then, not ignored.
+    if (!replyCtx()) await replyCtxLoad;
     const cur = c();
     const k = replyCtx();
     if (!k || cur.mode === mode || (cur.mode !== 'reply' && cur.mode !== 'replyAll')) return;

@@ -674,12 +674,15 @@ describe('compose', () => {
       assert.equal(await on(), 'Reply all');
       const all = await people();
 
+      // (The window updates after the click: wait for it, not read at once.)
       await w.locator('.cmp-mode button', { hasText: /^Reply$/ }).click();
-      assert.equal(await on(), 'Reply');
+      await hasText(w.locator('.cmp-mode button.on'), 'Reply', 'Reply on');
+      await w.waitForFunction(() => document.querySelectorAll('.cmp-fields .addr-chip').length === 1, null, { timeout: 3000 });
       assert.equal((await people()).length, 1, 'only the sender');
 
       await w.locator('.cmp-mode button', { hasText: 'Reply all' }).click();
-      assert.equal(await on(), 'Reply all');
+      await hasText(w.locator('.cmp-mode button.on'), 'Reply all', 'Reply all on');
+      await w.waitForFunction((n) => document.querySelectorAll('.cmp-fields .addr-chip').length === n, all.length, { timeout: 3000 });
       assert.deepEqual(await people(), all);
       assert.deepEqual(errors, []);
     } finally {
@@ -1537,7 +1540,10 @@ describe('search', () => {
     try {
       const count = async (q) => {
         await page.fill('.search-field input', q);
-        await page.waitForTimeout(400);
+        // Its results, once the search is done (the header's spinner gone): not after a fixed
+        // wait, which a busy machine outlasts, counting the last query's rows.
+        await page.waitForTimeout(150);
+        await page.waitForFunction(() => !document.querySelector('.search-layer .search-pending.on'), null, { timeout: 5000 });
         return page.locator('.search-layer .row').count();
       };
       // "package" is only in the text of the order mails ("your package is on its way").
@@ -1604,9 +1610,9 @@ describe('search', () => {
     try {
       // The demo's attachments are found by name ("invoice-2291.pdf").
       await page.fill('.search-field input', 'attachment:invoice');
-      await page.waitForTimeout(500);
+      // (Its results, once they're in: not after a fixed wait, which a busy machine outlasts.)
       const rows = page.locator('.search-layer .row');
-      assert.ok((await rows.count()) > 0);
+      await rows.first().waitFor();
       await rows.first().click();
       const marked = page.locator('.att-chip.att-match');
       await marked.first().waitFor();
@@ -5046,8 +5052,15 @@ describe('answering inline', () => {
       await blocksIn(w, 8);
       await w.keyboard.type('On the markets: agreed.');
       // The line to write in opens where the click was, and stays there as the halves settle.
-      await w.waitForTimeout(1200);
-      const lineTop = (await w.locator('.cmp-editor p', { hasText: 'On the markets' }).boundingBox()).y;
+      // (Measured once they have: not after a fixed wait, which a busy machine outlasts.)
+      const line = w.locator('.cmp-editor p', { hasText: 'On the markets' });
+      let lineTop = (await line.boundingBox()).y;
+      for (let i = 0, still = 0; i < 40 && still < 3; i++) {
+        await w.waitForTimeout(150);
+        const now = (await line.boundingBox()).y;
+        still = Math.abs(now - lineTop) < 1 ? still + 1 : 0;
+        lineTop = now;
+      }
       assert.ok(Math.abs(lineTop - clickedAt) < 12, `opened at ${lineTop}, clicked at ${clickedAt}`);
       assert.equal(await shape(), 'TQQTQTQQQQQ');
       let t = await texts();
