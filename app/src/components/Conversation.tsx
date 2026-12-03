@@ -244,19 +244,71 @@ function ExpandedCard(props: { m: MessageSummary; me: Me; folderTag?: string; ac
 
 function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement) => void }) {
   const t = props.thread;
+  // The whole conversation is loaded (every folder, Trash too), and what's shown is decided
+  // here: this folder's messages, those the View options add (All mail, Include Trash), and
+  // those revealed by a row. The others are rows where they fall, each revealing its own.
   const [state, setState] = createStore<{
-    list: MessageSummary[];
+    all: MessageSummary[];
     loaded: boolean;
     error: string | null;
-    hiddenOther: number;
-    hiddenTrash: number;
-  }>({ list: [], loaded: false, error: null, hiddenOther: 0, hiddenTrash: 0 });
-  /** Local, temporary reveal of this conversation's hidden messages (resets per conversation). */
-  const [revealOther, setRevealOther] = createSignal(false);
-  const [revealTrash, setRevealTrash] = createSignal(false);
-  /** How many each reveal brought in (for the "Hide N …" label). */
-  const [revealedOther, setRevealedOther] = createSignal(0);
-  const [revealedTrash, setRevealedTrash] = createSignal(0);
+  }>({ all: [], loaded: false, error: null });
+  /** Messages revealed by their rows (temporary: resets per conversation and on View changes). */
+  const [revealed, setRevealed] = createSignal<ReadonlySet<number>>(new Set());
+  const kind = (m: MessageSummary): 'here' | 'other' | 'trash' => {
+    if (m.folderId === t.folderId) return 'here';
+    const r = folderById(m.folderId)?.role;
+    return r === 'trash' || r === 'junk' ? 'trash' : 'other';
+  };
+  /** Shown unless hidden by a row: here, or added by the View options. */
+  const shownByDefault = (m: MessageSummary) => {
+    const k = kind(m);
+    return k === 'here' || (k === 'other' && conversationScope() === 'all') || (k === 'trash' && includeTrash());
+  };
+  /** The messages shown, oldest first. */
+  const list = createMemo(() => state.all.filter((m) => shownByDefault(m) || revealed().has(m.id)));
+  /** A row among the cards: Show for hidden messages next to each other, or Hide above ones a
+   *  row revealed. Kept (by its messages) so a card or row isn't redrawn when nothing changed. */
+  type Row = { row: 'show' | 'hide'; ids: number[]; where: string };
+  const rows = new Map<string, Row>();
+  const rowFor = (row: 'show' | 'hide', ms: MessageSummary[]): Row => {
+    const ids = ms.map((m) => m.id);
+    const names = [...new Set(ms.map((m) => folderById(m.folderId)?.displayName ?? 'another folder'))];
+    const where = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+    const key = `${row}:${ids.join(',')}:${where}`;
+    let r = rows.get(key);
+    if (!r) rows.set(key, (r = { row, ids, where }));
+    return r;
+  };
+  /** Cards and rows in date order. */
+  const items = createMemo(() => {
+    const out: (MessageSummary | Row)[] = [];
+    let hidden: MessageSummary[] = [];
+    let shown: MessageSummary[] = [];
+    const endHidden = () => {
+      if (hidden.length) out.push(rowFor('show', hidden));
+      hidden = [];
+    };
+    const endShown = () => {
+      if (shown.length) out.push(rowFor('hide', shown), ...shown);
+      shown = [];
+    };
+    for (const m of state.all) {
+      if (shownByDefault(m)) {
+        endHidden();
+        endShown();
+        out.push(m);
+      } else if (revealed().has(m.id)) {
+        endHidden();
+        shown.push(m);
+      } else {
+        endShown();
+        hidden.push(m);
+      }
+    }
+    endHidden();
+    endShown();
+    return out;
+  });
   /** Extra bottom space that lets a reveal keep the reader's card exactly in place. */
   const [spacer, setSpacer] = createSignal(0);
   const [expanded, setExpanded] = createStore<Record<number, boolean>>({});
@@ -301,35 +353,26 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
     scrollEl.scrollTop = want;
   }
 
-  async function load(opts: { reveal?: boolean } = {}) {
+  async function load() {
     const my = ++token;
     try {
-      const scope = conversationScope() === 'all' || revealOther() ? 'all' : 'folder';
-      const trash = includeTrash() || revealTrash();
-      const view = await api.getThread(t.id, t.folderId, scope, trash);
+      const view = await api.getThread(t.id, t.folderId, 'all', true);
       if (my !== token) return;
-      const list = view.messages;
+      const all = view.messages;
       // The core reports folderId = this folder for every message still in it. None left
       // (archived/deleted elsewhere) → the conversation left this folder: blank the reader,
       // regardless of reveals or All mail / Include Trash (those only add other folders).
-      if (!list.some((m) => m.folderId === t.folderId)) {
+      if (!all.some((m) => m.folderId === t.folderId)) {
         if (selectedThreadId() === t.id) selectThread(null);
         return;
       }
-      // Reveal/hide inserts or removes cards above the reader's eye line: keep it still.
-      const anchor = opts.reveal && initialized ? captureAnchor() : null;
       batch(() => {
-        if (opts.reveal) {
-          // Newly revealed (archived/trashed) mail stays collapsed.
-          for (const m of list) if (!seen.has(m.id)) seen.add(m.id);
-        }
-        setState('list', reconcile(list, { key: 'id' }));
-        setState('hiddenOther', view.hiddenOther);
-        setState('hiddenTrash', view.hiddenTrash);
+        setState('all', reconcile(all, { key: 'id' }));
         setState('loaded', true);
         setState('error', null);
       });
-      restoreAnchor(anchor);
+      // Opened (and expanded) as they'd be shown: hidden ones come in collapsed when revealed.
+      const list = all.filter(shownByDefault);
       if (!initialized) {
         initialized = true;
         const newest = list[list.length - 1];
@@ -337,21 +380,19 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
         const asked = takeConversationFocus(t.id);
         const focus = asked != null && list.some((m) => m.id === asked) ? asked : null;
         const open: Record<number, boolean> = {};
-        for (const m of list) {
-          seen.add(m.id);
-          if (m.unread) open[m.id] = true;
-        }
+        for (const m of all) seen.add(m.id);
+        for (const m of list) if (m.unread) open[m.id] = true;
         if (focus != null) open[focus] = true;
         else if (newest) open[newest.id] = true;
         setExpanded(reconcile(open));
         const target = focus != null ? list.find((m) => m.id === focus) : (list.find((m) => m.unread) ?? newest);
         setScrollTarget(target?.id ?? null);
       } else {
-        // New arrivals while open: expand them if unread.
-        for (const m of list) {
+        // New arrivals while open: expand them if unread (and shown).
+        for (const m of all) {
           if (!seen.has(m.id)) {
             seen.add(m.id);
-            if (m.unread) setExpanded(m.id, true);
+            if (m.unread && shownByDefault(m)) setExpanded(m.id, true);
           }
         }
       }
@@ -362,46 +403,40 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
   }
   void load();
 
-  /** With the keyboard on a Show/Hide button, it stays on that row's new button. */
-  async function keepRevealFocus(kind: 'other' | 'trash', change: () => Promise<void>) {
-    const keep = !!document.activeElement?.closest(`[data-reveal="${kind}"]`);
-    await change();
-    if (keep) scrollEl?.querySelector<HTMLElement>(`[data-reveal="${kind}"] .conv-nav`)?.focus({ preventScroll: true });
-  }
-  function toggleRevealOther() {
-    return keepRevealFocus('other', () => {
-      if (revealOther()) setRevealOther(false);
-      else {
-        setRevealedOther(state.hiddenOther);
-        setRevealOther(true);
+  /** Show or hide a row's messages, there; the card being read stays still, and with the
+   *  keyboard on the row, the focus goes to the row that stands there after (Hide, or Show). */
+  function toggleRow(r: Row) {
+    const keep = !!document.activeElement?.closest('.reveal-row');
+    const anchor = captureAnchor();
+    setRevealed((cur) => {
+      const next = new Set(cur);
+      for (const id of r.ids) {
+        if (r.row === 'show') next.add(id);
+        else next.delete(id);
       }
-      return load({ reveal: true });
+      return next;
     });
-  }
-  function toggleRevealTrash() {
-    return keepRevealFocus('trash', () => {
-      if (revealTrash()) setRevealTrash(false);
-      else {
-        setRevealedTrash(state.hiddenTrash);
-        setRevealTrash(true);
-      }
-      return load({ reveal: true });
-    });
+    restoreAnchor(anchor);
+    if (keep) {
+      const other = r.row === 'show' ? 'hide' : 'show';
+      scrollEl?.querySelector<HTMLElement>(`[data-reveal="${other}"][data-run="${r.ids.join(',')}"] .conv-nav`)?.focus({ preventScroll: true });
+    }
   }
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   const folderTag = (m: MessageSummary) => (m.folderId !== t.folderId ? folderById(m.folderId)?.displayName : undefined);
   const metaText = () => {
-    let s = plural(state.list.length, 'message', 'messages');
+    let s = plural(list().length, 'message', 'messages');
     if (conversationScope() === 'all') s += ' · all mail';
     if (includeTrash()) s += ' · incl. Trash';
     return s;
   };
 
-  // Options changed: refetch the conversation and re-apply the default expansion to the new set.
+  // Options changed: what's revealed by rows goes, and the default expansion is applied again.
   createEffect(
     on(
       [conversationScope, includeTrash],
       () => {
+        setRevealed(new Set<number>());
         initialized = false;
         seen.clear();
         void load();
@@ -417,7 +452,7 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
       () => {
         if (!state.loaded) return; // the first load takes it
         const id = takeConversationFocus(t.id);
-        if (id == null || !state.list.some((m) => m.id === id)) return;
+        if (id == null || !list().some((m) => m.id === id)) return;
         setExpanded(id, true);
         setScrollTarget(id);
       },
@@ -431,7 +466,7 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
     if (id == null) return;
     requestAnimationFrame(() => {
       const el = scrollEl.querySelector<HTMLElement>(`[data-mid="${id}"]`);
-      const first = state.list[0];
+      const first = list()[0];
       if (!el || first?.id === id) scrollEl.scrollTop = 0;
       else scrollEl.scrollTop = Math.max(0, el.offsetTop - 16);
       setScrollTarget(null);
@@ -441,7 +476,7 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
   // Live updates: our folder or any folder the conversation touches.
   let refetchTimer: ReturnType<typeof setTimeout> | undefined;
   const unlistenP = events.onMessagesChanged(({ folderIds }) => {
-    const touched = folderIds.includes(t.folderId) || state.list.some((m) => folderIds.includes(m.folderId));
+    const touched = folderIds.includes(t.folderId) || state.all.some((m) => folderIds.includes(m.folderId));
     if (!touched) return;
     clearTimeout(refetchTimer);
     refetchTimer = setTimeout(() => void refresh(), 80);
@@ -482,22 +517,22 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
   // Forward start from the newest message that's mail (not a draft, not in Trash or Spam);
   // Star is the newest's.
   const headerTarget = (): ActionTarget | null => {
-    if (!state.loaded || state.list.length === 0) return null;
-    const newest = state.list[state.list.length - 1]!;
+    if (!state.loaded || list().length === 0) return null;
+    const newest = list()[list().length - 1]!;
     const role = (m: MessageSummary) => folderById(m.folderId)?.role;
-    const replyTo = [...state.list].reverse().find((m) => !isDraftMessage(m) && role(m) !== 'trash' && role(m) !== 'junk') ?? null;
-    const here = state.list.filter((m) => m.folderId === t.folderId).map((m) => m.id);
+    const replyTo = [...list()].reverse().find((m) => !isDraftMessage(m) && role(m) !== 'trash' && role(m) !== 'junk') ?? null;
+    const here = list().filter((m) => m.folderId === t.folderId).map((m) => m.id);
     return {
-      ids: state.list.map((m) => m.id),
+      ids: list().map((m) => m.id),
       removeIds: here.length ? here : undefined,
       folderId: t.folderId,
-      anyUnread: state.list.some((m) => m.unread),
+      anyUnread: list().some((m) => m.unread),
       starId: newest.id,
       replyId: replyTo?.id ?? null,
       starred: newest.flagged,
       advance: true,
-      tagSets: state.list.map((m) => m.tags ?? []),
-      snoozedUntil: pendingSnooze(state.list),
+      tagSets: list().map((m) => m.tags ?? []),
+      snoozedUntil: pendingSnooze(list()),
       conversation: { replyFrom: replyTo ? replyTo.fromName || replyTo.fromAddr : null },
     };
   };
@@ -509,12 +544,12 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
     starId: m.id,
     replyId: m.id,
     starred: m.flagged,
-    advance: m.folderId === t.folderId && !state.list.some((x) => x.id !== m.id && x.folderId === t.folderId),
+    advance: m.folderId === t.folderId && !list().some((x) => x.id !== m.id && x.folderId === t.folderId),
     tagSets: [m.tags ?? []],
     snoozedUntil: pendingSnooze([m]),
   });
 
-  const subject = () => state.list[0]?.subject || t.subject || '(no subject)';
+  const subject = () => list()[0]?.subject || t.subject || '(no subject)';
   /** The header (collapsed card or expanded card's head) of message `id`, to give the focus. */
   const headerOf = (id: number) => scrollEl?.querySelector<HTMLElement>(`.card-slot[data-mid="${id}"] .cm-toggle`);
   /** Expand or collapse a message; with the keyboard on its header, the focus stays there. */
@@ -523,7 +558,7 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
     setExpanded(id, (v) => !v);
     if (keep) queueMicrotask(() => headerOf(id)?.focus({ preventScroll: true }));
   };
-  const setAll = (open: boolean) => batch(() => state.list.forEach((m) => setExpanded(m.id, open)));
+  const setAll = (open: boolean) => batch(() => list().forEach((m) => setExpanded(m.id, open)));
 
   // The keyboard among the messages: Enter in the reader goes onto the header of the message
   // in view, ↑/↓ then move between headers (Enter/Space expand or collapse, on the header), Esc
@@ -533,7 +568,7 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
     const target = e.target as HTMLElement;
     if (target === scrollEl && e.key === 'Enter') {
-      const id = captureAnchor()?.id ?? state.list[0]?.id;
+      const id = captureAnchor()?.id ?? list()[0]?.id;
       const h = id != null ? headerOf(id) : null;
       if (h) {
         e.preventDefault();
@@ -563,7 +598,7 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
     if (commandFor(e) === 'expand-all') {
       // Any collapsed: open them all; all open: close them all.
       e.preventDefault();
-      setAll(state.list.some((m) => !expanded[m.id]));
+      setAll(list().some((m) => !expanded[m.id]));
     }
   }
   window.addEventListener('keydown', onGlobalKey);
@@ -612,58 +647,38 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
             <BodySkeleton downloading={false} />
           </div>
         </Show>
-        {/* Rendered in the same pass as the cards (one fetch), fixed height. */}
-        <Show when={state.loaded && (revealOther() || state.hiddenOther > 0)}>
-          <div class="reveal-row" data-reveal="other">
-            <Show
-              when={revealOther()}
-              fallback={
-                <>
+        <For each={state.loaded ? items() : []}>
+          {(it) =>
+            'row' in it ? (
+              <div class="reveal-row" classList={{ 'reveal-hide': it.row === 'hide' }} data-reveal={it.row} data-run={it.ids.join(',')}>
+                <Show
+                  when={it.row === 'show'}
+                  fallback={
+                    <button class="link-btn conv-nav" onClick={() => toggleRow(it)}>
+                      Hide {plural(it.ids.length, 'message', 'messages')} from {it.where}
+                    </button>
+                  }
+                >
                   <span class="reveal-dots" aria-hidden="true">⋯</span>
-                  <span class="reveal-text">{plural(state.hiddenOther, 'more message', 'more messages')} in other folders</span>
-                  <button class="link-btn conv-nav" onClick={() => void toggleRevealOther()}>
+                  <span class="reveal-text">
+                    {plural(it.ids.length, 'message', 'messages')} in {it.where}
+                  </span>
+                  <button class="link-btn conv-nav" onClick={() => toggleRow(it)}>
                     Show
                   </button>
-                </>
-              }
-            >
-              <button class="link-btn conv-nav" onClick={() => void toggleRevealOther()}>
-                Hide {plural(revealedOther(), 'message', 'messages')} from other folders
-              </button>
-            </Show>
-          </div>
-        </Show>
-        <Show when={state.loaded && (revealTrash() || state.hiddenTrash > 0)}>
-          <div class="reveal-row" data-reveal="trash">
-            <Show
-              when={revealTrash()}
-              fallback={
-                <>
-                  <span class="reveal-dots" aria-hidden="true">⋯</span>
-                  <span class="reveal-text">{plural(state.hiddenTrash, 'message', 'messages')} in Trash</span>
-                  <button class="link-btn conv-nav" onClick={() => void toggleRevealTrash()}>
-                    Show
-                  </button>
-                </>
-              }
-            >
-              <button class="link-btn conv-nav" onClick={() => void toggleRevealTrash()}>
-                Hide {plural(revealedTrash(), 'message', 'messages')} from Trash
-              </button>
-            </Show>
-          </div>
-        </Show>
-        <For each={state.list}>
-          {(m) => (
-            <div class="card-slot" data-mid={m.id}>
-              <Show
-                when={expanded[m.id]}
-                fallback={<CollapsedCard m={m} me={me()} folderTag={folderTag(m)} onToggle={() => toggle(m.id)} />}
-              >
-                <ExpandedCard m={m} me={me()} folderTag={folderTag(m)} actions={cardTarget(m)} onToggle={() => toggle(m.id)} />
-              </Show>
-            </div>
-          )}
+                </Show>
+              </div>
+            ) : (
+              <div class="card-slot" data-mid={it.id}>
+                <Show
+                  when={expanded[it.id]}
+                  fallback={<CollapsedCard m={it} me={me()} folderTag={folderTag(it)} onToggle={() => toggle(it.id)} />}
+                >
+                  <ExpandedCard m={it} me={me()} folderTag={folderTag(it)} actions={cardTarget(it)} onToggle={() => toggle(it.id)} />
+                </Show>
+              </div>
+            )
+          }
         </For>
         <div class="conv-spacer" style={{ height: `${spacer()}px` }} aria-hidden="true" />
       </div>

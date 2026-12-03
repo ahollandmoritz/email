@@ -1108,26 +1108,94 @@ describe('conversation keyboard', () => {
         await rows.nth(i).click();
         await page.waitForSelector('.conv-scroll .card-slot');
         await page.waitForTimeout(200);
-        found = (await page.locator('[data-reveal="other"]').count()) > 0;
+        found = (await page.locator('[data-reveal="show"]').count()) > 0;
       }
       assert.ok(found, 'a conversation with hidden messages');
       const cards = await page.locator('.conv-scroll .card-slot').count();
       await page.keyboard.press('Enter');
       await page.keyboard.press('Enter');
-      // up from the first message to the Show buttons
-      await page.locator('.conv-scroll .cm-toggle').first().focus();
+      // from the first message down to a Show button (they're where their messages fall)
+      await page.locator('.conv-scroll .conv-nav').first().focus();
       const focusedText = () => page.evaluate(() => document.activeElement?.closest('.reveal-row')?.getAttribute('data-reveal') ?? null);
-      for (let i = 0; i < 3 && (await focusedText()) !== 'other'; i++) await page.keyboard.press('ArrowUp');
-      assert.equal(await focusedText(), 'other');
+      for (let i = 0; i < 8 && (await focusedText()) !== 'show'; i++) await page.keyboard.press('ArrowDown');
+      assert.equal(await focusedText(), 'show');
       await page.keyboard.press('Enter');
       await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length > c, cards);
-      assert.equal(await focusedText(), 'other', 'the focus stays on that row');
+      assert.equal(await focusedText(), 'hide', 'the focus goes to the Hide that stands there');
       assert.match(await page.evaluate(() => document.activeElement?.textContent ?? ''), /^Hide/);
       await page.keyboard.press('Enter');
       await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length === c, cards);
-      assert.equal(await focusedText(), 'other');
+      assert.equal(await focusedText(), 'show', 'and back to its Show');
       await page.keyboard.press('Escape');
       assert.ok(await page.evaluate(() => document.activeElement?.classList.contains('conv-scroll')), 'Esc: back to scrolling');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('hidden messages are shown where they fall, and come in there', async () => {
+    const { page, errors, close } = await open({ threaded: true });
+    try {
+      // the cards and the rows of hidden messages, in order
+      const layout = () =>
+        page.evaluate(() =>
+          [...document.querySelector('.conv-cards').children]
+            .map((c) => (c.classList.contains('reveal-row') ? c.querySelector('.reveal-text')?.textContent?.trim() ?? 'hide' : c.classList.contains('card-slot') ? 'card' : null))
+            .filter(Boolean),
+        );
+      // a conversation with a reply in Sent between two messages
+      const rows = page.locator('.folder-layer .row');
+      let found = null;
+      for (let i = 0; i < 8 && !found; i++) {
+        await rows.nth(i).click();
+        await page.waitForSelector('.conv-scroll .card-slot');
+        await page.waitForTimeout(250);
+        const l = await layout();
+        const at = l.indexOf('1 message in Sent');
+        if (at > 0 && l[at - 1] === 'card' && l[at + 1] === 'card') found = l;
+      }
+      assert.ok(found, 'a reply in Sent between two messages');
+      const before = found.slice(0, found.indexOf('1 message in Sent')).filter((x) => x === 'card').length;
+      const cards = found.filter((x) => x === 'card').length;
+      await page.locator('.reveal-row', { hasText: '1 message in Sent' }).getByRole('button', { name: 'Show' }).click();
+      await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length > c, cards);
+      // It comes in where its row was: after the same cards.
+      const tags = await page.locator('.conv-scroll .card-slot').evaluateAll((slots) => slots.map((s) => (s.querySelector('.cm-folder')?.textContent ?? '').trim()));
+      assert.equal(tags[before], 'Sent', `the Sent reply is card ${before + 1}: ${tags}`);
+      // Hide is where the row was, right above it; and brings the row back.
+      assert.equal((await layout())[found.indexOf('1 message in Sent')], 'hide');
+      await page.locator('.reveal-row[data-reveal="hide"] .conv-nav').click();
+      await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length === c, cards);
+      assert.deepEqual(await layout(), found);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('hidden messages next to each other share a row, which shows just them', async () => {
+    const { page, errors, close } = await open({ threaded: true });
+    try {
+      // a row of several, from more than one folder
+      const rows = page.locator('.folder-layer .row');
+      const merged = page.locator('.reveal-row[data-reveal="show"]', { hasText: / and / });
+      for (let i = 0; i < 8 && !(await merged.count()); i++) {
+        await rows.nth(i).click();
+        await page.waitForSelector('.conv-scroll .card-slot');
+        await page.waitForTimeout(250);
+      }
+      assert.ok(await merged.count(), 'a row for messages in several folders');
+      const n = Number((await merged.locator('.reveal-text').textContent()).match(/^(\d+)/)[1]);
+      assert.ok(n >= 2, `several in it (${n})`);
+      const cards = await page.locator('.conv-scroll .card-slot').count();
+      const others = (await page.locator('.reveal-row[data-reveal="show"]').count()) - 1;
+      await merged.getByRole('button', { name: 'Show' }).click();
+      await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length === c, cards + n);
+      assert.equal(await page.locator('.reveal-row[data-reveal="show"]').count(), others, 'the other rows stay');
+      // they come in collapsed, each saying where it is
+      const added = page.locator('.reveal-row[data-reveal="hide"] ~ .card-slot .card-msg.collapsed');
+      assert.ok((await added.count()) >= n);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -1163,8 +1231,10 @@ describe('conversation keyboard', () => {
       await page.waitForFunction(() => document.querySelectorAll('.conv-scroll .card-msg.expanded').length === 0);
       // first header, then down to the second, and expand it
       await page.locator('.conv-scroll .cm-toggle').first().focus();
-      await page.keyboard.press('ArrowDown');
       const at = () => page.evaluate(() => document.activeElement?.closest('.card-slot')?.getAttribute('data-mid'));
+      // (past any rows of hidden messages between them: they're on the way too)
+      await page.keyboard.press('ArrowDown');
+      for (let i = 0; i < 5 && (await at()) == null; i++) await page.keyboard.press('ArrowDown');
       const second = await page.locator('.conv-scroll .card-slot').nth(1).getAttribute('data-mid');
       assert.equal(await at(), second);
       await page.keyboard.press('Enter');
@@ -3776,10 +3846,10 @@ describe('conversation actions', () => {
     try {
       // A conversation with a message in Trash.
       await page.locator('.row', { hasText: 'Hannah' }).first().click();
-      const trashRow = page.locator('.reveal-row[data-reveal="trash"]');
+      const trashRow = page.locator('.reveal-row[data-reveal="show"]', { hasText: 'Trash' });
       await trashRow.waitFor();
       await trashRow.locator('button', { hasText: 'Show' }).click();
-      await page.locator('.reveal-row[data-reveal="trash"] button', { hasText: 'Hide' }).waitFor();
+      await page.locator('.reveal-row[data-reveal="hide"] button', { hasText: 'Trash' }).waitFor();
       await page.waitForTimeout(400);
       // The last card that isn't in Trash: whom Reply answers.
       const senders = await page.locator('.conv-scroll .card-slot').evaluateAll((slots) =>

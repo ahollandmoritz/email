@@ -2704,6 +2704,12 @@ body.resizing iframe {
 .reveal-row .link-btn {
   font-size: 12px;
 }
+/* Above messages a row revealed: just the way back, without the row's frame. */
+.reveal-row.reveal-hide {
+  height: 22px;
+  border-color: transparent;
+  padding-left: 4px;
+}
 
 .cm-folder {
   margin-left: 2px;
