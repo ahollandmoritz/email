@@ -840,6 +840,7 @@ export function createMockBackend(): Backend {
       nickname: null,
       markColor: null,
       graph: false,
+      sharedOf: null,
     };
     accounts.push(acc);
     const me: Person = { name: displayName, addr: email };
@@ -1319,6 +1320,12 @@ export function createMockBackend(): Backend {
   if (!startEmpty) {
     const g = createAccount('john.doe@example.com', 'John Doe', 'gmail', GMAIL_FOLDERS);
     const w = createAccount('john@example.org', 'Doe Works', 'imap', IMAP_FOLDERS);
+    // `?shared`: a Microsoft 365 account too, with a shared mailbox opened through it.
+    if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('shared')) {
+      const m = createAccount('john@example.net', 'John Doe', 'outlook', SMALL_FOLDERS);
+      const team = createAccount('team@example.net', 'team@example.net', 'outlook', SMALL_FOLDERS);
+      team.sharedOf = m.id;
+    }
     // Quoted-reply samples: single-message conversations near the top of the Inbox.
     {
       const inbox = [...folders.values()].find((f) => f.accountId === g.id && f.role === 'inbox');
@@ -2918,12 +2925,16 @@ export function createMockBackend(): Backend {
     async remove_account({ accountId }) {
       await sleep(1200); // a large account takes a while: the dialog shows it
       diskFree += 1_400_000_000;
-      const i = accounts.findIndex((a) => a.id === accountId);
-      if (i >= 0) accounts.splice(i, 1);
-      for (const f of [...folders.values()]) if (f.accountId === accountId) folders.delete(f.id);
+      // The shared mailboxes opened through it go too.
+      const gone = [accountId, ...accounts.filter((a) => a.sharedOf === accountId).map((a) => a.id)];
+      for (const id of gone) {
+        const i = accounts.findIndex((a) => a.id === id);
+        if (i >= 0) accounts.splice(i, 1);
+        for (const f of [...folders.values()]) if (f.accountId === id) folders.delete(f.id);
+      }
       // In localStorage, like the signatures: another page (Settings' window) sees it gone.
       const removed = JSON.parse(localStorage.getItem('mock.removedAccounts') ?? '[]') as number[];
-      localStorage.setItem('mock.removedAccounts', JSON.stringify([...removed, accountId]));
+      localStorage.setItem('mock.removedAccounts', JSON.stringify([...removed, ...gone]));
       emit('folders-changed', { accountId });
     },
     async forget_address({ addr }) {
@@ -2934,6 +2945,21 @@ export function createMockBackend(): Backend {
       const acc = accounts.find((x) => x.id === accountId);
       if (acc) acc.graph = true;
       emit('folders-changed', { accountId });
+    },
+    async add_shared_mailbox({ accountId, address }) {
+      await sleep(900);
+      const email = address.trim();
+      if (!email.includes('@')) throw "That isn't an email address.";
+      if (accounts.some((x) => x.email === email)) throw `${email} is already in the list.`;
+      const parent = accounts.find((x) => x.id === accountId);
+      // One it can't open (no such mailbox, no Full Access, IMAP off): as the core says it.
+      if (email.startsWith('nope'))
+        throw `${parent?.email} can't open ${email}. Either there's no mailbox at that address, ${parent?.email} doesn't have Full Access to it, or IMAP is turned off for it: your administrator can tell which. (Exchange said: AUTHENTICATE failed.)`;
+      const acc = createAccount(email, email, 'outlook', SMALL_FOLDERS);
+      acc.sharedOf = accountId;
+      void simulateSync(acc, 1_200, 'outlook.office365.com');
+      emit('folders-changed', { accountId: acc.id });
+      return { ...acc };
     },
     async disable_graph({ accountId }) {
       const acc = accounts.find((x) => x.id === accountId);

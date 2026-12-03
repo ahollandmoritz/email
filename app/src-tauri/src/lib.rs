@@ -386,6 +386,12 @@ async fn enable_graph(app: tauri::AppHandle, core: State<'_, Arc<Core>>, account
     core.enable_graph(account_id, |url| open_sign_in(&app, &url)).await.map_err(err)
 }
 
+/// Add a shared mailbox, by its address, as an account of its own (`Core::add_shared_mailbox`).
+#[tauri::command]
+async fn add_shared_mailbox(core: State<'_, Arc<Core>>, account_id: i64, address: String) -> Res<Account> {
+    core.add_shared_mailbox(account_id, &address).await.map_err(err)
+}
+
 #[tauri::command]
 async fn disable_graph(core: State<'_, Arc<Core>>, account_id: i64) -> Res<()> {
     core.disable_graph(account_id).map_err(err)
@@ -1998,6 +2004,7 @@ pub fn run() {
             remove_account,
             enable_graph,
             disable_graph,
+            add_shared_mailbox,
             default_mail_status,
             make_default_mail,
             forget_address,

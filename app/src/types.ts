@@ -13,6 +13,9 @@ export interface Account {
   keywords: boolean | null;
   /** Microsoft: tags and snooze go through Microsoft Graph (the user allowed it) */
   graph: boolean;
+  /** a shared mailbox of another Microsoft account, opened with that account's sign-in: its id;
+   *  null: an account of its own */
+  sharedOf: number | null;
   /** its marker's letter and colour (a palette name, lib/accountMarks) as the user set them;
    *  null: automatic */
   markLetter: string | null;
@@ -867,6 +870,7 @@ export interface CommandMap {
   take_mailto_links: { args: Record<string, never>; ret: string[] };
   enable_graph: { args: { accountId: number }; ret: void };
   disable_graph: { args: { accountId: number }; ret: void };
+  add_shared_mailbox: { args: { accountId: number; address: string }; ret: Account };
   forget_address: { args: { addr: string }; ret: void };
   export_plan: { args: { accountId: number }; ret: ExportPlan };
   export_account: { args: { accountId: number; dir: string }; ret: void };

@@ -1,4 +1,4 @@
-import { createEffect, createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from 'solid-js';
 import { setShowRecipientAddresses, setShowSenderAddress, showRecipientAddresses, showSenderAddress } from '../lib/addresses';
 import { Portal } from 'solid-js/web';
 import { AiAppsSection } from './AiApps';
@@ -25,11 +25,11 @@ import {
   unbindKey,
   type Command,
 } from '../lib/shortcuts';
-import { ChevronIcon, CloseIcon } from './Icons';
+import { ChevronIcon, CloseIcon, TrashIcon } from './Icons';
 import { api, errorMessage, events, type Account, type AccountDetails, type AccountStorage, type AttachmentCounts } from '../api';
 import { loadAccountsOnly, accountMark, accounts, notifyDetails, notifyInUse, notifyNewMail, reloadAccounts, setAddingAccount, setNotifyDetails, setNotifyInUse, setNotifyNewMail, folderById, selectedFolderId, accountName } from '../state';
 import { MARK_COLORS } from '../lib/accountMarks';
-import { AccountTools } from './AccountTools';
+import { AccountTools, StopSharedDialog } from './AccountTools';
 import { askCompact, compacted, offerCompact, WORTH_COMPACTING } from './Compact';
 import { fmtNum, fmtSize, loadPref, savePref, smartDate } from '../lib/format';
 import { AccountDot } from './FolderSwitcher';
@@ -579,6 +579,72 @@ function GraphField(props: { account: Account; onMessage: (m: { text: string; er
   );
 }
 
+/** Microsoft 365 accounts: the shared mailboxes opened through it (Settings › Accounts › the
+ *  account › Identity, after its addresses). One is added by its address (Microsoft has no list of
+ *  those an account can open), checked by opening it with the account's sign-in; the trash can
+ *  stops using one, after a confirmation (nothing changes on the server). */
+function SharedMailboxes(props: { account: Account; onMessage: (m: { text: string; error?: boolean } | null) => void }) {
+  const rows = () => (accounts() ?? []).filter((a) => a.sharedOf === props.account.id);
+  const [busy, setBusy] = createSignal(false);
+  const [address, setAddress] = createSignal('');
+  const [stopping, setStopping] = createSignal<Account | null>(null);
+  const add = async (e: Event) => {
+    e.preventDefault();
+    const a = address().trim();
+    if (!a || busy()) return;
+    setBusy(true);
+    props.onMessage(null);
+    try {
+      await api.addSharedMailbox(props.account.id, a);
+      await reloadAccounts();
+      setAddress('');
+      // Reading is proven (it was opened); sending isn't until a message goes.
+      props.onMessage({ text: `Added ${a}: its folders are being synced.` });
+    } catch (err) {
+      props.onMessage({ text: errorMessage(err), error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <SettingsGroup title="Shared mailboxes" class="st-shared">
+      <span class="st-muted">
+        Mailboxes opened through {props.account.email}’s sign-in, each shown as an account of its own.
+      </span>
+      <Show when={rows().length > 0}>
+        <div class="st-shared-list">
+          <For each={rows()}>
+            {(m) => (
+              <div class="st-shared-row">
+                <span class="st-shared-addr" title={m.email}>
+                  {m.email}
+                </span>
+                <button class="icon-btn" title="Stop using this shared mailbox" aria-label={`Stop using ${m.email}`} onClick={() => setStopping(m)}>
+                  <TrashIcon />
+                </button>
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
+      <Show when={stopping()}>{(m) => <StopSharedDialog account={m()} onClose={() => setStopping(null)} onDone={() => {}} />}</Show>
+      <form class="st-pw st-shared-add" onSubmit={(e) => void add(e)}>
+        <input
+          class="st-input"
+          type="email"
+          placeholder="shared@example.com"
+          aria-label="Address of a shared mailbox"
+          value={address()}
+          onInput={(e) => setAddress(e.currentTarget.value)}
+        />
+        <button class="link-btn" type="submit" disabled={!address().trim() || busy()}>
+          {busy() ? 'Adding…' : 'Add'}
+        </button>
+      </form>
+    </SettingsGroup>
+  );
+}
+
 /** A checkbox with a line under it saying what it means. */
 function Choice(props: { checked: boolean; onChange: (on: boolean) => void; label: string; note: string }) {
   return (
@@ -806,7 +872,10 @@ function AccountPage(props: { d: AccountDetails }) {
   // The name mail from the account's own address is sent under (edited in Send as); the
   // address alone is stored as the address itself.
   const [name, setName] = createSignal(props.d.displayName === props.d.email ? '' : props.d.displayName);
-  const hasServices = () => account()?.provider === 'gmail' || account()?.auth === 'microsoft';
+  // A shared mailbox has no sign-in or services of its own: they're its parent's.
+  const own = () => account()?.sharedOf == null;
+  const hasServices = () => own() && (account()?.provider === 'gmail' || account()?.auth === 'microsoft');
+  const hasShared = () => own() && account()?.auth === 'microsoft';
   const tabs = () => ACCOUNT_TABS.filter((t) => t.id !== 'services' || hasServices());
   // The tab picked last (on any account's page), or the first when this one hasn't it.
   const tab = () => (tabs().some((t) => t.id === accountTab()) ? accountTab() : 'identity');
@@ -845,17 +914,34 @@ function AccountPage(props: { d: AccountDetails }) {
           <Match when={tab() === 'identity'}>
             <Show when={account()}>{(a) => <NicknameField account={a()} onError={(text) => setMsg({ text, error: true })} />}</Show>
             <Show when={account()}>{(a) => <MarkField account={a()} onError={(text) => setMsg({ text, error: true })} />}</Show>
-            <SendAsGroup accountId={props.d.id} email={props.d.email} name={name()} onRename={setName} />
+            {/* Its addresses, then (Microsoft 365) the mailboxes opened through its sign-in: each
+                under a heading of its own, as they're different things. */}
+            <SettingsGroup title="Send as" class="st-sendas">
+              <SendAsGroup accountId={props.d.id} email={props.d.email} name={name()} onRename={setName} />
+            </SettingsGroup>
+            <Show when={hasShared() ? account() : undefined}>{(a) => <SharedMailboxes account={a()} onMessage={setMsg} />}</Show>
           </Match>
           <Match when={tab() === 'connection'}>
             <Field label="Incoming (IMAP)">
               {props.d.imapHost}:{props.d.imapPort}
             </Field>
             <SmtpField d={props.d} onMessage={setMsg} />
-            <Show when={account()?.auth !== 'password' ? account() : undefined}>
+            <Show when={account()?.auth !== 'password' && own() ? account() : undefined}>
               {(a) => (
                 <Field label="Sign-in">
                   <BrowserSignIn account={a()} onMessage={setMsg} />
+                </Field>
+              )}
+            </Show>
+            <Show when={account() ? parentOf(account()!) : undefined}>
+              {(p) => (
+                <Field label="Sign-in">
+                  <span>
+                    Through {p().email}{' '}
+                    <button class="link-btn" onClick={() => setAccountPage(p().id)}>
+                      Go there
+                    </button>
+                  </span>
                 </Field>
               )}
             </Show>
@@ -964,6 +1050,11 @@ function AccountPage(props: { d: AccountDetails }) {
   );
 }
 
+/** The account a shared mailbox is opened through (None: not a shared mailbox). */
+function parentOf(a: Account): Account | undefined {
+  return a.sharedOf == null ? undefined : (accounts() ?? []).find((p) => p.id === a.sharedOf);
+}
+
 /** An account page's tabs. */
 type AccountTab = 'identity' | 'connection' | 'storage' | 'services';
 const ACCOUNT_TABS: { id: AccountTab; title: string }[] = [
@@ -1009,7 +1100,8 @@ function DiskSpace() {
 }
 
 function AccountsSection() {
-  const [details] = createResource(() => api.accountDetails());
+  // Fetched again when the accounts change (a shared mailbox added here: its page opens).
+  const [details] = createResource(() => `accounts:${(accounts() ?? []).map((a) => a.id).join(',')}`, () => api.accountDetails());
   if (storage() == null) countStorage();
   recountAttachments();
   // Sync progress (bodies coming down) changes the counts: follow it while shown.
@@ -1028,8 +1120,10 @@ function AccountsSection() {
   const current = () => ordered().find((d) => d.id === accountPage());
   return (
     <div class="st-body">
+      {/* Keyed by the account, not its details: fetched again (an account added), the page
+          stays, with what it's saying. */}
       <Show
-        when={current()}
+        when={current()?.id}
         keyed
         fallback={
           <>
@@ -1044,7 +1138,12 @@ function AccountsSection() {
                         {d.email}
                       </span>
                       <span class="st-acct-sum">{storedSummary(d.id)}</span>
-                      <span class="st-acct-type">{PROVIDER[d.provider] ?? d.provider}</span>
+                      <span class="st-acct-type">
+                        {(() => {
+                          const p = account() ? parentOf(account()!) : undefined;
+                          return p ? 'Shared' : (PROVIDER[d.provider] ?? d.provider);
+                        })()}
+                      </span>
                       <span class="st-acct-chev" aria-hidden="true">
                         <ChevronIcon size={12} />
                       </span>
@@ -1058,7 +1157,11 @@ function AccountsSection() {
           </>
         }
       >
-        {(d) => <AccountPage d={d} />}
+        {(_id: number) => {
+          // Its last details while it closes (the account just removed: they're gone first).
+          const d = createMemo<AccountDetails>((prev) => current() ?? prev, current()!);
+          return <AccountPage d={d()} />;
+        }}
       </Show>
       <Show when={details.error}>
         <p class="st-acct-msg error">{errorMessage(details.error)}</p>
@@ -1096,9 +1199,9 @@ function ThemeSwatch(props: { colors: [string, string, string] }) {
 }
 
 /** A titled part of a settings page, with a line above it after the first. */
-function SettingsGroup(props: { title: string; children: JSX.Element }) {
+function SettingsGroup(props: { title: string; class?: string; children: JSX.Element }) {
   return (
-    <section class="st-sect">
+    <section class={props.class ? `st-sect ${props.class}` : 'st-sect'}>
       <h4 class="st-sect-title">{props.title}</h4>
       {props.children}
     </section>
@@ -1487,6 +1590,10 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
 
   // The account whose page is shown (one since removed: the list again).
   const accountShown = () => (accounts() ?? []).find((a) => a.id === accountPage());
+  /** The accounts with a page of their own in the list; a shared mailbox goes under its parent. */
+  const topAccounts = () => (accounts() ?? []).filter((a) => a.sharedOf == null || !(accounts() ?? []).some((p) => p.id === a.sharedOf));
+  const sharedOf = (id: number) => (accounts() ?? []).filter((a) => a.sharedOf === id);
+  const [collapsed, setCollapsed] = createSignal<number[]>([]);
   const title = () => SECTIONS.find((s) => s.id === section())?.title ?? '';
   return (
     <>
@@ -1509,24 +1616,49 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
               </button>
               {/* Each account has a page of its own, listed under Accounts. */}
               <Show when={s.id === 'accounts'}>
-                <For each={accounts() ?? []}>
+                <For each={topAccounts()}>
                   {(a) => {
-                    const on = () => section() === 'accounts' && accountShown()?.id === a.id;
+                    const kids = () => sharedOf(a.id);
+                    const open = () => !collapsed().includes(a.id) || kids().some((k) => k.id === accountShown()?.id);
+                    const item = (x: Account, shared: boolean) => {
+                      const on = () => section() === 'accounts' && accountShown()?.id === x.id;
+                      return (
+                        <button
+                          class="st-nav-acct"
+                          classList={{ on: on(), shared }}
+                          aria-current={on() ? 'page' : undefined}
+                          title={shared ? `${x.email}, a shared mailbox opened through ${a.email}` : x.email}
+                          onClick={() => {
+                            setRecording(null);
+                            setSection('accounts');
+                            setAccountPage(x.id);
+                          }}
+                        >
+                          <AccountDot account={x} size={14} />
+                          <span class="st-nav-acct-email">{accountName(x)}</span>
+                        </button>
+                      );
+                    };
                     return (
-                      <button
-                        class="st-nav-acct"
-                        classList={{ on: on() }}
-                        aria-current={on() ? 'page' : undefined}
-                        title={a.email}
-                        onClick={() => {
-                          setRecording(null);
-                          setSection('accounts');
-                          setAccountPage(a.id);
-                        }}
-                      >
-                        <AccountDot account={a} size={14} />
-                        <span class="st-nav-acct-email">{accountName(a)}</span>
-                      </button>
+                      <>
+                        <div class="st-nav-row">
+                          {item(a, false)}
+                          <Show when={kids().length > 0}>
+                            <button
+                              class="disclosure st-nav-fold"
+                              classList={{ open: open() }}
+                              aria-expanded={open()}
+                              aria-label={`${open() ? 'Hide' : 'Show'} the shared mailboxes of ${a.email}`}
+                              onClick={() => setCollapsed((c) => (c.includes(a.id) ? c.filter((i) => i !== a.id) : [...c, a.id]))}
+                            >
+                              <ChevronIcon size={12} />
+                            </button>
+                          </Show>
+                        </div>
+                        <Show when={open()}>
+                          <For each={kids()}>{(k) => item(k, true)}</For>
+                        </Show>
+                      </>
                     );
                   }}
                 </For>
@@ -1548,7 +1680,8 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
                     {a().email}
                   </span>
                 </Show>
-                <span class="st-acct-type">{PROVIDER[a().provider] ?? a().provider}</span>
+                {/* A shared mailbox: said so here (its account is named in Connection). */}
+                <span class="st-acct-type">{a().sharedOf != null ? 'Shared mailbox' : (PROVIDER[a().provider] ?? a().provider)}</span>
               </h3>
             )}
           </Show>

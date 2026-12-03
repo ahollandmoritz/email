@@ -7631,3 +7631,80 @@ body.dragging-message iframe {
   background: var(--danger);
   border-color: var(--danger);
 }
+
+/* Settings › Accounts › the account › Identity: the shared mailboxes opened through it, in the
+   row's value column (its note, the list, the field that adds one, one under the other) */
+/* Settings › Accounts › Identity: its addresses and its shared mailboxes, each under a heading. */
+.st-sect.st-sendas,
+.st-sect.st-shared {
+  margin-top: 20px;
+}
+.st-sect.st-shared {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.st-sect.st-sendas > .st-sect-title,
+.st-sect.st-shared > .st-sect-title {
+  margin: 0 0 6px;
+}
+.st-shared-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.st-shared-add {
+  max-width: 420px;
+}
+
+/* Shared mailboxes under the account they're opened through. The account's chevron sits in its
+   entry's left indent, as a folder's does in the sidebar: the entry keeps its full width. */
+.st-nav-row {
+  position: relative;
+}
+.st-nav-row .st-nav-acct {
+  width: 100%;
+}
+.st-nav-fold {
+  position: absolute;
+  left: -13px;
+  top: 6px;
+  width: 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.st-nav-fold:hover {
+  color: var(--text);
+}
+.st-nav-acct.shared {
+  padding-left: 28px;
+}
+.st-acct-shared {
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.st-shared-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+}
+.st-shared-addr {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

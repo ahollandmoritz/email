@@ -542,6 +542,8 @@ onChanged('accounts', () => {
 
 /** After remove_account: its folders go, and if one was open, another account's Inbox opens. */
 export async function onAccountRemoved(id: number): Promise<void> {
+  // The shared mailboxes opened through it went with it.
+  for (const a of accounts() ?? []) if (a.sharedOf === id) forgetAccount(a.id);
   forgetAccount(id);
   await reloadAccounts();
 }

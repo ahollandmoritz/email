@@ -1912,6 +1912,58 @@ describe('themes', () => {
   });
 });
 
+describe('shared mailboxes', () => {
+  test("listed on the account's Identity tab and folded under it in Settings (its entry as wide as the others); one added opens its page; removing the account takes them too", async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&shared' });
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      const nav = (who) => page.locator('.st-nav-acct', { hasText: who });
+      await nav('john@example.net').click();
+      // On the Identity tab, after the addresses: the one already there.
+      const block = page.locator('.st-shared');
+      await block.getByText('team@example.net').waitFor();
+      assert.equal(await page.locator('.st-tab', { hasText: 'Shared' }).count(), 0, 'no tab of its own');
+      // Folded under the account; the chevron in the margin, the entry as wide as another's.
+      const width = async (who) => (await nav(who).boundingBox()).width;
+      assert.equal(await width('john@example.net'), await width('john@example.org'));
+      const fold = page.locator('.st-nav-fold');
+      await fold.click();
+      assert.equal(await nav('team@example.net').count(), 0, 'folded');
+      await fold.click();
+      await nav('team@example.net').waitFor();
+
+      // One it can't open: says why it may be. One it can: in the list, its page opens.
+      const field = block.locator('input');
+      await field.fill('nope@example.net');
+      await block.getByRole('button', { name: 'Add' }).click();
+      await page.locator('.st-acct-msg', { hasText: /can't open nope@example\.net.*Full Access/ }).waitFor();
+      await field.fill('sales@example.net');
+      await block.getByRole('button', { name: 'Add' }).click();
+      await page.locator('.st-acct-msg', { hasText: /Added sales@example\.net: its folders are being synced/ }).waitFor({ timeout: 4000 });
+      await nav('sales@example.net').click();
+      await page.locator('.st-acct-title .st-acct-type', { hasText: 'Shared mailbox' }).waitFor({ timeout: 3000 });
+      await page.locator('.st-tab', { hasText: 'Connection' }).click();
+      await page.locator('.st-field', { hasText: 'Through john@example.net' }).waitFor();
+      assert.equal(await page.locator('.st-acct-actions').getByRole('button', { name: 'Stop using…' }).count(), 1);
+
+      // The account's Remove names the mailboxes that go with it; removed, they're gone.
+      await nav('john@example.net').click();
+      await page.locator('.st-acct-actions').getByRole('button', { name: 'Remove account…' }).click();
+      const dialog = page.locator('.acct-dialog');
+      await dialog.getByText('go too: team@example.net, sales@example.net').waitFor();
+      await dialog.getByRole('button', { name: 'Remove account' }).click();
+      await page.waitForSelector('.acct-dialog', { state: 'detached', timeout: 8000 });
+      // Removed as any account is: said so, and compacting offered (its page closing as it goes).
+      await page.locator('.toast', { hasText: 'Removed' }).waitFor();
+      await page.locator('.compact-dialog').getByRole('button', { name: 'Not now' }).click();
+      for (const who of ['john@example.net', 'team@example.net', 'sales@example.net']) assert.equal(await nav(who).count(), 0, `${who} gone`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('settings in every window', () => {
   test('a choice made in one window is followed at once in the others (theme, notifications, keys, signatures)', async () => {
     const { page, errors, context, close } = await open({ threaded: false });

@@ -508,6 +508,12 @@ impl Session {
         Session { email: email.to_string(), key, issuer, store, current: tokio::sync::Mutex::new(None), refused: Mutex::new(None) }
     }
 
+    /// Its last renewal was refused (it won't try again until a new sign-in, or for Graph a
+    /// while): a session made afresh is wanted.
+    pub fn is_refused(&self) -> bool {
+        self.refused.lock().unwrap().is_some()
+    }
+
     /// A token good for at least a few more minutes.
     pub async fn access_token(&self) -> Result<String> {
         {

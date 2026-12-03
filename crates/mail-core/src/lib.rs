@@ -471,6 +471,11 @@ pub struct Core {
     contacts: Arc<Mutex<Contacts>>,
     /// Stops a browser sign-in that's waiting (`cancel_sign_in`).
     sign_in_cancel: tokio::sync::Notify,
+    /// Microsoft mail sessions, by address (`microsoft_session`).
+    microsoft_sessions: Mutex<HashMap<String, std::sync::Weak<oauth::Session>>>,
+    /// Held while a shared mailbox is saved and while an account is removed, so that one being
+    /// added as its account is removed is either removed with it or not saved at all.
+    accounts_change: Mutex<()>,
 }
 
 /// A Microsoft account's refresh token lives in the keychain entry a password would use.
@@ -529,6 +534,8 @@ impl Core {
             needs_password: Mutex::new(Default::default()),
             contacts: Default::default(),
             sign_in_cancel: tokio::sync::Notify::new(),
+            microsoft_sessions: Mutex::new(HashMap::new()),
+            accounts_change: Mutex::new(()),
         })
     }
 
@@ -540,6 +547,20 @@ impl Core {
     /// supplies current access tokens.
     /// With Graph allowed (`Account::graph`), also a Graph client for its tags and snooze.
     fn server_config(&self, account: &Account) -> Result<(ServerConfig, Option<Arc<oauth::Session>>, Option<Arc<graph::Graph>>)> {
+        // A shared mailbox signs in as its parent (the token is the parent's) and opens the
+        // mailbox by its own address.
+        if let Some(parent_id) = account.shared_of {
+            let parent = self.account(parent_id)?;
+            self.secrets.get(&parent.email)?;
+            let session = self.microsoft_session(&parent.email);
+            let server = ServerConfig {
+                host: account.imap_host.clone(),
+                port: account.imap_port,
+                user: account.email.clone(),
+                credentials: Credentials::OAuth2 { access_token: String::new() },
+            };
+            return Ok((server, Some(session), None));
+        }
         let (credentials, session, graph) = match account.auth {
             AuthKind::Password => (Credentials::Password(self.secrets.get(&account.email)?), None, None),
             AuthKind::Microsoft => {
@@ -550,7 +571,7 @@ impl Core {
                     .graph
                     .then(|| Arc::new(graph::Graph::new(Arc::new(oauth::Session::graph(&account.email, store.clone())))));
                 // Placeholder until the session supplies a token for each connection.
-                (Credentials::OAuth2 { access_token: String::new() }, Some(Arc::new(oauth::Session::new(&account.email, store))), graph)
+                (Credentials::OAuth2 { access_token: String::new() }, Some(self.microsoft_session(&account.email)), graph)
             }
             AuthKind::Google => {
                 self.secrets.get(&account.email)?;
@@ -560,6 +581,23 @@ impl Core {
             }
         };
         Ok((ServerConfig { host: account.imap_host.clone(), port: account.imap_port, user: account.email.clone(), credentials }, session, graph))
+    }
+
+    /// The session renewing a Microsoft account's mail token: one per address, so the account
+    /// and the shared mailboxes opened through it renew it together. Each renewing it on its own,
+    /// two renewals of one refresh token can race, and a refused mail renewal stops the account
+    /// until a new sign-in. One refused is left behind: a new sign-in starts a new one.
+    fn microsoft_session(&self, email: &str) -> Arc<oauth::Session> {
+        let mut all = self.microsoft_sessions.lock().unwrap();
+        all.retain(|_, s| s.strong_count() > 0);
+        let key = email.to_ascii_lowercase();
+        if let Some(s) = all.get(&key).and_then(|s| s.upgrade()).filter(|s| !s.is_refused()) {
+            return s;
+        }
+        let store: Arc<dyn oauth::TokenStore> = self.secrets.clone();
+        let s = Arc::new(oauth::Session::new(email, store));
+        all.insert(key, Arc::downgrade(&s));
+        s
     }
 
     /// Start syncing every stored account. Accounts whose secret is missing are skipped.
@@ -748,13 +786,78 @@ impl Core {
     /// A Microsoft account's sign-in expired or was revoked: sign in again (as the same address)
     /// and restart its sync.
     pub async fn microsoft_sign_in_again(&self, account_id: i64, open: impl FnOnce(String)) -> Result<()> {
-        let account = self.store.accounts()?.into_iter().find(|a| a.id == account_id).ok_or_else(|| anyhow!("no such account"))?;
+        let mut account = self.store.accounts()?.into_iter().find(|a| a.id == account_id).ok_or_else(|| anyhow!("no such account"))?;
+        // A shared mailbox signs in with its parent's account.
+        if let Some(parent) = account.shared_of {
+            account = self.account(parent)?;
+        }
         let (email, refresh) = self.microsoft_sign_in(Some(&account.email), open, false).await?;
         if !email.eq_ignore_ascii_case(&account.email) {
             bail!("You signed in as {email}, not {}. Sign in with that account instead.", account.email);
         }
         self.secrets.set(&account.email, &refresh)?;
-        self.restart_account(account_id)
+        self.restart_account(account.id)?;
+        for shared in self.shared_accounts(account.id)? {
+            self.restart_account(shared.id)?;
+        }
+        Ok(())
+    }
+
+    /// The shared mailboxes added to an account.
+    fn shared_accounts(&self, parent_id: i64) -> Result<Vec<Account>> {
+        Ok(self.store.accounts()?.into_iter().filter(|a| a.shared_of == Some(parent_id)).collect())
+    }
+
+    /// Open `address`, a mailbox the account has access to, as an account of its own in the
+    /// list: checked by signing in to it with the account's sign-in, then saved and synced.
+    pub async fn add_shared_mailbox(&self, account_id: i64, address: &str) -> Result<Account> {
+        let parent = self.account(account_id)?;
+        if parent.auth != AuthKind::Microsoft || parent.shared_of.is_some() {
+            bail!("Only a Microsoft 365 account has shared mailboxes.");
+        }
+        let address = address.trim().to_string();
+        if !address.contains('@') || address.contains(char::is_whitespace) {
+            bail!("That isn't an email address.");
+        }
+        if let Some(existing) = self.store.accounts()?.into_iter().find(|a| a.email.eq_ignore_ascii_case(&address)) {
+            bail!("{} is already in the list{}.", address, if existing.shared_of.is_some() { " as a shared mailbox" } else { " as an account" });
+        }
+        self.secrets.get(&parent.email)?;
+        let token = self.microsoft_session(&parent.email).access_token().await?;
+        let cfg = ServerConfig {
+            host: parent.imap_host.clone(),
+            port: parent.imap_port,
+            user: address.clone(),
+            credentials: Credentials::OAuth2 { access_token: token },
+        };
+        match imap::connect(&cfg).await {
+            Ok(conn) => conn.logout().await,
+            // Exchange answers the same whether there's no such mailbox, no Full Access to it, or
+            // IMAP is off for it: all three said.
+            Err(e) if imap::is_auth_error(&e) => bail!(
+                "{} can't open {address}. Either there's no mailbox at that address, {} doesn't have Full Access to it, or IMAP is turned off for it: your administrator can tell which. (Exchange said: {})",
+                parent.email,
+                parent.email,
+                imap::readable(&e)
+            ),
+            Err(e) => return Err(e),
+        }
+        // Checked again now, with removing held off: the account may have gone, or the address
+        // come in, while Exchange was asked.
+        let account = {
+            let _change = self.accounts_change.lock().unwrap();
+            let Some(id) = self.store.insert_shared_account(&address, account_id, &parent.imap_host, parent.imap_port)? else {
+                if self.store.accounts()?.iter().any(|a| a.id == account_id) {
+                    bail!("{address} is already in the list.");
+                }
+                bail!("{} was removed, and {address} with it.", parent.email);
+            };
+            let account = self.account(id)?;
+            self.start_account(account.clone())?;
+            account
+        };
+        let _ = self.events.send(CoreEvent::FoldersChanged { account_id: account.id });
+        Ok(account)
     }
 
     fn restart_account(&self, account_id: i64) -> Result<()> {
@@ -773,7 +876,7 @@ impl Core {
     /// at Microsoft's page, and the account stays as it was.
     pub async fn enable_graph(&self, account_id: i64, open: impl FnOnce(String)) -> Result<()> {
         let account = self.account(account_id)?;
-        if account.auth != AuthKind::Microsoft {
+        if account.auth != AuthKind::Microsoft || account.shared_of.is_some() {
             bail!("Only Microsoft accounts need this.");
         }
         let (email, refresh) = self.microsoft_sign_in(Some(&account.email), open, true).await?;
@@ -1025,13 +1128,22 @@ impl Core {
     /// and everything stored for it goes (the space given back in the background). Nothing
     /// changes on the server.
     pub fn remove_account(&self, account_id: i64) -> Result<()> {
+        let _change = self.accounts_change.lock().unwrap();
+        // A mailbox shared through this account can't be opened without it.
+        for shared in self.shared_accounts(account_id)? {
+            self.remove_one_account(shared.id)?;
+        }
+        self.remove_one_account(account_id)
+    }
+
+    fn remove_one_account(&self, account_id: i64) -> Result<()> {
         if self.export_status().is_some_and(|e| e.account_id == account_id) {
             self.cancel_export();
         }
         if let Some(s) = self.running.lock().unwrap().remove(&account_id) {
             s.stop();
         }
-        if let Some(a) = self.store.accounts()?.into_iter().find(|a| a.id == account_id) {
+        if let Some(a) = self.store.accounts()?.into_iter().find(|a| a.id == account_id && a.shared_of.is_none()) {
             self.secrets.delete(&a.email);
             self.secrets.delete(&oauth::graph_key(&a.email));
             self.secrets.delete(&oauth::google_client_key(&a.email));

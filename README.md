@@ -52,7 +52,10 @@ The first time Email starts, it asks for your address. Add more accounts in Sett
 Accounts › **+ Add account**.
 
 - **Outlook.com, Hotmail and Microsoft 365:** you sign in on Microsoft's own page in your
-  browser. Work and school accounts need IMAP allowed by their administrator.
+  browser. Work and school accounts need IMAP allowed by their administrator. A **shared
+  mailbox** you have Full Access to is added by its address in the account's settings
+  (Settings › Accounts › the account › Identity): it opens through your sign-in, as an account of
+  its own, and you can send from it if you also have Send As.
 - **Gmail and Google Workspace:** use an [app password](https://myaccount.google.com/apppasswords)
   (it needs 2-Step Verification turned on), not your Google password. Or sign in on Google's
   own page in your browser; Google doesn't list the app as verified yet, so it warns you first

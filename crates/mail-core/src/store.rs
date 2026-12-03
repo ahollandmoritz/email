@@ -77,7 +77,8 @@ CREATE TABLE IF NOT EXISTS accounts (
     mark_letter  TEXT,                  -- its marker's letter, set by the user; NULL: automatic
     mark_color   TEXT,                  -- its marker's colour (a name from the app's palette); NULL: automatic
     graph        INTEGER,               -- Microsoft: tags and snooze through Graph (1), allowed by the user
-    nickname     TEXT                   -- how the app names it (sidebar, favorites…), set by the user; NULL: its address
+    nickname     TEXT,                  -- how the app names it (sidebar, favorites…), set by the user; NULL: its address
+    shared_of    INTEGER                -- a shared mailbox opened with this account's sign-in; NULL: its own
 );
 
 CREATE TABLE IF NOT EXISTS folders (
@@ -489,6 +490,14 @@ const MIGRATIONS: &[fn(&Connection) -> Result<()>] = &[
                 "UPDATE accounts SET nickname = (SELECT name FROM account_names n WHERE n.account_id = accounts.id);
                  DROP TABLE account_names;",
             )?;
+        }
+        Ok(())
+    },
+    // 17: a shared mailbox is an account opened with another's sign-in
+    |db| {
+        let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('accounts') WHERE name='shared_of'")?.exists([])?;
+        if !has {
+            db.execute_batch("ALTER TABLE accounts ADD COLUMN shared_of INTEGER;")?;
         }
         Ok(())
     },
@@ -1093,11 +1102,12 @@ impl Store {
             params![email, display_name, provider.as_str(), host, port],
         )?;
         let id: i64 = db.query_row("SELECT id FROM accounts WHERE email=?1", [email], |r| r.get(0))?;
-        let (smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, graph, nickname) = db.query_row(
-            "SELECT smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, coalesce(graph, 0), nickname
+        let (smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, graph, nickname, shared_of, shared_via) = db.query_row(
+            "SELECT smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, coalesce(graph, 0), nickname, shared_of,
+                    (SELECT p.email FROM accounts p WHERE p.id = accounts.shared_of)
              FROM accounts WHERE id=?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?, AuthKind::parse(&r.get::<_, String>(2)?), r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, AuthKind::parse(&r.get::<_, String>(2)?), r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?)),
         )?;
         Ok(Account {
             id,
@@ -1114,6 +1124,8 @@ impl Store {
             mark_letter,
             mark_color,
             nickname,
+            shared_of,
+            shared_via,
         })
     }
 
@@ -1129,7 +1141,8 @@ impl Store {
         let db = self.db();
         let mut stmt = db.prepare(
             "SELECT id, email, display_name, provider, imap_host, imap_port, smtp_host, smtp_port, auth, keywords,
-                    mark_letter, mark_color, coalesce(graph, 0), nickname
+                    mark_letter, mark_color, coalesce(graph, 0), nickname, shared_of,
+                    (SELECT p.email FROM accounts p WHERE p.id = accounts.shared_of)
              FROM accounts ORDER BY position IS NULL, position, id",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -1148,6 +1161,8 @@ impl Store {
                 mark_color: r.get(11)?,
                 graph: r.get(12)?,
                 nickname: r.get(13)?,
+                shared_of: r.get(14)?,
+                shared_via: r.get(15)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -3020,6 +3035,20 @@ impl Store {
             }
         }
         Ok((ids.len() as u32, missing, bytes))
+    }
+
+    /// Save `email` as a shared mailbox of `parent` (a Microsoft account opened with its sign-in),
+    /// all at once: `None`, and nothing saved, if `parent` is gone or `email` is already an account.
+    pub fn insert_shared_account(&self, email: &str, parent: i64, host: &str, port: u16) -> Result<Option<i64>> {
+        let db = self.db();
+        let added = db.execute(
+            "INSERT INTO accounts (email, display_name, provider, imap_host, imap_port, auth, shared_of)
+             SELECT ?1, ?1, ?2, ?3, ?4, ?5, ?6
+             WHERE EXISTS (SELECT 1 FROM accounts WHERE id=?6 AND shared_of IS NULL)
+               AND NOT EXISTS (SELECT 1 FROM accounts WHERE lower(email)=lower(?1))",
+            params![email, Provider::Outlook.as_str(), host, port, AuthKind::Microsoft.as_str(), parent],
+        )?;
+        Ok((added == 1).then(|| db.last_insert_rowid()))
     }
 
     /// Whether an account's tags and snooze go through Microsoft Graph.
@@ -4987,6 +5016,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_shared_mailbox_knows_the_account_it_opens_through() {
+        let dir = std::env::temp_dir().join(format!("mail-core-shared-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let me = store.insert_account("john@example.net", "John Doe", Provider::Outlook, "outlook.office365.com", 993).unwrap();
+        let team = store.insert_shared_account("team@example.net", me.id, "outlook.office365.com", 993).unwrap().unwrap();
+        let all = store.accounts().unwrap();
+        let read = |id| all.iter().find(|a| a.id == id).unwrap();
+        // Its parent, the address that signs in to send its mail, and that sign-in's kind.
+        assert_eq!(read(team).shared_of, Some(me.id));
+        assert_eq!(read(team).shared_via.as_deref(), Some("john@example.net"));
+        assert_eq!(read(team).auth, AuthKind::Microsoft);
+        assert_eq!((read(me.id).shared_of, read(me.id).shared_via.as_deref()), (None, None));
+        // Not saved: an address already in the list (any case), through a shared mailbox, or
+        // through an account that's gone (removed while Exchange was asked).
+        assert_eq!(store.insert_shared_account("Team@Example.net", me.id, "outlook.office365.com", 993).unwrap(), None);
+        assert_eq!(store.insert_shared_account("sales@example.net", team, "outlook.office365.com", 993).unwrap(), None);
+        store.delete_account(me.id).unwrap();
+        assert_eq!(store.insert_shared_account("sales@example.net", me.id, "outlook.office365.com", 993).unwrap(), None);
+        assert!(!store.accounts().unwrap().iter().any(|a| a.email == "sales@example.net"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_queued_actions_on_a_folder_are_found_and_taken_first() {
         let dir = std::env::temp_dir().join(format!("mail-core-touching-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -6247,6 +6300,7 @@ mod tests {
                  ALTER TABLE accounts DROP COLUMN keywords; ALTER TABLE accounts DROP COLUMN position;
                  ALTER TABLE accounts DROP COLUMN mark_letter; ALTER TABLE accounts DROP COLUMN mark_color;
                  ALTER TABLE accounts DROP COLUMN graph; ALTER TABLE accounts DROP COLUMN nickname;
+                 ALTER TABLE accounts DROP COLUMN shared_of;
                  ALTER TABLE messages DROP COLUMN attachments_stored;
                  DROP INDEX messages_unindexed; ALTER TABLE messages DROP COLUMN body_indexed;
                  DROP TABLE identities;
@@ -6420,7 +6474,8 @@ mod tests {
              CREATE TABLE account_names (account_id INTEGER PRIMARY KEY, name TEXT NOT NULL);
              INSERT INTO account_names VALUES ({id}, 'Home mail');
              PRAGMA user_version={};",
-            SCHEMA_VERSION - 1
+            // before the nickname step, which is followed by the one for shared mailboxes
+            SCHEMA_VERSION - 2
         ))
         .unwrap();
         drop(db);

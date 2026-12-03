@@ -3,7 +3,7 @@ import { api, errorMessage } from '../api';
 import { cancelExport, exportNow, startExport } from '../lib/exports';
 import { fmtNum, fmtSize } from '../lib/format';
 import { pickFolder } from '../lib/windows';
-import { onAccountRemoved, accountName } from '../state';
+import { accounts, onAccountRemoved, accountName } from '../state';
 import { CloseIcon } from './Icons';
 import { showToast } from './Toast';
 import { Modal } from './Modal';
@@ -12,6 +12,11 @@ import { offerCompact } from './Compact';
 // Settings › Accounts: exporting an account's mail, and removing an account from this computer.
 
 type Acct = { id: number; email: string };
+
+/** The shared mailboxes opened through an account (they go when it does). */
+const sharedThrough = (id: number) => (accounts() ?? []).filter((a) => a.sharedOf === id);
+/** A shared mailbox (opened through another account's sign-in). */
+const isShared = (id: number) => (accounts() ?? []).find((a) => a.id === id)?.sharedOf != null;
 
 function Dialog(props: { title: string; onClose: () => void; children: JSX.Element }) {
   return (
@@ -24,6 +29,52 @@ function Dialog(props: { title: string; onClose: () => void; children: JSX.Eleme
       </div>
       {props.children}
     </Modal>
+  );
+}
+
+/** Taking a shared mailbox out of the account list: its mail here goes, the server is untouched. */
+export function StopSharedDialog(props: { account: Acct; onClose: () => void; onDone: () => void }) {
+  const [err, setErr] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const stop = async () => {
+    setErr(null);
+    setBusy(true);
+    try {
+      await api.removeAccount(props.account.id);
+      await onAccountRemoved(props.account.id);
+      props.onDone();
+      props.onClose();
+      showToast({ kind: 'ok', text: `Stopped using ${props.account.email}` });
+      void offerCompact();
+    } catch (e) {
+      setErr(errorMessage(e));
+      setBusy(false);
+    }
+  };
+  const close = () => {
+    if (!busy()) props.onClose();
+  };
+  return (
+    <Dialog title={`Stop using shared mailbox ${props.account.email}?`} onClose={close}>
+      <div class="acct-dialog-body">
+        <p>It leaves your accounts, and the copy of its mail Email keeps on this computer is deleted.</p>
+        <p>
+          <strong>Nothing changes on the server.</strong> The mailbox and your access to it stay as they are, and you can add
+          it again from the account it's opened through (its Identity tab).
+        </p>
+        <Show when={err()}>
+          <p class="st-acct-msg error">{err()}</p>
+        </Show>
+      </div>
+      <div class="form-actions">
+        <button class="btn secondary" disabled={busy()} onClick={close}>
+          Cancel
+        </button>
+        <button class="btn danger" disabled={busy()} onClick={() => void stop()}>
+          {busy() ? 'Stopping…' : 'Stop using'}
+        </button>
+      </div>
+    </Dialog>
   );
 }
 
@@ -124,6 +175,17 @@ export function RemoveDialog(props: { account: Acct; onClose: () => void; onExpo
           Everything Email keeps for this account on this computer is deleted
           {plan() ? `: its ${fmtNum(plan()!.messages)} messages and their downloads` : ''}.
         </p>
+        {/* They open through its sign-in, so they can't stay without it. */}
+        <Show when={sharedThrough(props.account.id).length > 0}>
+          <p>
+            The shared {sharedThrough(props.account.id).length === 1 ? 'mailbox' : 'mailboxes'} opened through it{' '}
+            {sharedThrough(props.account.id).length === 1 ? 'goes' : 'go'} too:{' '}
+            {sharedThrough(props.account.id)
+              .map((a) => a.email)
+              .join(', ')}
+            .
+          </p>
+        </Show>
         <p>
           <strong>Nothing changes on the server.</strong> Your mail stays there, and you can add the account again
           later.
@@ -189,15 +251,21 @@ export function AccountTools(props: { account: Acct }) {
             </span>
           )}
         </Show>
+        {/* A shared mailbox isn't an account of its own: it's stopped being used, not removed. */}
         <button class="link-btn danger-link" onClick={() => setDialog('remove')}>
-          Remove account…
+          {isShared(props.account.id) ? 'Stop using…' : 'Remove account…'}
         </button>
       </div>
       <Show when={dialog() === 'export'}>
         <ExportDialog account={props.account} onClose={() => setDialog(null)} />
       </Show>
       <Show when={dialog() === 'remove'}>
-        <RemoveDialog account={props.account} onClose={() => setDialog(null)} onExport={() => setDialog('export')} />
+        <Show
+          when={isShared(props.account.id)}
+          fallback={<RemoveDialog account={props.account} onClose={() => setDialog(null)} onExport={() => setDialog('export')} />}
+        >
+          <StopSharedDialog account={props.account} onClose={() => setDialog(null)} onDone={() => {}} />
+        </Show>
       </Show>
     </>
   );
