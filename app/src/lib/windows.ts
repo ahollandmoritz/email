@@ -63,6 +63,13 @@ export function focusThisWindow(): void {
   else window.focus();
 }
 
+/** Close this window as its close button does (its close-request handler decides: Settings'
+ *  is hidden). */
+export function requestCloseThisWindow(): void {
+  if (isTauri) void getCurrentWindow().close().catch(() => {});
+  else window.close();
+}
+
 export async function closeThisWindow(): Promise<void> {
   // destroy: skips our own close-request handler (the decision has been made).
   if (isTauri) return getCurrentWindow().destroy();

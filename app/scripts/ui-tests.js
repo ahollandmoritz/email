@@ -1958,6 +1958,21 @@ describe('settings in every window', () => {
     }
   });
 
+  test('Settings in a window of its own closes with Ctrl/⌘+W, as a compose window does', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      const [win] = await Promise.all([context.waitForEvent('page'), page.evaluate((u) => void window.open(u, 'settings'), base + '?demo&settings')]);
+      await win.locator('.settings-window .st-nav').waitFor();
+      const closed = win.waitForEvent('close', { timeout: 3000 });
+      // (It closes before the key press returns, which then says the page is gone.)
+      await win.keyboard.press('ControlOrMeta+w').catch(() => {});
+      await closed;
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('Settings in a window of its own: its outline goes once it is drawn; an account removed there goes from the main window, its open folder too', async () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {

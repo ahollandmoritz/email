@@ -39,7 +39,7 @@ import { autoUpdates, checkForUpdate, restartToUpdate, setAutoUpdates, updateSta
 import { AiSection } from './AiSettings';
 import { platform } from '../lib/platform';
 import { Modal } from './Modal';
-import { broadcast, endBoot, focusThisWindow, isSettingsWindow, onBroadcast, openSettingsWindow, type SettingsAt } from '../lib/windows';
+import { broadcast, endBoot, focusThisWindow, isSettingsWindow, onBroadcast, openSettingsWindow, requestCloseThisWindow, type SettingsAt } from '../lib/windows';
 import { isTauri } from '../api';
 import { ToastHost } from './Toast';
 import { ConfirmHost } from './Actions';
@@ -1638,8 +1638,14 @@ export function SettingsWindow() {
         endBoot();
         requestAnimationFrame(() => void api.settingsShown().catch(() => {}));
       });
-    // Esc closes what's open in it; the window itself stays (it closes as windows do).
+    // Esc closes what's open in it; the window itself stays. Ctrl/⌘+W closes it (hides it), as
+    // a compose window's does: on Linux and Windows nothing else would.
     const onKey = (e: KeyboardEvent) => {
+      if ((platform === 'macos' ? e.metaKey : e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'w') {
+        e.preventDefault();
+        requestCloseThisWindow();
+        return;
+      }
       if (e.key !== 'Escape' || document.querySelector('.modal-backdrop')) return;
       if (escapeInside(e)) e.preventDefault();
     };
