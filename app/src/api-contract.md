@@ -189,8 +189,7 @@ interface SyncStatus {
 | `make_default_mail` | – | `void` — makes it so (macOS may ask the user to confirm) |
 | `enable_graph` | `{ accountId }` | `void` — Microsoft accounts: tags (as Outlook categories) and snooze through Microsoft Graph; a browser sign-in asking for it, checked; rejects when refused (e.g. a work account needing an administrator's consent) |
 | `disable_graph` | `{ accountId }` | `void` — back to no tags or snooze on that account (the categories stay in Outlook) |
-| `shared_mailboxes` | `{ accountId }` | `SharedMailbox[]` (`{ email, accountId, listed }`) — a Microsoft 365 account's shared mailboxes: those added (`accountId` set), then those Exchange lists for it (`listed`; best effort) |
-| `add_shared_mailbox` | `{ accountId, address }` | `Account` — opens `address` with that account's sign-in (checked over IMAP) and adds it as an account (`sharedOf`); rejects if Exchange refuses (needs Full Access). Reading only: sending from it isn't possible yet. `remove_account` takes it off again; removing the parent removes its shared mailboxes |
+| `add_shared_mailbox` | `{ accountId, address }` | `Account` — opens `address` (a mailbox the account can open; Microsoft has no list of them) with that account's sign-in (checked over IMAP) and adds it as an account (`sharedOf`); rejects if Exchange refuses (needs Full Access). Mail is sent signed in as the parent account, From the shared address (needs the Send As permission; a copy is filed in the shared mailbox's Sent). `remove_account` takes it off again; removing the parent removes its shared mailboxes |
 | `forget_address` | `{ addr }` | `void` — leaves the address out of `suggest_addresses` from now on |
 | `take_mailto_links` | – | `string[]` — `mailto:` links other programs sent (the `mailto` event says some came), each once |
 | `set_account_order` | `{ ids }` | `void` — the order accounts are listed in (`list_accounts`), first to last; others after them |

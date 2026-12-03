@@ -25,15 +25,6 @@ export interface Account {
   markColor: string | null;
 }
 
-/** A mailbox a Microsoft 365 account can open besides its own (Settings › Accounts › Shared). */
-export interface SharedMailbox {
-  email: string;
-  /** the account it's added as; null: not added */
-  accountId: number | null;
-  /** Exchange lists it for the account (false: one added by address) */
-  listed: boolean;
-}
-
 /** What exporting an account involves (its dialog). */
 export interface ExportPlan {
   messages: number;
@@ -879,7 +870,6 @@ export interface CommandMap {
   take_mailto_links: { args: Record<string, never>; ret: string[] };
   enable_graph: { args: { accountId: number }; ret: void };
   disable_graph: { args: { accountId: number }; ret: void };
-  shared_mailboxes: { args: { accountId: number }; ret: SharedMailbox[] };
   add_shared_mailbox: { args: { accountId: number; address: string }; ret: Account };
   forget_address: { args: { addr: string }; ret: void };
   export_plan: { args: { accountId: number }; ret: ExportPlan };

@@ -26,7 +26,7 @@ import {
   type Command,
 } from '../lib/shortcuts';
 import { ChevronIcon, CloseIcon, TrashIcon } from './Icons';
-import { api, errorMessage, events, type Account, type AccountDetails, type AccountStorage, type AttachmentCounts, type SharedMailbox } from '../api';
+import { api, errorMessage, events, type Account, type AccountDetails, type AccountStorage, type AttachmentCounts } from '../api';
 import { loadAccountsOnly, accountMark, accounts, notifyDetails, notifyInUse, notifyNewMail, reloadAccounts, setAddingAccount, setNotifyDetails, setNotifyInUse, setNotifyNewMail, folderById, selectedFolderId, accountName } from '../state';
 import { MARK_COLORS } from '../lib/accountMarks';
 import { AccountTools, StopSharedDialog } from './AccountTools';
@@ -579,92 +579,57 @@ function GraphField(props: { account: Account; onMessage: (m: { text: string; er
   );
 }
 
-/** Microsoft 365 accounts: the shared mailboxes it can open (Settings › Accounts › Shared). Add
- *  puts one in the account list, opened with this account's sign-in; the trash can takes it off
- *  this computer, after a confirmation (nothing changes on the server). Exchange lists the mailboxes it maps to the
- *  account; any other is added by its address. */
+/** Microsoft 365 accounts: the shared mailboxes opened through it (Settings › Accounts › Shared).
+ *  A mailbox is added by its address (Microsoft has no list of the ones an account can open); the
+ *  trash can takes one off this computer, after a confirmation (nothing changes on the server). */
 function SharedMailboxes(props: { account: Account; onMessage: (m: { text: string; error?: boolean } | null) => void }) {
-  const [list, { refetch }] = createResource(
-    () => props.account.id,
-    (id) => api.sharedMailboxes(id).catch((err) => ({ error: errorMessage(err) })),
-  );
-  const rows = (): SharedMailbox[] => {
-    const l = list();
-    return Array.isArray(l) ? l : [];
-  };
-  const [busy, setBusy] = createSignal<string | null>(null);
+  const rows = () => (accounts() ?? []).filter((a) => a.sharedOf === props.account.id);
+  const [busy, setBusy] = createSignal(false);
   const [address, setAddress] = createSignal('');
-  const add = async (email: string) => {
-    setBusy(email);
-    props.onMessage(null);
-    try {
-      await api.addSharedMailbox(props.account.id, email);
-      await reloadAccounts();
-      props.onMessage({ text: `${email} is in your accounts.` });
-      return true;
-    } catch (err) {
-      props.onMessage({ text: errorMessage(err), error: true });
-      return false;
-    } finally {
-      setBusy(null);
-      void refetch();
-    }
-  };
-  const [stopping, setStopping] = createSignal<SharedMailbox | null>(null);
-  const addTyped = async (e: Event) => {
+  const [stopping, setStopping] = createSignal<Account | null>(null);
+  const add = async (e: Event) => {
     e.preventDefault();
     const a = address().trim();
     if (!a || busy()) return;
-    if (await add(a)) setAddress('');
+    setBusy(true);
+    props.onMessage(null);
+    try {
+      await api.addSharedMailbox(props.account.id, a);
+      await reloadAccounts();
+      setAddress('');
+      props.onMessage({ text: `${a} is in your accounts.` });
+    } catch (err) {
+      props.onMessage({ text: errorMessage(err), error: true });
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <>
       <Field label="Shared mailboxes" class="st-shared">
         <span class="st-muted">
-          Add a mailbox to your accounts, opened with {props.account.email}’s sign-in. You need Full Access to it.
+          Add a mailbox by its address to open it through {props.account.email}’s sign-in. Reading needs Full Access to it;
+          sending needs Send As.
         </span>
       </Field>
-      <Show when={!list.loading} fallback={<p class="st-muted st-shared-note">Asking Exchange…</p>}>
-        <Show when={rows().length > 0}>
-          <div class="st-shared-list">
-            <For each={rows()}>
-              {(m) => (
-                <div class="st-shared-row">
-                  <span class="st-shared-addr" title={m.email}>
-                    {m.email}
-                    <span class="st-level-note">{m.accountId != null ? 'In your accounts' : m.listed ? 'Listed by Exchange' : ''}</span>
-                  </span>
-                  <Show
-                    when={m.accountId != null}
-                    fallback={
-                      <button class="link-btn" disabled={busy() != null} onClick={() => void add(m.email)}>
-                        {busy() === m.email ? 'Adding…' : 'Add'}
-                      </button>
-                    }
-                  >
-                    <button class="icon-btn" title="Stop using this shared mailbox" aria-label={`Stop using ${m.email}`} onClick={() => setStopping(m)}>
-                      <TrashIcon />
-                    </button>
-                  </Show>
-                </div>
-              )}
-            </For>
-          </div>
-        </Show>
-        <Show when={rows().length === 0}>
-          <p class="st-muted st-shared-note">Exchange didn’t list any shared mailboxes for this account. Add one by its address.</p>
-        </Show>
+      <Show when={rows().length > 0}>
+        <div class="st-shared-list">
+          <For each={rows()}>
+            {(m) => (
+              <div class="st-shared-row">
+                <span class="st-shared-addr" title={m.email}>
+                  {m.email}
+                </span>
+                <button class="icon-btn" title="Stop using this shared mailbox" aria-label={`Stop using ${m.email}`} onClick={() => setStopping(m)}>
+                  <TrashIcon />
+                </button>
+              </div>
+            )}
+          </For>
+        </div>
       </Show>
-      <Show when={stopping()}>
-        {(m) => (
-          <StopSharedDialog
-            account={{ id: m().accountId!, email: m().email }}
-            onClose={() => setStopping(null)}
-            onDone={() => void refetch()}
-          />
-        )}
-      </Show>
-      <form class="st-pw st-shared-add" onSubmit={(e) => void addTyped(e)}>
+      <Show when={stopping()}>{(m) => <StopSharedDialog account={m()} onClose={() => setStopping(null)} onDone={() => {}} />}</Show>
+      <form class="st-pw st-shared-add" onSubmit={(e) => void add(e)}>
         <input
           class="st-input"
           type="email"
@@ -673,8 +638,8 @@ function SharedMailboxes(props: { account: Account; onMessage: (m: { text: strin
           value={address()}
           onInput={(e) => setAddress(e.currentTarget.value)}
         />
-        <button class="link-btn" type="submit" disabled={!address().trim() || busy() != null}>
-          {busy() === address().trim() ? 'Adding…' : 'Add'}
+        <button class="link-btn" type="submit" disabled={!address().trim() || busy()}>
+          {busy() ? 'Adding…' : 'Add'}
         </button>
       </form>
     </>

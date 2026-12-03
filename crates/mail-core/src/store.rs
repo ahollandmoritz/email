@@ -1102,11 +1102,12 @@ impl Store {
             params![email, display_name, provider.as_str(), host, port],
         )?;
         let id: i64 = db.query_row("SELECT id FROM accounts WHERE email=?1", [email], |r| r.get(0))?;
-        let (smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, graph, nickname, shared_of) = db.query_row(
-            "SELECT smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, coalesce(graph, 0), nickname, shared_of
+        let (smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, graph, nickname, shared_of, shared_via) = db.query_row(
+            "SELECT smtp_host, smtp_port, auth, keywords, mark_letter, mark_color, coalesce(graph, 0), nickname, shared_of,
+                    (SELECT p.email FROM accounts p WHERE p.id = accounts.shared_of)
              FROM accounts WHERE id=?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?, AuthKind::parse(&r.get::<_, String>(2)?), r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, AuthKind::parse(&r.get::<_, String>(2)?), r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?)),
         )?;
         Ok(Account {
             id,
@@ -1124,6 +1125,7 @@ impl Store {
             mark_color,
             nickname,
             shared_of,
+            shared_via,
         })
     }
 
@@ -1139,7 +1141,8 @@ impl Store {
         let db = self.db();
         let mut stmt = db.prepare(
             "SELECT id, email, display_name, provider, imap_host, imap_port, smtp_host, smtp_port, auth, keywords,
-                    mark_letter, mark_color, coalesce(graph, 0), nickname, shared_of
+                    mark_letter, mark_color, coalesce(graph, 0), nickname, shared_of,
+                    (SELECT p.email FROM accounts p WHERE p.id = accounts.shared_of)
              FROM accounts ORDER BY position IS NULL, position, id",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -1159,6 +1162,7 @@ impl Store {
                 graph: r.get(12)?,
                 nickname: r.get(13)?,
                 shared_of: r.get(14)?,
+                shared_via: r.get(15)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

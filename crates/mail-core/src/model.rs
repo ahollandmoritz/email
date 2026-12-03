@@ -62,18 +62,9 @@ pub struct Account {
     /// A shared mailbox of another (Microsoft) account, opened with that account's sign-in: its
     /// id. None: an account of its own.
     pub shared_of: Option<i64>,
-}
-
-/// A mailbox other than the account's own that it can open (Settings › Accounts › Shared): one
-/// Exchange lists for it, or one added by address.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SharedMailbox {
-    pub email: String,
-    /// The account it's added as (None: not added).
-    pub account_id: Option<i64>,
-    /// Exchange lists it for the account (None: added by address, or listed by neither).
-    pub listed: bool,
+    /// The address of the account it's opened through (`shared_of`): who signs in to send.
+    #[serde(skip)]
+    pub shared_via: Option<String>,
 }
 
 /// How an account signs in.

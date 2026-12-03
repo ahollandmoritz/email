@@ -384,7 +384,7 @@ impl SmtpChecker {
     /// Whether `host`:`port` takes this account's mail (connects and signs in; sends nothing).
     pub async fn check(&self, host: &str, port: u16) -> Result<()> {
         let credentials = self.0.credentials().await?;
-        let cfg = crate::smtp::SmtpConfig { host: host.to_string(), port, user: self.0.server.user.clone(), credentials };
+        let cfg = crate::smtp::SmtpConfig { host: host.to_string(), port, user: smtp_user(&self.0), credentials };
         crate::smtp::check(&cfg).await
     }
 }
@@ -1775,6 +1775,12 @@ const MAX_SEND_ATTEMPTS: i64 = 5;
 /// Open the SMTP connection this long before a message is due (covers the 10 s undo window).
 const WARM_AHEAD_MS: i64 = 15_000;
 
+/// Who signs in to send: the account, or for a shared mailbox the account it's opened through
+/// (the message goes out From the shared address, which that account may Send As).
+fn smtp_user(shared: &Shared) -> String {
+    shared.account.shared_via.clone().unwrap_or_else(|| shared.server.user.clone())
+}
+
 /// The account's mailer, built on first use and kept (its pool holds the signed-in connection),
 /// rebuilt when an access token is renewed. `Err`: no credentials to sign in with.
 async fn mailer_for<'a>(shared: &Shared, mailer: &'a mut Option<(crate::smtp::Mailer, Option<String>)>) -> Result<Option<&'a crate::smtp::Mailer>> {
@@ -1786,7 +1792,7 @@ async fn mailer_for<'a>(shared: &Shared, mailer: &'a mut Option<(crate::smtp::Ma
     if mailer.as_ref().is_none_or(|(_, t)| *t != token) {
         *mailer = None;
         let Some((host, port)) = shared.account.smtp() else { return Ok(None) };
-        let cfg = crate::smtp::SmtpConfig { host, port, user: shared.server.user.clone(), credentials };
+        let cfg = crate::smtp::SmtpConfig { host, port, user: smtp_user(shared), credentials };
         match crate::smtp::Mailer::new(&cfg) {
             Ok(m) => *mailer = Some((m, token)),
             Err(e) => tracing::warn!("SMTP setup: {e}"),
@@ -1841,7 +1847,9 @@ async fn send_one(shared: &Shared, mailer: &mut Option<(crate::smtp::Mailer, Opt
             }
             if let Ok(folders) = shared.store.folders(account_id) {
                 if let Some(sent) = folders.iter().find(|f| f.role == Some(FolderRole::Sent)) {
-                    if shared.account.provider == crate::model::Provider::Imap {
+                    // A shared mailbox's mail goes out signed in as another account, so Exchange files
+                    // the copy in that account's Sent, not this mailbox's.
+                    if shared.account.provider == crate::model::Provider::Imap || shared.account.shared_of.is_some() {
                         // Other servers don't file what's sent through SMTP: put a copy in Sent,
                         // through the outbox (kept across restarts, retried). Sent is synced once
                         // it's there, and the server's copy takes over our local one.
@@ -1856,7 +1864,16 @@ async fn send_one(shared: &Shared, mailer: &mut Option<(crate::smtp::Mailer, Opt
                 }
             }
         }
-        Err(crate::smtp::SendError::Rejected(message)) => fail(message),
+        Err(crate::smtp::SendError::Rejected(message)) => {
+            let lower = message.to_ascii_lowercase();
+            match &shared.account.shared_via {
+                Some(via) if lower.contains("5.7.60") || lower.contains("send as") || lower.contains("not have permission") => fail(format!(
+                    "{via} isn't allowed to send as {}: ask your administrator for the Send As permission on that mailbox. ({message})",
+                    shared.account.email
+                )),
+                _ => fail(message),
+            }
+        }
         Err(crate::smtp::SendError::Failed(e)) if o.attempts + 1 >= MAX_SEND_ATTEMPTS => fail(format!("{e:#}")),
         Err(crate::smtp::SendError::Failed(e)) => {
             let backoff = 5_000i64 << o.attempts.min(6);

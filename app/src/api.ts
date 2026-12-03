@@ -3,7 +3,6 @@ import type {
   Action,
   AccountDetails,
   AccountStorage,
-  SharedMailbox,
   DiskUsage,
   AttachmentCounts,
   ActionResult,
@@ -443,8 +442,6 @@ export const api = {
   /** Microsoft accounts: tags and snooze through Microsoft Graph (a browser sign-in). */
   enableGraph: (accountId: number): Promise<void> => call('enable_graph', { accountId }),
   disableGraph: (accountId: number): Promise<void> => call('disable_graph', { accountId }),
-  /** A Microsoft 365 account's shared mailboxes: those added, and those Exchange lists for it. */
-  sharedMailboxes: (accountId: number): Promise<SharedMailbox[]> => call('shared_mailboxes', { accountId }),
   /** Add a shared mailbox, by address, as an account of its own (rejects if it can't be opened). */
   addSharedMailbox: (accountId: number, address: string): Promise<Account> => call('add_shared_mailbox', { accountId, address }),
   /** mailto: links from other programs not yet taken (each opens a new message). */

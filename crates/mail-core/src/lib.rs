@@ -17,7 +17,6 @@ pub mod model;
 pub mod partial;
 pub mod pdf_helper;
 pub mod search;
-pub mod shared;
 pub mod signatures;
 pub mod smtp;
 pub mod sort;
@@ -784,35 +783,6 @@ impl Core {
     /// The shared mailboxes added to an account.
     fn shared_accounts(&self, parent_id: i64) -> Result<Vec<Account>> {
         Ok(self.store.accounts()?.into_iter().filter(|a| a.shared_of == Some(parent_id)).collect())
-    }
-
-    /// A Microsoft 365 account's shared mailboxes (Settings › Accounts › Shared): those added,
-    /// then those Exchange lists for it that aren't. Listing is best effort: if Exchange won't
-    /// say, only the added ones show, and others are added by address (`add_shared_mailbox`).
-    pub async fn shared_mailboxes(&self, account_id: i64) -> Result<Vec<SharedMailbox>> {
-        let parent = self.account(account_id)?;
-        if parent.auth != AuthKind::Microsoft || parent.shared_of.is_some() {
-            bail!("Only a Microsoft 365 account has shared mailboxes.");
-        }
-        let mut out: Vec<SharedMailbox> =
-            self.shared_accounts(account_id)?.into_iter().map(|a| SharedMailbox { email: a.email, account_id: Some(a.id), listed: false }).collect();
-        let store: Arc<dyn oauth::TokenStore> = self.secrets.clone();
-        let listed = match oauth::Session::new(&parent.email, store).access_token().await {
-            Ok(token) => shared::listed(&token, &parent.email).await,
-            Err(e) => Err(e),
-        };
-        match listed {
-            Ok(addrs) => {
-                for addr in addrs {
-                    match out.iter_mut().find(|m| m.email.eq_ignore_ascii_case(&addr)) {
-                        Some(m) => m.listed = true,
-                        None => out.push(SharedMailbox { email: addr, account_id: None, listed: true }),
-                    }
-                }
-            }
-            Err(e) => tracing::info!(account = parent.email, "no list of shared mailboxes: {e:#}"),
-        }
-        Ok(out)
     }
 
     /// Open `address`, a mailbox the account has access to, as an account of its own in the
@@ -1757,9 +1727,6 @@ impl Core {
     /// back with `cancel_send`.
     pub async fn send_message(&self, req: SendRequest) -> Result<SendQueued> {
         let account = self.account(req.account_id)?;
-        if account.shared_of.is_some() {
-            bail!("Sending from a shared mailbox isn't possible yet.");
-        }
         if account.smtp().is_none() {
             bail!("No outgoing (SMTP) server is set for {}: set one in Settings › Accounts › Connection.", account.email);
         }
