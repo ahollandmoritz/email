@@ -1540,7 +1540,10 @@ describe('search', () => {
     try {
       const count = async (q) => {
         await page.fill('.search-field input', q);
-        await page.waitForTimeout(400);
+        // Its results, once the search is done (the header's spinner gone): not after a fixed
+        // wait, which a busy machine outlasts, counting the last query's rows.
+        await page.waitForTimeout(150);
+        await page.waitForFunction(() => !document.querySelector('.search-layer .search-pending.on'), null, { timeout: 5000 });
         return page.locator('.search-layer .row').count();
       };
       // "package" is only in the text of the order mails ("your package is on its way").
