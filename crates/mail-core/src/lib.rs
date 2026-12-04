@@ -1066,9 +1066,8 @@ impl Core {
                     bail!(
                         "You're signed in, but Microsoft's mail server didn't open the mailbox for {email}: IMAP \
                          may be turned off for it. On Outlook.com and Hotmail, turn on Settings › Mail › Forwarding \
-                         and IMAP › Let devices and apps use IMAP (Microsoft may keep it off until the account has \
-                         two-step verification), then try again; a new mailbox can also take a few minutes to be \
-                         ready. For a work or school account, your administrator can turn IMAP on."
+                         and IMAP › Let devices and apps use IMAP, then try again. A new account may not be allowed \
+                         to turn it on for a while: try again later. For a work or school account, your administrator can turn IMAP on."
                     );
                 }
                 if imap::is_auth_error(&e) {
