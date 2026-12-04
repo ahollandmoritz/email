@@ -12,6 +12,8 @@ import { monthGrid, parseTime, stepTime } from '../src/lib/clock.ts';
 import { declaredSize, rescueHttpImages } from '../src/lib/images.ts';
 import { autoLinks, fencedParts } from '../src/lib/textParts.ts';
 import { folderLayout } from '../src/lib/folderLayout.ts';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { devConfig, tauriArgs } from './tauri-args.js';
 
 const a = (addr, name = null) => ({ name, addr });
 const addrs = (list) => list.map((x) => x.addr);
@@ -413,4 +415,24 @@ test('Gmail looks as before: its own folders hold nothing, labels are the tree',
   const { roles, tree } = folderLayout(1, fs);
   assert.deepEqual(shape(roles), ['INBOX', 'Sent Mail', 'Trash']);
   assert.deepEqual(shape(tree), [['Trash', ['Old']], ['Work', ['Clients']]], 'a label "Trash/Old" is the user\'s, not under Gmail\'s Trash; no "[Gmail]"');
+});
+
+test('`tauri dev` gets the dev icons, merged before the caller\'s own --config', () => {
+  const own = '{"identifier":"dev.example.desktop.dev"}';
+  assert.deepEqual(tauriArgs(['dev']), ['dev', '--config', devConfig]);
+  assert.deepEqual(tauriArgs(['dev', '--config', own]), ['dev', '--config', devConfig, '--config', own]);
+});
+
+test('other tauri commands are left alone, so release builds never get the dev icons', () => {
+  assert.deepEqual(tauriArgs(['build']), ['build']);
+  assert.deepEqual(tauriArgs(['info']), ['info']);
+});
+
+test('the dev icons are a full set beside the stable ones, each file there', () => {
+  const tauri = new URL('../src-tauri/', import.meta.url);
+  const icons = JSON.parse(readFileSync(devConfig, 'utf8')).bundle.icon;
+  for (const f of icons) assert.ok(existsSync(new URL(f, tauri)), `${f} exists`);
+  assert.deepEqual(readdirSync(new URL('icons-dev/', tauri)).sort(), readdirSync(new URL('icons/', tauri)).sort());
+  const stable = JSON.parse(readFileSync(new URL('tauri.conf.json', tauri), 'utf8')).bundle.icon;
+  assert.deepEqual(icons, stable.map((f) => f.replace('icons/', 'icons-dev/')), 'the same icons as the stable app');
 });

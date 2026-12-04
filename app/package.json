@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "tauri": "tauri",
+    "tauri": "node scripts/tauri.js",
     "screenshots": "node scripts/screenshots.js",
     "test:ui": "node --test --test-concurrency=1 scripts/ui-tests.js",
     "test:unit": "node --test scripts/unit-tests.js"
