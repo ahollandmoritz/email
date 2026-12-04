@@ -1164,34 +1164,74 @@ pub fn renamed_raw(raw: &str, name: &str, sep: &str) -> std::result::Result<Stri
     new_folder_raw(parent, name, sep)
 }
 
-/// Server settings for any address: well-known domains first, then the domain's MX records,
-/// which reveal Google Workspace and Microsoft 365 custom domains.
+/// Server settings for any address: well-known domains first, then the domain's DNS: its MX
+/// records, which reveal Google Workspace and Microsoft 365 custom domains, and its
+/// `autodiscover` name, which reveals Microsoft 365 when the mail comes in through a filtering
+/// service (Mimecast, Proofpoint…) and the MX records are that service's.
 pub async fn discover_server(email: &str) -> Option<(&'static str, u16, crate::model::Provider)> {
-    use crate::model::Provider;
+    use hickory_resolver::proto::rr::{RData, RecordType};
     if let Some(known) = server_for(email) {
         return Some(known);
     }
     let domain = email.rsplit('@').next()?.trim().to_ascii_lowercase();
     let resolver = hickory_resolver::TokioResolver::builder_tokio().ok()?.build().ok()?;
-    let lookup = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        resolver.mx_lookup(format!("{domain}.")),
-    )
-    .await
-    .ok()?
-    .ok()?;
-    for record in lookup.answers() {
-        let hickory_resolver::proto::rr::RData::MX(mx) = &record.data else { continue };
-        let host = mx.exchange.to_ascii().to_ascii_lowercase();
+    let limit = std::time::Duration::from_secs(5);
+    let (mx, autodiscover) = tokio::join!(
+        tokio::time::timeout(limit, resolver.mx_lookup(format!("{domain}."))),
+        tokio::time::timeout(limit, resolver.lookup(format!("autodiscover.{domain}."), RecordType::CNAME)),
+    );
+    let mx: Vec<String> = match mx {
+        Ok(Ok(lookup)) => lookup
+            .answers()
+            .iter()
+            .filter_map(|r| match &r.data {
+                RData::MX(mx) => Some(mx.exchange.to_ascii()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let cnames: Vec<String> = match autodiscover {
+        Ok(Ok(lookup)) => lookup
+            .answers()
+            .iter()
+            .filter_map(|r| match &r.data {
+                RData::CNAME(c) => Some(c.0.to_ascii()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    provider_from_dns(&mx, &cnames)
+}
+
+/// The provider a domain's DNS names: its MX hosts first (Google's or Microsoft's), else where
+/// its `autodiscover` name points (Microsoft 365's, as Microsoft has admins set it up).
+pub fn provider_from_dns(mx: &[String], autodiscover: &[String]) -> Option<(&'static str, u16, crate::model::Provider)> {
+    use crate::model::Provider;
+    for host in mx {
+        let host = host.to_ascii_lowercase();
         let host = host.trim_end_matches('.');
-        if host.ends_with("google.com") || host.ends_with("googlemail.com") {
+        if is_under(host, "google.com") || is_under(host, "googlemail.com") {
             return Some(("imap.gmail.com", 993, Provider::Gmail));
         }
-        if host.ends_with("protection.outlook.com") || host.ends_with("outlook.com") {
+        // Microsoft 365's MX hosts: `<domain>.mail.protection.outlook.com`, and on newer tenants
+        // `<domain>.<x>-v1.mx.microsoft`.
+        if is_under(host, "outlook.com") || is_under(host, "mx.microsoft") {
+            return Some(("outlook.office365.com", 993, Provider::Outlook));
+        }
+    }
+    for target in autodiscover {
+        if target.to_ascii_lowercase().trim_end_matches('.') == "autodiscover.outlook.com" {
             return Some(("outlook.office365.com", 993, Provider::Outlook));
         }
     }
     None
+}
+
+/// `host` is `domain` or a name in it (`mx.outlook.com`, not `myoutlook.com`).
+fn is_under(host: &str, domain: &str) -> bool {
+    host == domain || host.strip_suffix(domain).is_some_and(|rest| rest.ends_with('.'))
 }
 
 /// Well-known server settings by email domain.
@@ -1210,6 +1250,34 @@ pub fn server_for(email: &str) -> Option<(&'static str, u16, crate::model::Provi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn providers_from_dns() {
+        use crate::model::Provider;
+        let p = |mx: &[&str], ad: &[&str]| {
+            let mx: Vec<String> = mx.iter().map(|s| s.to_string()).collect();
+            let ad: Vec<String> = ad.iter().map(|s| s.to_string()).collect();
+            provider_from_dns(&mx, &ad).map(|k| k.2)
+        };
+        // MX records: Google Workspace, Microsoft 365.
+        assert_eq!(p(&["aspmx.l.google.com."], &[]), Some(Provider::Gmail));
+        assert_eq!(p(&["example-com.mail.protection.outlook.com."], &[]), Some(Provider::Outlook));
+        assert_eq!(p(&["example-com.h-v1.mx.microsoft."], &[]), Some(Provider::Outlook));
+        // Only names in their domains: not one that merely ends in the same letters.
+        assert_eq!(p(&["mx.myoutlook.com."], &[]), None);
+        assert_eq!(p(&["mx.notgoogle.com."], &[]), None);
+        // A filtering service's MX: Microsoft 365 by the autodiscover name, else nothing.
+        let gateway = ["eu.mx1.filter.example.net.", "eu.mx2.filter.example.net."];
+        assert_eq!(p(&gateway, &["autodiscover.outlook.com."]), Some(Provider::Outlook));
+        assert_eq!(p(&gateway, &["Autodiscover.Outlook.com"]), Some(Provider::Outlook));
+        assert_eq!(p(&gateway, &[]), None);
+        // Autodiscover pointing at the company's own Exchange server isn't Microsoft 365's.
+        assert_eq!(p(&gateway, &["mail.example.com."]), None);
+        // No MX at all (or none found in time): the autodiscover name still counts.
+        assert_eq!(p(&[], &["autodiscover.outlook.com."]), Some(Provider::Outlook));
+        // The MX decides first.
+        assert_eq!(p(&["aspmx.l.google.com."], &["autodiscover.outlook.com."]), Some(Provider::Gmail));
+    }
 
     #[test]
     fn exchange_shows_its_subscribed_folders() {
@@ -1366,9 +1434,11 @@ mod discovery_tests {
     /// Hits the network; run with `cargo test -- --ignored`.
     #[tokio::test]
     #[ignore]
+    /// Another domain: DISCOVER_EMAIL=x@<domain> DISCOVER_IMAP=<the server it should find>.
     async fn workspace_domain_via_mx() {
         let found = super::discover_server(&std::env::var("DISCOVER_EMAIL").unwrap_or("x@google.com".into())).await;
-        assert_eq!(found.map(|f| f.0), Some("imap.gmail.com"));
+        let want = std::env::var("DISCOVER_IMAP").unwrap_or("imap.gmail.com".into());
+        assert_eq!(found.map(|f| f.0), Some(want.as_str()));
     }
 }
 

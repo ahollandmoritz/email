@@ -52,8 +52,10 @@ export function AddAccountForm(props: { onAdded: (a: Account) => void; onCancel?
   };
   let passwordEl: HTMLInputElement | undefined;
   let displayNameEl!: HTMLInputElement;
-  /** Microsoft accounts sign in on Microsoft's page (unless a server is set by hand). */
-  const microsoft = () => provider() === 'outlook' && !host().trim();
+  /** Microsoft accounts sign in on Microsoft's page (unless a server is set by hand): found by
+   *  the address's DNS, or chosen on the form when that misses (`viaMicrosoft`). */
+  const [viaMicrosoft, setViaMicrosoft] = createSignal<boolean | null>(null);
+  const microsoft = () => (viaMicrosoft() ?? provider() === 'outlook') && !host().trim();
   /** Gmail and Google Workspace (by its MX records) can sign in on Google's page instead of with
    *  an app password: with the app's own Google client (release builds), else the user's, so
    *  in a build without the app's that's the way only once the user has one, unless they ask. */
@@ -133,7 +135,18 @@ export function AddAccountForm(props: { onAdded: (a: Account) => void; onCancel?
             <span class="field-label">Sign-in</span>
             <Show
               when={google()}
-              fallback={<div class="field-note">You’ll sign in on Microsoft’s page, in your browser.</div>}
+              fallback={
+                <>
+                  <div class="field-note">You’ll sign in on Microsoft’s page, in your browser.</div>
+                  <Show when={viaMicrosoft()}>
+                    <span class="field-help">
+                      <button type="button" class="link-btn" onClick={() => setViaMicrosoft(false)}>
+                        Use a password instead
+                      </button>
+                    </span>
+                  </Show>
+                </>
+              }
             >
               <div class="field-note">You’ll sign in on Google’s page, in your browser.</div>
               <span class="field-help">
@@ -170,6 +183,15 @@ export function AddAccountForm(props: { onAdded: (a: Account) => void; onCancel?
                 sign in with Google
               </button>
               .
+            </span>
+          </Show>
+          {/* Always there (not once detection misses), so nothing appears under the cursor. */}
+          <Show when={!gmail()}>
+            <span class="field-help">
+              Outlook or Microsoft 365?{' '}
+              <button type="button" class="link-btn" onClick={() => setViaMicrosoft(true)}>
+                Sign in with Microsoft
+              </button>
             </span>
           </Show>
         </label>

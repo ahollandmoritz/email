@@ -151,7 +151,7 @@
       },
       {
         "id": "connections.server-discovery",
-        "claim": "When you add an account whose server Email doesn't know, it looks up your email domain's MX records in DNS to find the provider.",
+        "claim": "When you add an account whose server Email doesn't know, it looks up your email domain's MX records and its autodiscover name in DNS to find the provider: as you type the address (at each pause) and when the account is added.",
         "level": "declared",
         "destination": "the system's DNS resolver",
         "operator": "user",
@@ -160,7 +160,7 @@
         "trigger": [
           "user-action"
         ],
-        "frequency": "once, when adding an account",
+        "frequency": "while typing an address to add, and once when adding it",
         "default": "on",
         "control": "enter the server yourself",
         "encryption": "plaintext",

@@ -2403,6 +2403,35 @@ describe('accounts', () => {
     }
   });
 
+  test('a Microsoft sign-in can be chosen when the address doesn’t show it', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.keyboard.press('Control+,');
+      await page.locator('.settings .st-nav-item', { hasText: 'Accounts' }).click().catch(() => {});
+      await page.getByRole('button', { name: '+ Add account' }).click();
+      const choose = page.getByRole('button', { name: 'Sign in with Microsoft' });
+      // There from the start, not appearing once the address is looked up.
+      assert.equal(await choose.count(), 1);
+      await page.fill('input[placeholder="you@example.com"]', 'jane@corp.example');
+      assert.equal(await choose.count(), 1, 'still there while the address is looked up');
+      await page.waitForTimeout(700);
+      await page.locator('input[placeholder="Password"]').waitFor();
+      await choose.click();
+      await page.getByText('You’ll sign in on Microsoft’s page, in your browser.').waitFor();
+      assert.equal(await page.locator('input[type="password"]').count(), 0);
+      // And back.
+      await page.getByRole('button', { name: 'Use a password instead' }).click();
+      await page.locator('input[placeholder="Password"]').waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Add Account' }).count(), 1);
+      await choose.click();
+      await page.getByRole('button', { name: 'Continue with Microsoft' }).click();
+      await page.waitForSelector('.sidebar .account-name:has-text("jane@corp.example")', { timeout: 15000 });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a Microsoft account can turn on tags and snooze', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {

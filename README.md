@@ -52,7 +52,8 @@ The first time Email starts, it asks for your address. Add more accounts in Sett
 Accounts › **+ Add account**.
 
 - **Outlook.com, Hotmail and Microsoft 365:** you sign in on Microsoft's own page in your
-  browser. Work and school accounts need IMAP allowed by their administrator. A **shared
+  browser. If the form asks for a password for a Microsoft 365 address instead, choose **Sign in
+  with Microsoft** under it. Work and school accounts need IMAP allowed by their administrator. A **shared
   mailbox** you have Full Access to is added by its address in the account's settings
   (Settings › Accounts › the account › Identity): it opens through your sign-in, as an account of
   its own, and you can send from it if you also have Send As.
