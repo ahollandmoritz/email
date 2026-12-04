@@ -661,9 +661,11 @@ function Choice(props: { checked: boolean; onChange: (on: boolean) => void; labe
 /** Where the account's mail goes out (Settings › Accounts › Connection): shown, changed in place
  *  once a test sign-in works (nothing is sent), or back to the usual one for its IMAP server.
  *  Not set (a server of one's own where none was found): open to fill in. */
-function SmtpField(props: { d: AccountDetails; onMessage: (m: { text: string; error?: boolean } | null) => void }) {
+/** An account's outgoing server. `fixed`: a Microsoft sign-in, which only Microsoft's server takes,
+ *  so it isn't changed (one changed before can still go back to the usual one). */
+function SmtpField(props: { d: AccountDetails; fixed?: boolean; onMessage: (m: { text: string; error?: boolean } | null) => void }) {
   const [server, setServer] = createSignal({ host: props.d.smtpHost, port: props.d.smtpPort, usual: props.d.smtpDefault });
-  const [editing, setEditing] = createSignal(!props.d.smtpHost);
+  const [editing, setEditing] = createSignal(!props.d.smtpHost && !props.fixed);
   const [host, setHost] = createSignal(props.d.smtpHost ?? '');
   const [port, setPort] = createSignal(String(props.d.smtpPort ?? 465));
   const [busy, setBusy] = createSignal(false);
@@ -719,10 +721,12 @@ function SmtpField(props: { d: AccountDetails; onMessage: (m: { text: string; er
         fallback={
           <span class="st-signin">
             {server().host}:{server().port}
-            <span class="dot-sep">·</span>
-            <button class="link-btn" onClick={() => (setEditing(true), props.onMessage(null))}>
-              Change…
-            </button>
+            <Show when={!props.fixed}>
+              <span class="dot-sep">·</span>
+              <button class="link-btn" onClick={() => (setEditing(true), props.onMessage(null))}>
+                Change…
+              </button>
+            </Show>
             <Show when={!server().usual && props.d.smtpUsual}>
               <span class="dot-sep">·</span>
               <button class="link-btn" disabled={busy()} onClick={() => void useUsual()}>
@@ -876,7 +880,9 @@ function AccountPage(props: { d: AccountDetails }) {
   const own = () => account()?.sharedOf == null;
   const hasServices = () => own() && (account()?.provider === 'gmail' || account()?.auth === 'microsoft');
   const hasShared = () => own() && account()?.auth === 'microsoft';
-  const tabs = () => ACCOUNT_TABS.filter((t) => t.id !== 'services' || hasServices());
+  // A shared mailbox's servers and sign-in are its account's, so it has no Connection tab: its
+  // Identity tab says whose sign-in it opens through.
+  const tabs = () => ACCOUNT_TABS.filter((t) => (t.id !== 'services' || hasServices()) && (t.id !== 'connection' || own()));
   // The tab picked last (on any account's page), or the first when this one hasn't it.
   const tab = () => (tabs().some((t) => t.id === accountTab()) ? accountTab() : 'identity');
   let bar!: HTMLDivElement;
@@ -914,6 +920,18 @@ function AccountPage(props: { d: AccountDetails }) {
           <Match when={tab() === 'identity'}>
             <Show when={account()}>{(a) => <NicknameField account={a()} onError={(text) => setMsg({ text, error: true })} />}</Show>
             <Show when={account()}>{(a) => <MarkField account={a()} onError={(text) => setMsg({ text, error: true })} />}</Show>
+            <Show when={account() ? parentOf(account()!) : undefined}>
+              {(p) => (
+                <Field label="Sign-in">
+                  <span>
+                    Through {p().email}{' '}
+                    <button class="link-btn" onClick={() => setAccountPage(p().id)}>
+                      Go there
+                    </button>
+                  </span>
+                </Field>
+              )}
+            </Show>
             {/* Its addresses, then (Microsoft 365) the mailboxes opened through its sign-in: each
                 under a heading of its own, as they're different things. */}
             <SettingsGroup title="Send as" class="st-sendas">
@@ -925,23 +943,11 @@ function AccountPage(props: { d: AccountDetails }) {
             <Field label="Incoming (IMAP)">
               {props.d.imapHost}:{props.d.imapPort}
             </Field>
-            <SmtpField d={props.d} onMessage={setMsg} />
+            <SmtpField d={props.d} fixed={account()?.auth === 'microsoft'} onMessage={setMsg} />
             <Show when={account()?.auth !== 'password' && own() ? account() : undefined}>
               {(a) => (
                 <Field label="Sign-in">
                   <BrowserSignIn account={a()} onMessage={setMsg} />
-                </Field>
-              )}
-            </Show>
-            <Show when={account() ? parentOf(account()!) : undefined}>
-              {(p) => (
-                <Field label="Sign-in">
-                  <span>
-                    Through {p().email}{' '}
-                    <button class="link-btn" onClick={() => setAccountPage(p().id)}>
-                      Go there
-                    </button>
-                  </span>
                 </Field>
               )}
             </Show>

@@ -192,8 +192,26 @@ pub fn is_network_error(e: &anyhow::Error) -> bool {
 #[derive(Debug)]
 pub struct ConnectionLimit(pub String);
 
+impl ConnectionLimit {
+    /// Exchange's "User is authenticated but not connected": the sign-in was accepted but the
+    /// mailbox wasn't opened. A moment's refusal while other connections sign in, or for good
+    /// while a new mailbox isn't ready for IMAP or IMAP is off for it: not a connection limit.
+    pub fn is_not_opened(&self) -> bool {
+        self.0.to_ascii_lowercase().contains("authenticated but not connected")
+    }
+}
+
 impl std::fmt::Display for ConnectionLimit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.is_not_opened() {
+            return write!(
+                f,
+                "Microsoft's mail server accepted the sign-in but didn't open the mailbox; retrying. \
+                 If this goes on, IMAP may be turned off for it (Outlook.com: Settings › Mail › Forwarding \
+                 and IMAP; work or school: the administrator). Server said: {}",
+                self.0
+            );
+        }
         write!(
             f,
             "Too many simultaneous connections to this account. Other mail apps or devices are using \
@@ -207,6 +225,11 @@ impl std::error::Error for ConnectionLimit {}
 
 pub fn is_limit_error(e: &anyhow::Error) -> bool {
     e.chain().any(|c| c.is::<ConnectionLimit>())
+}
+
+/// Exchange accepted the sign-in but didn't open the mailbox (`ConnectionLimit::is_not_opened`).
+pub fn is_not_opened_error(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.downcast_ref::<ConnectionLimit>().is_some_and(ConnectionLimit::is_not_opened))
 }
 
 /// Classify a refused sign-in. Temporary refusals are recognized by RFC 5530 response codes and
@@ -1384,6 +1407,11 @@ mod tests {
         assert!(limit("[UNAVAILABLE] Server busy, try again later"));
         assert!(limit("[OVERQUOTA] Account exceeded bandwidth limits"));
         assert!(limit("User is authenticated but not connected."), "Exchange Online: retry");
+        // ...but not called a connection limit: it's said for what it is.
+        let e = classify_sign_in_refusal("User is authenticated but not connected.");
+        assert!(is_not_opened_error(&e));
+        assert!(!format!("{e}").contains("simultaneous"), "{e}");
+        assert!(!is_not_opened_error(&classify_sign_in_refusal("[ALERT] Too many simultaneous connections. (Failure)")));
         assert!(auth("[AUTHENTICATIONFAILED] Invalid credentials (Failure)"));
         assert!(auth("[ALERT] Application-specific password required"));
         assert!(auth("LOGIN failed."));

@@ -2815,7 +2815,10 @@ export function createMockBackend(): Backend {
       await sleep(5);
       return accounts.map((a) => {
         const gmail = a.provider === 'gmail';
-        const host = gmail ? 'imap.gmail.com' : `mail.${a.email.split('@')[1]}`;
+        // Microsoft's, as the app has them (smtp::default_for).
+        const ms = a.provider === 'outlook';
+        const host = gmail ? 'imap.gmail.com' : ms ? 'outlook.office365.com' : `mail.${a.email.split('@')[1]}`;
+        const usual: [string, number] | null = gmail ? ['smtp.gmail.com', 465] : ms ? ['smtp.office365.com', 587] : null;
         return {
           id: a.id,
           email: a.email,
@@ -2823,10 +2826,10 @@ export function createMockBackend(): Backend {
           provider: a.provider,
           imapHost: host,
           imapPort: 993,
-          smtpHost: smtpOf.get(a.id)?.host ?? (gmail ? 'smtp.gmail.com' : null),
-          smtpPort: smtpOf.get(a.id)?.port ?? (gmail ? 465 : null),
+          smtpHost: smtpOf.get(a.id)?.host ?? usual?.[0] ?? null,
+          smtpPort: smtpOf.get(a.id)?.port ?? usual?.[1] ?? null,
           smtpDefault: !smtpOf.has(a.id),
-          smtpUsual: gmail ? 'smtp.gmail.com:465' : null,
+          smtpUsual: usual ? usual.join(':') : null,
           keepAttachments: keepAttachments.has(a.id),
         };
       });

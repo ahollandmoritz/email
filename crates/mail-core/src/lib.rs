@@ -1044,13 +1044,41 @@ impl Core {
             user: email.clone(),
             credentials: Credentials::OAuth2 { access_token: tokens.access_token },
         };
-        match imap::connect(&cfg).await {
+        // Exchange can accept the sign-in and still not open the mailbox ("authenticated but not
+        // connected"): for a moment, or until a new mailbox is ready for IMAP. A few tries, a few
+        // seconds apart, before saying so.
+        let mut tries = 0;
+        let result = loop {
+            tries += 1;
+            match imap::connect(&cfg).await {
+                Err(e) if imap::is_not_opened_error(&e) && tries < 4 => {
+                    tracing::info!(tries, "microsoft sign-in: mailbox not opened yet, trying again");
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                }
+                other => break other,
+            }
+        };
+        match result {
             Ok(conn) => conn.logout().await,
-            Err(e) if imap::is_auth_error(&e) => bail!(
-                "You're signed in, but Microsoft's mail server refused this account ({e:#}). For a work or \
-                 school account, IMAP may be turned off for your mailbox; your administrator can turn it on."
-            ),
-            Err(e) => return Err(e),
+            Err(e) => {
+                tracing::warn!("microsoft sign-in: the mailbox didn't open: {e:#}");
+                if imap::is_not_opened_error(&e) {
+                    bail!(
+                        "You're signed in, but Microsoft's mail server didn't open the mailbox for {email}: IMAP \
+                         may be turned off for it. On Outlook.com and Hotmail, turn on Settings › Mail › Forwarding \
+                         and IMAP › Let devices and apps use IMAP (Microsoft may keep it off until the account has \
+                         two-step verification), then try again; a new mailbox can also take a few minutes to be \
+                         ready. For a work or school account, your administrator can turn IMAP on."
+                    );
+                }
+                if imap::is_auth_error(&e) {
+                    bail!(
+                        "You're signed in, but Microsoft's mail server refused this account ({e:#}). For a work or \
+                         school account, IMAP may be turned off for your mailbox; your administrator can turn it on."
+                    );
+                }
+                return Err(e);
+            }
         }
         Ok((email, refresh))
     }
@@ -2035,6 +2063,10 @@ impl Core {
     /// (connects and signs in, sends nothing), or with `None` through the default for its IMAP
     /// server. The error says what the server answered; nothing changes then.
     pub async fn change_smtp_server(&self, account_id: i64, server: Option<(String, u16)>) -> Result<()> {
+        // A Microsoft sign-in is taken by Microsoft's server only: it can go back to that one.
+        if server.is_some() && self.account(account_id)?.auth == AuthKind::Microsoft {
+            bail!("Mail signed in with Microsoft goes out through Microsoft's server only.");
+        }
         if let Some((host, port)) = &server {
             let host = host.trim();
             if host.is_empty() || host.contains(char::is_whitespace) || host.contains('/') {

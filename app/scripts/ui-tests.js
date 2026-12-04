@@ -2079,8 +2079,17 @@ describe('shared mailboxes', () => {
       await page.locator('.st-acct-msg', { hasText: /Added sales@example\.net: its folders are being synced/ }).waitFor({ timeout: 4000 });
       await nav('sales@example.net').click();
       await page.locator('.st-acct-title .st-acct-type', { hasText: 'Shared mailbox' }).waitFor({ timeout: 3000 });
-      await page.locator('.st-tab', { hasText: 'Connection' }).click();
+      // Its servers and sign-in are its account's: no Connection tab, the Identity tab says whose.
       await page.locator('.st-field', { hasText: 'Through john@example.net' }).waitFor();
+      assert.deepEqual(await page.locator('.st-tab').allTextContents(), ['Identity', 'Storage']);
+      // Its account's outgoing server is Microsoft's, not changed (only it takes the sign-in).
+      await nav('john@example.net').click();
+      await page.locator('.st-tab', { hasText: 'Connection' }).click();
+      const out = page.locator('.st-field', { has: page.locator('.st-field-label', { hasText: 'Outgoing (SMTP)' }) });
+      await out.getByText('smtp.office365.com').waitFor();
+      assert.equal(await out.getByRole('button', { name: 'Change…' }).count(), 0);
+      await page.locator('.st-tab', { hasText: 'Identity' }).click();
+      await nav('sales@example.net').click();
       assert.equal(await page.locator('.st-acct-actions').getByRole('button', { name: 'Stop using…' }).count(), 1);
 
       // The account's Remove names the mailboxes that go with it; removed, they're gone.
