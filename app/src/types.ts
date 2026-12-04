@@ -691,6 +691,7 @@ export interface EventMap {
   'messages-changed': MessagesChangedPayload;
   'message-ready': MessageReadyPayload;
   'sync-status': SyncStatus;
+  'update-status': UpdateStatus;
   'menu-action': MenuActionPayload;
   'message-sent': SendEventPayload;
   'send-failed': SendEventPayload;

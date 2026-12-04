@@ -4544,6 +4544,25 @@ describe('updates', () => {
       await close();
     }
   });
+
+  test('Settings in a window of its own knows this copy updates itself', async () => {
+    const { errors, context, close } = await open({ threaded: false, query: '&updates' });
+    try {
+      // Its own page, as the app's Settings window is: not the main window's status.
+      const win = await context.newPage();
+      win.on('pageerror', (e) => errors.push(e.message));
+      await win.goto(base + '?demo&settings&updates');
+      await win.locator('.settings-window .st-nav').waitFor();
+      await win.locator('.st-nav-item', { hasText: 'Troubleshooting' }).click();
+      await win.locator('.st-field', { hasText: 'Look for new versions' }).locator('input[type=checkbox]').waitFor();
+      assert.equal(await win.getByText(/doesn’t update itself/).count(), 0);
+      await win.getByRole('button', { name: 'Check now' }).click();
+      await win.locator('.st-update-state', { hasText: '0.1.999 is downloaded' }).waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
 });
 
 describe('message source', () => {

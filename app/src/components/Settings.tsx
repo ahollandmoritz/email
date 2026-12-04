@@ -35,7 +35,7 @@ import { fmtNum, fmtSize, loadPref, savePref, smartDate } from '../lib/format';
 import { AccountDot } from './FolderSwitcher';
 import { SignaturesSection } from './SignatureSettings';
 import { SendAsGroup } from './SendAs';
-import { autoUpdates, checkForUpdate, restartToUpdate, setAutoUpdates, updateStatus } from '../lib/updates';
+import { autoUpdates, checkForUpdate, restartToUpdate, setAutoUpdates, updateStatus, watchUpdateStatus } from '../lib/updates';
 import { AiSection } from './AiSettings';
 import { platform } from '../lib/platform';
 import { Modal } from './Modal';
@@ -1489,7 +1489,7 @@ function TroubleshootingSection() {
       <Field label="Updates">
         <Show
           when={updateStatus()?.supported}
-          fallback={<span class="st-muted">This copy doesn’t update itself: it was built on this computer, or before updates were turned on. Copies installed from the GitHub releases now do.</span>}
+          fallback={<span class="st-muted" classList={{ 'st-unknown': !updateStatus() }}>This copy doesn’t update itself: it was built on this computer, or before updates were turned on. Copies installed from the GitHub releases now do.</span>}
         >
           <label class="st-check">
             <input type="checkbox" checked={autoUpdates()} onChange={(e) => setAutoUpdates(e.currentTarget.checked)} />
@@ -1762,6 +1762,8 @@ export function SettingsWindow() {
   const q = new URLSearchParams(location.search);
   showAt(first ?? { at: q.get('at'), accountId: q.has('account') ? Number(q.get('account')) : null });
   onBroadcast('settings-show', showAt);
+  // Its own window: the update status isn't the main window's, so it asks for it and follows it.
+  void watchUpdateStatus();
   onMount(() => {
     // The outline index.html drew goes once the accounts are listed (under Accounts: the nav
     // items after them would move down as they came).

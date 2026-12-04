@@ -9,11 +9,13 @@
 //!
 //! The frontend decides when to look (at start and every few hours, unless turned off in
 //! Settings) and calls `check_for_update`; the download is kept in memory until `install_update`.
+//! Each change of status goes to every window (`update-status`): the main window's sidebar and
+//! Settings' window each show it, whichever one asked.
 
 use std::sync::Arc;
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio::sync::Mutex;
 
@@ -83,6 +85,7 @@ pub async fn check_for_update(app: AppHandle) -> Result<UpdateStatus, String> {
         return Ok(status(&app).await);
     };
     state.inner.lock().await.checking = true;
+    tell(&app).await;
     let result = fetch(&app, &state).await;
     {
         let mut i = state.inner.lock().await;
@@ -101,7 +104,13 @@ pub async fn check_for_update(app: AppHandle) -> Result<UpdateStatus, String> {
             }
         }
     }
+    tell(&app).await;
     Ok(status(&app).await)
+}
+
+/// Every window: the status now.
+async fn tell(app: &AppHandle) {
+    let _ = app.emit("update-status", status(app).await);
 }
 
 /// A newer version than this one and the one already downloaded, downloaded.

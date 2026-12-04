@@ -1,11 +1,13 @@
 import { createSignal } from 'solid-js';
-import { api, type UpdateStatus } from '../api';
+import { api, events, type UpdateStatus } from '../api';
 import { localSetting, onUnlessOff } from './settings';
 
 // Updates (app/src-tauri/src/updater.rs): a copy installed from the GitHub releases asks for a
 // newer version at start and every few hours (unless turned off in Settings), downloads it in
 // the background, and offers Restart to update. A copy built on this computer doesn't update
-// itself (`supported` false).
+// itself (`supported` false). Each window (the main one, Settings') keeps the status, and the
+// backend tells them all when it changes (`update-status`): a check from Settings shows Restart
+// in the sidebar, and one from the main window shows in Settings.
 
 const FIRST_CHECK_MS = 20_000;
 const EVERY_MS = 6 * 60 * 60 * 1000;
@@ -35,21 +37,31 @@ export async function restartToUpdate(): Promise<void> {
   await api.installUpdate();
 }
 
+let watching: Promise<UpdateStatus | null> | null = null;
+/** Any window, once: this copy's status now, and whenever it changes. */
+export function watchUpdateStatus(): Promise<UpdateStatus | null> {
+  watching ??= (async () => {
+    void events.onUpdateStatus(setStatus).catch(() => {});
+    const s = await api.updateStatus().catch(() => null);
+    if (s) setStatus(s);
+    return s;
+  })();
+  return watching;
+}
+
 let started = false;
 /** The main window, once: learn whether this copy updates itself, then look now and then. */
 export function startUpdateChecks(): void {
   if (started) return;
   started = true;
-  void api
-    .updateStatus()
+  void watchUpdateStatus()
     .then((s) => {
-      setStatus(s);
+      if (!s) return;
       if (!s.supported) return;
       const tick = () => {
         if (autoUpdates()) void checkForUpdate();
       };
       setTimeout(tick, FIRST_CHECK_MS);
       setInterval(tick, EVERY_MS);
-    })
-    .catch(() => {});
+    });
 }

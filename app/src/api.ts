@@ -471,6 +471,7 @@ export const events = {
   onMessagesChanged: (cb: (p: EventMap['messages-changed']) => void) => on('messages-changed', cb),
   onMessageReady: (cb: (p: EventMap['message-ready']) => void) => on('message-ready', cb),
   onSyncStatus: (cb: (p: EventMap['sync-status']) => void) => on('sync-status', cb),
+  onUpdateStatus: (cb: (p: EventMap['update-status']) => void) => on('update-status', cb),
   onMessageSent: (cb: (p: EventMap['message-sent']) => void) => on('message-sent', cb),
   onSendFailed: (cb: (p: EventMap['send-failed']) => void) => on('send-failed', cb),
   onActionFailed: (cb: (p: EventMap['action-failed']) => void) => on('action-failed', cb),

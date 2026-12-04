@@ -2424,6 +2424,7 @@ export function createMockBackend(): Backend {
       if (!mockUpdate.supported) return { ...mockUpdate };
       await sleep(200);
       Object.assign(mockUpdate, { ready: '0.1.999', checked: Math.floor(Date.now() / 1000), error: null });
+      emit('update-status', { ...mockUpdate });
       return { ...mockUpdate };
     },
     async install_update() {

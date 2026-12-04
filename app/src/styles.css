@@ -5433,6 +5433,10 @@ body.dragging-message * {
 .st-muted {
   color: var(--text-3);
 }
+/* Said once it's known (a status still on its way: its place kept, nothing shown). */
+.st-unknown {
+  visibility: hidden;
+}
 .st-field {
   display: grid;
   grid-template-columns: 140px minmax(0, 1fr);
