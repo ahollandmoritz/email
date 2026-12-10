@@ -18,6 +18,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { devConfig, tauriArgs } from './tauri-args.js';
 import { translator } from '../src/lib/i18n.ts';
 import { highlightRegex, parseQuery, parseTree, positive } from '../src/lib/query.ts';
+import { newSwipe, swipeActs, swipeLetGo, swipeOffset, swipeProgress, swipeSide, swipeStep, wheelPixels } from '../src/lib/swipe.ts';
 import { en } from '../src/locales/en.ts';
 import { da } from '../src/locales/da.ts';
 import { de } from '../src/locales/de.ts';
@@ -610,4 +611,122 @@ test('quotes: a "-- " signature under the quote still folds it, shown under the 
   // A line ending a sentence above an attribution stays with the reply.
   r = analyzePlain(`Thanks, that helps.\nOn Tue Jane Doe wrote:\n${quote}\n`);
   assert.equal(r.collapsed[0].text, 'On Tue Jane Doe wrote:');
+});
+
+// ------------------------------------------------------------- swiping a row
+
+/** The wheel events of a swipe: `n` of them, `dx` and `dy` each, `gap` ms apart from `at`. */
+const wheel = (s, n, dx, dy, at = 0, gap = 16) => {
+  for (let i = 0; i < n; i++) s = swipeStep(s, dx, dy, at + i * gap);
+  return s;
+};
+/** Steps that shrink by `k` each time, as momentum does: from `from` for `n` steps. */
+const glide = (s, from, k, n, at, gap = 16) => {
+  let d = from;
+  for (let i = 0; i < n; i++) {
+    d *= k;
+    s = swipeStep(s, d, 0, at + i * gap);
+  }
+  return s;
+};
+
+test('a swipe is sideways scrolling, and the row follows it', () => {
+  const s = wheel(newSwipe(), 3, 10, 0);
+  assert.equal(s.axis, 'x');
+  assert.equal(swipeSide(s), 'left', 'scrolled right: the content moved left with the fingers');
+  assert.ok(swipeOffset(s, 400) < 0, 'the row follows to the left');
+  assert.equal(swipeSide(wheel(newSwipe(), 12, -10, 0)), 'right');
+  assert.equal(swipeOffset(wheel(newSwipe(), 80, 20, 0), 400), -300, 'and goes no further than that');
+});
+
+test('scrolling up and down, even with a little sideways, is not a swipe', () => {
+  const s = wheel(newSwipe(), 30, 3, 20);
+  assert.equal(s.axis, 'y');
+  assert.equal(swipeSide(s), null);
+  assert.equal(swipeActs(s, 400), false);
+  assert.equal(swipeOffset(s, 400), 0);
+});
+
+test('nothing is decided while the fingers are still going: only when they let go', () => {
+  // A steady drag across the whole row, steps all alike: not let go (so it can be backed out of).
+  const s = wheel(newSwipe(), 60, 5, 0, 0, 16);
+  assert.equal(s.released, false);
+  // A slow swipe has to be taken the way across: 60% of a 400 px row.
+  assert.equal(swipeActs(wheel(newSwipe(), 40, 5, 0, 0, 40), 400), false, '200 px, slowly');
+  assert.equal(swipeActs(wheel(newSwipe(), 50, 5, 0, 0, 40), 400), true, '250 px, slowly');
+  assert.ok(swipeProgress(wheel(newSwipe(), 24, 5, 0, 0, 40), 400) === 0.5);
+  // …or whatever the setting says.
+  assert.equal(swipeActs(wheel(newSwipe(), 40, 5, 0, 0, 40), 400, 0.4), true);
+  assert.equal(swipeActs(wheel(newSwipe(), 50, 5, 0, 0, 40), 400, 0.9), false);
+});
+
+test('letting go is seen: momentum begins, or the wheel goes quiet, or Windows says so', () => {
+  // The steps shrink steadily, one after another: that's momentum.
+  let s = wheel(newSwipe(), 6, 20, 0, 0, 8);
+  assert.equal(s.released, false);
+  s = glide(s, 20, 0.9, 3, 60, 8);
+  assert.equal(s.released, true);
+  // Steps that shrink once in a while, as a hand's do, are not.
+  const hand = wheel(wheel(wheel(newSwipe(), 3, 20, 0, 0, 16), 1, 14, 0, 60, 16), 3, 20, 0, 80, 16);
+  assert.equal(hand.released, false);
+  // A pause is it too.
+  assert.equal(swipeLetGo(wheel(newSwipe(), 6, 20, 0)).released, true);
+  assert.equal(swipeLetGo(wheel(newSwipe(), 6, 2, 30)).released, false, 'but not of scrolling');
+  // Chromium on Windows sends an event with a delta of -0 as the fingers lift.
+  assert.equal(swipeStep(wheel(newSwipe(), 6, 20, 0), -0, 0, 120, true).released, true);
+});
+
+test('a quick flick acts after a short way; the same way dragged slowly, or slowed down, does not', () => {
+  // 20 px every 5 ms (4 px/ms), 80 px of a 400 px row (a fifth).
+  assert.equal(swipeActs(wheel(newSwipe(), 4, 20, 0, 0, 5), 400), true);
+  // The same distance, dragged: 20 px every 40 ms.
+  assert.equal(swipeActs(wheel(newSwipe(), 4, 20, 0, 0, 40), 400), false);
+  // Fast to begin with, but slowed to a crawl before letting go: that's what to go by.
+  let slowed = wheel(newSwipe(), 4, 20, 0, 0, 5);
+  slowed = wheel(slowed, 10, 1, 0, 100, 40);
+  assert.equal(swipeActs(slowed, 400), false, 'slowing down cancels it');
+  // Fast, but hardly anywhere yet.
+  assert.equal(swipeActs(wheel(newSwipe(), 2, 10, 0, 0, 2), 400), false);
+  // Going back the other way fast (not across) isn't a flick the way it was going.
+  const back = wheel(wheel(newSwipe(), 10, 8, 0, 0, 30), 3, -20, 0, 300, 5);
+  assert.ok(back.x > 0 && back.v < 0);
+  assert.equal(swipeActs(back, 400), false);
+});
+
+test('fingers held still mid-swipe, then moving on, is the same swipe', () => {
+  let s = wheel(newSwipe(), 6, 20, 0, 0, 16);
+  const x = s.x;
+  // Nothing for 300 ms (not a gesture's end: still going), then more.
+  s = swipeStep(s, 20, 0, 400);
+  assert.equal(s.began, false);
+  assert.equal(s.x, x + 20);
+  // Past a long wait it is over, and the next is a new swipe.
+  assert.equal(swipeStep(s, 20, 0, 400 + 500).began, true);
+  // After momentum has begun, a short pause is enough.
+  assert.equal(swipeStep({ ...s, released: true }, 20, 0, 400 + 200).began, true);
+});
+
+test('a swipe begun while the last one’s momentum goes on is a new one', () => {
+  let s = { ...glide(wheel(newSwipe(), 6, 20, 0, 0, 8), 20, 0.9, 4, 60, 8), done: true };
+  const before = s.x;
+  // The tail goes on, and changes nothing.
+  s = swipeStep(s, 10, 0, 120);
+  assert.equal(s.done, true);
+  assert.equal(s.x, before);
+  assert.equal(s.began, false);
+  // A step much larger than the last: someone swiping again, right away.
+  const again = swipeStep(s, 30, 0, 130);
+  assert.equal(again.began, true);
+  assert.equal(again.done, false);
+  assert.equal(again.x, 30);
+  // The other way round too.
+  assert.equal(swipeStep(s, -6, 0, 130).began, true);
+  // And after a pause, as ever.
+  assert.equal(swipeStep(s, 2, 0, 600).began, true);
+});
+
+test('wheel lines and pages are taken as pixels', () => {
+  assert.deepEqual(wheelPixels({ deltaX: 2, deltaY: 1, deltaMode: 1 }), [32, 16]);
+  assert.deepEqual(wheelPixels({ deltaX: 1, deltaY: 0, deltaMode: 2 }, 500), [500, 0]);
+  assert.deepEqual(wheelPixels({ deltaX: 3, deltaY: 4, deltaMode: 0 }), [3, 4]);
 });

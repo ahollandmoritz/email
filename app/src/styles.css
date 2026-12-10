@@ -828,6 +828,77 @@ body.resizing iframe {
    --row-bg, and while the list has the focus --rs-text, --rs-muted, --rs-chip-bg/fg, --rs-mark
    and --rs-ring, which the row's contents inherit. Unset, each use falls back to normal. */
 
+/* A row swiped sideways (MessageList, `onWheel`): it slides over a bar that grows behind it,
+   with the icon of what letting go does, and fills in as the swipe nears acting. It slides back
+   when released. */
+.row[data-swipe] {
+  --swipe-bg: var(--accent);
+}
+.row[data-swipe-kind='trash'] {
+  --swipe-bg: var(--danger);
+}
+.row[data-swipe-kind='star'] {
+  --swipe-bg: #e0900b;
+}
+.row[data-swipe-kind='archive'] {
+  --swipe-bg: #2f9e5f;
+}
+.swipe-bar {
+  position: absolute;
+  top: 0;
+  bottom: 1px;
+  width: var(--swipe-w, 0px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 20px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--swipe-bg);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: calc(0.55 + 0.45 * var(--swipe-p, 0));
+}
+.swipe-bar .icon {
+  flex: none;
+  transition: transform 120ms var(--ease);
+}
+/* Taken far enough that letting go acts */
+.row[data-swipe-armed] .swipe-bar .icon {
+  transform: scale(1.25);
+}
+/* Icon only, as in Mail and Outlook (the words are for the tests and screen readers) */
+.swipe-bar-label {
+  display: none;
+}
+.swipe-bar[data-side='left'] {
+  right: 8px;
+}
+.swipe-bar[data-side='right'] {
+  left: 21px;
+  flex-direction: row-reverse;
+}
+.row[data-swipe] .row-inner {
+  transform: translateX(var(--swipe-x, 0px));
+  will-change: transform;
+  /* opaque, to cover the bar where the row has been */
+  background: var(--row-bg, var(--bg-list));
+}
+.row[data-release] .row-inner {
+  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.row[data-release] .swipe-bar {
+  transition: width 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .row[data-release] .row-inner,
+  .row[data-release] .swipe-bar {
+    transition: none;
+  }
+}
+
 .unread-dot {
   position: absolute;
   /* in the row's gutter (x 4–12), left of the tag bar; both sit outside the highlight */
@@ -8209,4 +8280,36 @@ body.dragging-message iframe {
 .st-stack .st-status {
   flex: none;
   align-self: stretch;
+}
+
+/* Settings › Keyboard and trackpad: its two tabs over the page (which keeps its own scroll and foot) */
+.st-input {
+  flex: 1;
+  align-self: stretch;
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.st-input-tabs {
+  flex: none;
+  margin: 0 28px;
+  padding-top: 12px;
+}
+.st-range-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.st-range {
+  width: 200px;
+  accent-color: var(--accent);
+}
+.st-range-value {
+  min-width: 3.5ch;
+  font-variant-numeric: tabular-nums;
+}
+.st-range-row .btn {
+  flex: none;
+  white-space: nowrap;
 }
