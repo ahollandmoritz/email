@@ -8,6 +8,8 @@ import { pictureLevel, setPictureLevel, type PictureLevel } from '../lib/senderI
 import { attachmentSearch, domainRules, httpPictures, setAttachmentSearch, setDomainRules, setHttpPictures } from '../lib/privacy';
 import { setTheme, theme, THEMES } from '../lib/theme';
 import { pinFavorites, setPinFavorites } from '../lib/favorites';
+import { SWIPE_ACTIONS, type SwipeAction } from '../lib/swipe';
+import { SWIPE_PERCENT, setSwipeFlip, setSwipeLeft, setSwipeOn, setSwipePercent, setSwipeRight, swipeFlip, swipeLeft, swipeOn, swipePercent, swipeRight } from '../lib/swipeActions';
 import { SendSettings } from './SettingsImport';
 import { accountLogo, logoFromFile, setAccountLogo } from '../lib/accountLogos';
 import {
@@ -244,6 +246,92 @@ function keyMatches(sec: { title: string }, cmd: Command): boolean {
   if (!words.length) return true;
   const hay = [cmd.desc, sec.title, ...keysOf(cmd.id).flatMap((k) => label(k))].join(' ').toLowerCase();
   return words.every((w) => hay.includes(w));
+}
+
+type InputTab = 'keyboard' | 'trackpad';
+const [inputTab, setInputTab] = createSignal<InputTab>('keyboard');
+
+/** Settings › Keyboard and trackpad: the shortcuts, and what swiping a message does. */
+function InputSection() {
+  const tabs: { id: InputTab; title: string }[] = [
+    { id: 'keyboard', title: t('settings.input.keyboard') },
+    { id: 'trackpad', title: t('settings.input.trackpad') },
+  ];
+  let bar!: HTMLDivElement;
+  const onTabKey = (e: KeyboardEvent) => {
+    const i = tabs.findIndex((x) => x.id === inputTab());
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    e.preventDefault();
+    const next = tabs[(i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length]!;
+    setInputTab(next.id);
+    bar.querySelector<HTMLElement>(`[data-tab="${next.id}"]`)?.focus();
+  };
+  return (
+    <div class="st-input">
+      <div class="st-tabs st-input-tabs" role="tablist" aria-label={t('settings.input.tabsLabel')} ref={bar} onKeyDown={onTabKey}>
+        <For each={tabs}>
+          {(x) => (
+            <button
+              class="st-tab"
+              role="tab"
+              data-tab={x.id}
+              aria-selected={inputTab() === x.id}
+              tabIndex={inputTab() === x.id ? 0 : -1}
+              classList={{ on: inputTab() === x.id }}
+              onClick={() => setInputTab(x.id)}
+            >
+              {x.title}
+            </button>
+          )}
+        </For>
+      </div>
+      <Show when={inputTab() === 'keyboard'} fallback={<TrackpadSection />}>
+        <KeyboardSection />
+      </Show>
+    </div>
+  );
+}
+
+/** Sideways swipes over a message in the list: two fingers on a trackpad, one on a Magic Mouse. */
+function TrackpadSection() {
+  return (
+    <div class="st-body">
+      <Field label={t('settings.trackpad.swipe')} class="st-field-top">
+        <Choice checked={swipeOn()} onChange={setSwipeOn} label={t('settings.trackpad.enable')} note={t('settings.trackpad.enableNote')} />
+      </Field>
+      <Field label={t('settings.trackpad.left')} class="st-field-top">
+        <Select value={swipeLeft()} options={SWIPE_OPTIONS} onChange={setSwipeLeft} label={t('settings.trackpad.left')} disabled={!swipeOn()} />
+      </Field>
+      <Field label={t('settings.trackpad.right')} class="st-field-top">
+        <Select value={swipeRight()} options={SWIPE_OPTIONS} onChange={setSwipeRight} label={t('settings.trackpad.right')} disabled={!swipeOn()} />
+      </Field>
+      <Field label={t('settings.trackpad.distance')} class="st-field-top">
+        <span class="st-range-row">
+          <input
+            class="st-range"
+            type="range"
+            min={SWIPE_PERCENT.min}
+            max={SWIPE_PERCENT.max}
+            step={SWIPE_PERCENT.step}
+            value={swipePercent()}
+            disabled={!swipeOn()}
+            aria-label={t('settings.trackpad.distance')}
+            onInput={(e) => setSwipePercent(Number(e.currentTarget.value))}
+          />
+          <span class="st-range-value">{t('settings.trackpad.percent', { percent: swipePercent() })}</span>
+          <button class="btn secondary" disabled={!swipeOn() || swipePercent() === SWIPE_PERCENT.normal} onClick={() => setSwipePercent(SWIPE_PERCENT.normal)}>
+            {t('settings.keyboard.default')}
+          </button>
+        </span>
+      </Field>
+      <Field label="">
+        <span class="st-muted st-field-note">{t('settings.trackpad.distanceNote')}</span>
+      </Field>
+      <Field label={t('settings.trackpad.direction')} class="st-field-top">
+        <Choice checked={swipeFlip()} onChange={setSwipeFlip} label={t('settings.trackpad.flip')} note={t('settings.trackpad.flipNote')} />
+      </Field>
+    </div>
+  );
 }
 
 function KeyboardSection() {
@@ -1194,6 +1282,8 @@ function AccountsSection() {
 // ------------------------------------------------------------- troubleshooting
 
 /** Settings › General › Sender pictures: each level, and what it looks up. */
+const SWIPE_OPTIONS = SWIPE_ACTIONS.map((a: SwipeAction) => ({ value: a, label: t(`settings.trackpad.actions.${a}`) }));
+
 const PICTURE_LEVELS: { id: PictureLevel; label: string; note: string }[] = [
   { id: 'off', label: t('settings.general.pictures.off.label'), note: t('settings.general.pictures.off.note') },
   { id: 'contacts', label: t('settings.general.pictures.contacts.label'), note: t('settings.general.pictures.contacts.note') },
@@ -1762,7 +1852,7 @@ function SettingsBody(props: { focus: () => void; onClose?: () => void }) {
             <NotificationsSection />
           </Match>
           <Match when={section() === 'keyboard'}>
-            <KeyboardSection />
+            <InputSection />
           </Match>
           <Match when={section() === 'troubleshooting'}>
             <TroubleshootingSection />
