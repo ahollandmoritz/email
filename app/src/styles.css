@@ -2284,7 +2284,8 @@ body.resizing iframe {
   left: 12px;
 }
 .chat-reacts:hover .chat-react {
-  background: var(--bg-hover);
+  /* The hover tint is see-through: over the chip's own color, so the bubble's edge doesn't show. */
+  background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg-elev);
 }
 .chat-reacts.on .chat-react {
   background: color-mix(in srgb, var(--accent) 16%, var(--bg-elev));
