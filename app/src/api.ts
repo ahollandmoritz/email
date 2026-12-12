@@ -264,6 +264,12 @@ export const api = {
     scope: ConversationScope,
     includeTrash: boolean,
   ): Promise<ThreadView> => call('get_thread', { threadId, folderId, scope, includeTrash }),
+  /** The conversations shown as chats (#131), of one account or all, newest first; `extra`:
+   *  those marked on this computer (their server keeps no keywords). */
+  listChats: (accountId: number | null, extra: number[], offset: number, limit: number): Promise<ThreadPage> =>
+    call('list_chats', { accountId, extra, offset, limit }),
+  /** Show a conversation as a chat on every device, or not: a keyword on one of its messages. */
+  setChat: (threadId: number, on: boolean): Promise<void> => call('set_chat', { threadId, on }),
   getSyncStatus: (): Promise<SyncStatus[]> => call('get_sync_status', undefined),
   /** Check every account for new mail now (the refresh button, F5). */
   checkNow: (): Promise<void> => call('check_now', undefined),

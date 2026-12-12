@@ -338,6 +338,9 @@ pub struct ThreadView {
     pub hidden_other: u32,
     /// Hidden messages that are only in Trash/Spam.
     pub hidden_trash: u32,
+    /// Shown as a chat: a message of it outside Trash and Spam is marked as one
+    /// (`tags::CHAT_KEYWORD`).
+    pub chat: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -8494,6 +8494,56 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('Chats: every conversation shown as a chat, from the sidebar, with how many have unread mail; they stay in their folders', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      const button = page.locator('.sidebar-top-btns button[aria-label^="Chats"]');
+      // None yet: no button.
+      await page.locator('.row', { hasText: 'Saturday' }).first().waitFor();
+      assert.equal(await button.count(), 0);
+      await openChat(page, 'Saturday');
+      await button.waitFor();
+      await openChat(page, 'Hike on Sunday?');
+      // Chats: the list over the folder's, the newest first, each with its subject (no "Re:")
+      // and people; the sidebar's all of them.
+      await button.click();
+      assert.equal(await button.getAttribute('aria-pressed'), 'true');
+      const rows = page.locator('.chat-list-row');
+      await page.waitForFunction(() => document.querySelectorAll('.chat-list-row').length === 2);
+      assert.equal(await page.locator('.folder-layer').evaluate((e) => getComputedStyle(e).visibility), 'hidden');
+      assert.deepEqual((await rows.locator('.chat-list-subject').allInnerTexts()).sort(), ['Hike on Sunday?', 'Saturday']);
+      assert.match(await rows.filter({ hasText: 'Saturday' }).locator('.chat-list-people').innerText(), /Jane Doe/);
+      assert.equal((await page.locator('.sidebar .chat-accounts .folder.selected .folder-name').innerText()).trim(), 'All chats');
+      // Opened: as a chat.
+      await rows.filter({ hasText: 'Saturday' }).click();
+      await page.locator('.chat .chat-row').first().waitFor();
+      // A reply coming in: the button counts the chat (from Mail too), and the Inbox still has it.
+      await page.locator('.sidebar-top-btns button[aria-label="Mail"]').click();
+      await page.locator('.folder-layer .row', { hasText: 'Saturday' }).first().waitFor();
+      await page.evaluate(() => window.__chatArrival('Saturday', 'Running late, ten minutes'));
+      await button.locator('.rail-badge', { hasText: '1' }).waitFor();
+      assert.match(await button.getAttribute('aria-label'), /^Chats, 1 with unread messages$/);
+      await page.locator('.folder-layer .row.unread', { hasText: 'Saturday' }).first().waitFor();
+      // Kept by the server: still chats after a reload.
+      await page.reload();
+      await button.waitFor();
+      await button.click();
+      await page.waitForFunction(() => document.querySelectorAll('.chat-list-row').length === 2);
+      // Off: no longer in Chats, still in its folder.
+      await page.locator('.chat-list-row', { hasText: 'Hike' }).click();
+      const sw = page.locator('.conv-head .chat-switch');
+      await page.locator('.chat .chat-row').first().waitFor();
+      assert.equal(await sw.getAttribute('aria-checked'), 'true');
+      await sw.click();
+      await page.waitForFunction(() => document.querySelectorAll('.chat-list-row').length === 1);
+      await page.locator('.sidebar-top-btns button[aria-label="Mail"]').click();
+      await page.locator('.folder-layer .row', { hasText: 'Hike on Sunday?' }).first().waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('signatures that aren\'t learned go: one under a sign-off and the sender\'s name, and one in a signature container; a quote header without colons too', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {

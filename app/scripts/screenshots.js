@@ -415,6 +415,25 @@ const SCENES = [
     },
   },
   {
+    // Chats (#131): every conversation shown as a chat, beside the sidebar, one open.
+    name: 'chats',
+    query: '&chat',
+    async run({ page, shot }) {
+      for (const subject of ['Hike on Sunday?', 'Seed library', 'Saturday']) {
+        await page.click(`.row:has-text("${subject}")`);
+        await page.locator('.chat-switch').click();
+        await page.locator('.chat-row').first().waitFor();
+      }
+      await page.locator('.sidebar-top-btns button[aria-label^="Chats"]').click();
+      await page.waitForFunction(() => document.querySelectorAll('.chat-list-row').length === 3);
+      await page.click('.chat-list-row:has-text("Saturday")');
+      await page.locator('.chat-row.last.mine').last().waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      await page.waitForTimeout(700);
+      await shot(page);
+    },
+  },
+  {
     // Its Notifications tab, muted: the other choices kept, but off meanwhile.
     name: 'mute-settings',
     query: '&shared',

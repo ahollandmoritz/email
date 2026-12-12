@@ -502,6 +502,8 @@ export interface ThreadView {
   hiddenOther: number;
   /** hidden messages only in Trash/Spam */
   hiddenTrash: number;
+  /** shown as a chat: one of its messages outside Trash and Spam is marked as one (#131) */
+  chat: boolean;
 }
 
 export interface ThreadPage {
@@ -909,6 +911,8 @@ export interface CommandMap {
     args: { threadId: number; folderId: number; scope: ConversationScope; includeTrash: boolean };
     ret: ThreadView;
   };
+  list_chats: { args: { accountId: number | null; extra: number[]; offset: number; limit: number }; ret: ThreadPage };
+  set_chat: { args: { threadId: number; on: boolean }; ret: void };
   get_sync_status: { args: undefined; ret: SyncStatus[] };
   check_now: { args: undefined; ret: void };
   set_read: { args: { id: number; read: boolean }; ret: void };

@@ -1127,6 +1127,82 @@ fn apply_gmail_labels(
     Ok(())
 }
 
+/// A conversation's row in a list, from its messages `scope` shows (`members` reads them; see
+/// `Member`), seen from `folder_id`, its newest `date`; `me`: the account's address, lowercase.
+/// None when the scope shows none of its messages.
+fn thread_summary(
+    members: &mut rusqlite::CachedStatement<'_>,
+    elsewhere: Option<&mut rusqlite::CachedStatement<'_>>,
+    thread_id: i64,
+    date: i64,
+    folder_id: i64,
+    scope: ThreadScope,
+    me: &str,
+) -> Result<Option<ThreadSummary>> {
+    let rows: Vec<Member> = members
+        .query_map(params![thread_id, folder_id, scope.all_folders, scope.include_trash], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let Some(first) = rows.first() else { return Ok(None) };
+    let latest = rows.last().unwrap();
+    let mut participants: Vec<String> = Vec::new();
+    for r in rows.iter().rev() {
+        let who = if r.2.is_empty() { r.3.clone() } else { r.2.clone() };
+        if !who.is_empty() && !participants.contains(&who) {
+            participants.push(who);
+        }
+    }
+    participants.truncate(4);
+    let mut seen_ids = std::collections::HashSet::new();
+    let count = rows.iter().filter(|r| r.7.as_ref().is_none_or(|m| seen_ids.insert(m.clone()))).count();
+    // Replied/forwarded describe the newest message from someone else.
+    let mine = |r: &Member| r.3.to_lowercase() == me;
+    let incoming = rows.iter().rposition(|r| !mine(r));
+    let answered = incoming.is_some_and(|i| rows[i].4 & flags::ANSWERED != 0 || rows[i + 1..].iter().any(mine));
+    let forwarded = incoming.is_some_and(|i| crate::tags::is_forwarded(&rows[i].8));
+    Ok(Some(ThreadSummary {
+        id: thread_id,
+        folder_id,
+        subject: first.1.clone(),
+        participants,
+        from_addr: incoming.map(|i| rows[i].3.clone()).unwrap_or_else(|| latest.3.clone()),
+        from_vouched: incoming.map_or(latest.11, |i| rows[i].11),
+        to: crate::contacts::parse_list(&latest.10),
+        message_count: count as u32,
+        unread: rows.iter().any(|r| r.4 & flags::SEEN == 0),
+        flagged: rows.iter().any(|r| r.4 & flags::FLAGGED != 0),
+        has_attachments: rows.iter().any(|r| r.5),
+        date,
+        snippet: latest.6.clone(),
+        latest_message_id: latest.0,
+        tags: {
+            let mut t: Vec<String> = Vec::new();
+            for r in &rows {
+                for k in crate::tags::visible(&r.8) {
+                    if !t.contains(&k) {
+                        t.push(k);
+                    }
+                }
+            }
+            t
+        },
+        answered,
+        forwarded,
+        sending: latest.9 == Some(false),
+        send_failed: latest.9 == Some(true),
+        snoozed_until: rows.iter().filter_map(|r| crate::tags::snoozed_until(&r.8)).max(),
+        elsewhere: match elsewhere {
+            Some(q) => q.query_row(params![folder_id, thread_id], |r| r.get(0)).optional()?.flatten(),
+            None => None,
+        },
+    }))
+}
+
+/// A message `{m}` is somewhere outside Trash and Spam.
+const LIVE: &str = "EXISTS (SELECT 1 FROM entries le JOIN folders lf ON lf.id = le.folder_id
+                    WHERE le.message_id = {m}.id AND coalesce(lf.role, '') NOT IN ('trash', 'junk'))";
+
 /// Conversation scope filter over `messages m`; params ?2 = current folder, ?3 = all folders,
 /// ?4 = include Trash/Spam. See [`ThreadScope`].
 const SCOPE_FILTER: &str = "(
@@ -2363,66 +2439,87 @@ impl Store {
         ))?;
         let mut threads = Vec::with_capacity(page.len());
         for (thread_id, date) in page {
-            let rows: Vec<Member> = members
-                .query_map(params![thread_id, folder_id, scope.all_folders, scope.include_trash], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?))
-                })?
-                .collect::<rusqlite::Result<_>>()?;
-            let Some(first) = rows.first() else { continue };
-            let latest = rows.last().unwrap();
-            let mut participants: Vec<String> = Vec::new();
-            for r in rows.iter().rev() {
-                let who = if r.2.is_empty() { r.3.clone() } else { r.2.clone() };
-                if !who.is_empty() && !participants.contains(&who) {
-                    participants.push(who);
-                }
+            if let Some(t) = thread_summary(&mut members, elsewhere.as_mut(), thread_id, date, folder_id, scope, &me)? {
+                threads.push(t);
             }
-            participants.truncate(4);
-            let mut seen_ids = std::collections::HashSet::new();
-            let count = rows.iter().filter(|r| r.7.as_ref().is_none_or(|m| seen_ids.insert(m.clone()))).count();
-            // Replied/forwarded describe the newest message from someone else.
-            let mine = |r: &Member| r.3.to_lowercase() == me;
-            let incoming = rows.iter().rposition(|r| !mine(r));
-            let answered = incoming.is_some_and(|i| rows[i].4 & flags::ANSWERED != 0 || rows[i + 1..].iter().any(mine));
-            let forwarded = incoming.is_some_and(|i| crate::tags::is_forwarded(&rows[i].8));
-            threads.push(ThreadSummary {
-                id: thread_id,
-                folder_id,
-                subject: first.1.clone(),
-                participants,
-                from_addr: incoming.map(|i| rows[i].3.clone()).unwrap_or_else(|| latest.3.clone()),
-                from_vouched: incoming.map_or(latest.11, |i| rows[i].11),
-                to: crate::contacts::parse_list(&latest.10),
-                message_count: count as u32,
-                unread: rows.iter().any(|r| r.4 & flags::SEEN == 0),
-                flagged: rows.iter().any(|r| r.4 & flags::FLAGGED != 0),
-                has_attachments: rows.iter().any(|r| r.5),
-                date,
-                snippet: latest.6.clone(),
-                latest_message_id: latest.0,
-                tags: {
-                    let mut t: Vec<String> = Vec::new();
-                    for r in &rows {
-                        for k in crate::tags::visible(&r.8) {
-                            if !t.contains(&k) {
-                                t.push(k);
-                            }
-                        }
-                    }
-                    t
-                },
-                answered,
-                forwarded,
-                sending: latest.9 == Some(false),
-                send_failed: latest.9 == Some(true),
-                snoozed_until: rows.iter().filter_map(|r| crate::tags::snoozed_until(&r.8)).max(),
-                elsewhere: match elsewhere.as_mut() {
-                    Some(q) => q.query_row(params![folder_id, thread_id], |r| r.get(0)).optional()?.flatten(),
-                    None => None,
-                },
-            });
         }
         Ok(ThreadPage { total, threads })
+    }
+
+    /// The conversations shown as chats (#131), of `account_id` or every account, newest first:
+    /// those with a message marked as one (`tags::CHAT_KEYWORD`) outside Trash and Spam, and
+    /// `extra` (marked on this computer: their server keeps no keywords). Each with its messages
+    /// outside Trash and Spam, seen from the folder its newest one is in (the Inbox, if one is).
+    pub fn list_chats(&self, account_id: Option<i64>, extra: &[i64], offset: u32, limit: u32) -> Result<ThreadPage> {
+        let db = self.rdb();
+        let extra = serde_json::to_string(extra)?;
+        let from = format!(
+            "messages m WHERE (?1 IS NULL OR m.account_id = ?1) AND {live}
+               AND m.thread_id IN (SELECT c.thread_id FROM messages c WHERE c.keywords LIKE '% {k} %' AND {live_c}
+                                   UNION SELECT value FROM json_each(?2))",
+            k = crate::tags::CHAT_KEYWORD,
+            live = LIVE.replace("{m}", "m"),
+            live_c = LIVE.replace("{m}", "c"),
+        );
+        let total: u32 = db.query_row(&format!("SELECT count(DISTINCT m.thread_id) FROM {from}"), params![account_id, extra], |r| r.get(0))?;
+        let page: Vec<(i64, i64)> = {
+            let mut stmt = db.prepare_cached(&format!(
+                "SELECT m.thread_id, max(m.date) AS d FROM {from}
+                 GROUP BY m.thread_id ORDER BY d DESC, m.thread_id DESC LIMIT ?3 OFFSET ?4"
+            ))?;
+            stmt.query_map(params![account_id, extra, limit, offset], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        let mut place = db.prepare_cached(
+            "SELECT e.folder_id, lower(a.email) FROM messages m
+               JOIN entries e ON e.message_id = m.id JOIN folders f ON f.id = e.folder_id JOIN accounts a ON a.id = f.account_id
+             WHERE m.thread_id = ?1 AND coalesce(f.role, '') NOT IN ('trash', 'junk')
+             ORDER BY coalesce(f.role, '') = 'inbox' DESC, m.date DESC, m.id DESC LIMIT 1",
+        )?;
+        let mut members = db.prepare_cached(&format!(
+            "SELECT m.id, m.subject, m.from_name, m.from_addr, m.flags, m.has_attachments, m.snippet, m.message_id,
+                    m.keywords, (SELECT o.failed IS NOT NULL FROM outgoing o WHERE o.id = m.pending_send), m.to_addrs,
+                    m.from_vouched IS 1, m.sender_auth IS 3
+             FROM messages m WHERE m.thread_id=?1 AND {SCOPE_FILTER} ORDER BY m.date, m.id"
+        ))?;
+        let scope = ThreadScope { all_folders: true, include_trash: false };
+        let mut threads = Vec::with_capacity(page.len());
+        for (thread_id, date) in page {
+            let Some((folder_id, me)) = place.query_row([thread_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).optional()? else { continue };
+            if let Some(t) = thread_summary(&mut members, None, thread_id, date, folder_id, scope, &me)? {
+                threads.push(t);
+            }
+        }
+        Ok(ThreadPage { total, threads })
+    }
+
+    /// The conversation's messages marked as a chat (`tags::CHAT_KEYWORD`) outside Trash and
+    /// Spam, each with a folder it's in there.
+    pub fn chat_marks(&self, thread_id: i64) -> Result<Vec<(i64, i64)>> {
+        let db = self.rdb();
+        let mut stmt = db.prepare_cached(&format!(
+            "SELECT m.id, min(e.folder_id) FROM messages m JOIN entries e ON e.message_id = m.id JOIN folders f ON f.id = e.folder_id
+             WHERE m.thread_id = ?1 AND m.keywords LIKE '% {} %' AND coalesce(f.role, '') NOT IN ('trash', 'junk')
+             GROUP BY m.id ORDER BY m.id",
+            crate::tags::CHAT_KEYWORD,
+        ))?;
+        Ok(stmt.query_map([thread_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The message of the conversation to mark as a chat, and a folder it's in: its newest
+    /// outside Trash and Spam, other than `except` (being deleted).
+    pub fn chat_mark_place(&self, thread_id: i64, except: &[i64]) -> Result<Option<(i64, i64)>> {
+        let db = self.rdb();
+        Ok(db
+            .query_row(
+                "SELECT m.id, e.folder_id FROM messages m JOIN entries e ON e.message_id = m.id JOIN folders f ON f.id = e.folder_id
+                 WHERE m.thread_id = ?1 AND coalesce(f.role, '') NOT IN ('trash', 'junk')
+                   AND m.id NOT IN (SELECT value FROM json_each(?2))
+                 ORDER BY m.date DESC, m.id DESC, coalesce(f.role, '') = 'all' DESC LIMIT 1",
+                params![thread_id, serde_json::to_string(except)?],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
     }
 
     /// A conversation's messages selected by `scope`, oldest first, and how many the scope hid.
@@ -2489,7 +2586,7 @@ impl Store {
             ))
         })?;
         let mut seen = std::collections::HashSet::new();
-        let mut view = ThreadView { messages: Vec::new(), hidden_other: 0, hidden_trash: 0 };
+        let mut view = ThreadView { messages: Vec::new(), hidden_other: 0, hidden_trash: 0, chat: false };
         for row in rows {
             let (mid, (in_folder, in_other, in_trash), summary) = row?;
             if !mid.is_none_or(|m| seen.insert(m)) {
@@ -2504,6 +2601,15 @@ impl Store {
                 view.hidden_trash += 1;
             }
         }
+        view.chat = db.query_row(
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = ?1 AND m.keywords LIKE '% {} %' AND {})",
+                crate::tags::CHAT_KEYWORD,
+                LIVE.replace("{m}", "m"),
+            ),
+            [thread_id],
+            |r| r.get(0),
+        )?;
         Ok(view)
     }
 

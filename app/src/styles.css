@@ -2567,6 +2567,90 @@ body.resizing iframe {
   pointer-events: none;
 }
 
+/* Chats (#131): every conversation shown as a chat, over the folder's list. A row's height is
+   fixed (three lines), so nothing moves as their text comes in. */
+.chat-list {
+  height: 100%;
+  overflow-y: auto;
+  padding: 4px 8px 8px;
+  outline: none;
+}
+.chat-list-empty {
+  margin: 24px 16px;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.chat-list-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  height: 72px;
+  padding: 9px 11px 0;
+  border-radius: 8px;
+  background: var(--row-bg, transparent);
+  color: var(--rs-text, var(--text));
+  cursor: default;
+}
+.chat-list-row:hover {
+  background: var(--row-bg, var(--bg-subtle));
+}
+.chat-list-text {
+  flex: 1;
+  min-width: 0;
+}
+.chat-list-top,
+.chat-list-bottom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.chat-list-people,
+.chat-list-subject,
+.chat-list-snippet {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-list-people {
+  flex: 1;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.chat-list-row.unread .chat-list-people {
+  font-weight: 700;
+}
+.chat-list-date {
+  flex: none;
+  font-size: 12px;
+  color: var(--rs-muted, var(--text-3));
+  font-variant-numeric: tabular-nums;
+}
+.chat-list-subject {
+  font-size: 12.5px;
+  line-height: 17px;
+}
+.chat-list-snippet {
+  flex: 1;
+  font-size: 12.5px;
+  line-height: 17px;
+  color: var(--rs-muted, var(--text-3));
+}
+/* Unread: a dot at the end of the last line (its room kept, so the text doesn't move). */
+.chat-list-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--unread);
+  transform: scale(0);
+  transition: transform 160ms var(--ease);
+}
+.chat-list-row.unread .chat-list-dot {
+  transform: scale(1);
+}
+
 .search-bar {
   flex: none;
   padding: 10px 12px 2px;
@@ -4280,7 +4364,11 @@ body.resizing .app {
   align-items: center;
   gap: 2px;
 }
-/* Mail / Address book: the one showing */
+/* Chats' count over its icon, as the rail's (#131) */
+.sidebar-top-btns .icon-btn {
+  position: relative;
+}
+/* Mail / Chats / Address book: the one showing */
 .sidebar-top-btns .icon-btn.on {
   background: var(--sidebar-sel);
   color: var(--text);

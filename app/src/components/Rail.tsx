@@ -1,4 +1,5 @@
 import { createMemo, For, Show } from 'solid-js';
+import { ChatsButton } from './Sidebar';
 import { accountLogo } from '../lib/accountLogos';
 import { folderMenu, savedSearchMenu } from './ContextMenu';
 import { hint } from '../lib/shortcuts';
@@ -161,6 +162,7 @@ export function Rail() {
         >
           <FoldersIcon size={17} />
         </button>
+        <ChatsButton class="rail-btn" size={17} />
         <button
           class="rail-btn"
           classList={{ on: mainView() === 'contacts' }}

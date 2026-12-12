@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, Match, onCleanup, onMount, Show, Switch } from 'solid-js';
+import { createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, Show, Switch, untrack } from 'solid-js';
 import { startUpdateChecks } from './lib/updates';
 import type { Account, ListSort } from './api';
 import {
@@ -30,6 +30,7 @@ import {
   setSenderPane,
   mainView,
   setMainView,
+  selectThread,
   setViewSort,
   searchFilter,
   searchSortNow,
@@ -61,6 +62,8 @@ import { Sidebar } from './components/Sidebar';
 import { MessageList, type SearchSpec } from './components/MessageList';
 import { Reader } from './components/Reader';
 import { ConversationReader } from './components/Conversation';
+import { ChatList } from './components/ChatList';
+import { watchChats } from './lib/chats';
 import { Resizer } from './components/Resizer';
 import { SenderPane } from './components/SenderPane';
 import { ContactsView } from './components/ContactsView';
@@ -92,6 +95,19 @@ export function App() {
     initExports();
     startGoogleSync();
     startUpdateChecks();
+    watchChats();
+  });
+  // Chats is a list of its own over the folder's: what's selected in one isn't in the other.
+  createEffect(
+    on(
+      () => mainView() === 'chats',
+      () => selectThread(null),
+      { defer: true },
+    ),
+  );
+  // A search is of the mail: from Chats, back to it.
+  createEffect(() => {
+    if (searchKey() != null && untrack(mainView) === 'chats') setMainView('mail');
   });
 
   // Ctrl/⌘+1: full ↔ rail · Ctrl/⌘+Shift+1: folder flyout · Ctrl/⌘+G: folder switcher ·
@@ -112,7 +128,7 @@ export function App() {
       // Ctrl/⌘+F: find in the open message, from anywhere; the search field when none is open.
       if (ready && (platform === 'macos' ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
-        if (mainView() === 'mail' && !multiPicked() && bodyShown()) openFind();
+        if (mainView() !== 'contacts' && !multiPicked() && bodyShown()) openFind();
         else focusSearch();
         return;
       }
@@ -265,7 +281,7 @@ export function App() {
     const k = searchKey();
     return k ? (JSON.parse(k) as SearchSpec) : null;
   });
-  const conversationReader = () => threaded() && !searchActive();
+  const conversationReader = () => mainView() === 'chats' || (threaded() && !searchActive());
 
   const added = (a: Account) => {
     setAddingAccount(false);
@@ -344,7 +360,7 @@ export function App() {
               <SearchBar />
               <div class="list-stack">
                 {/* The folder list stays mounted (just hidden) during search so clearing restores it exactly. */}
-                <div class="list-layer folder-layer" classList={{ hidden: searchKey() != null }}>
+                <div class="list-layer folder-layer" classList={{ hidden: searchKey() != null || mainView() === 'chats' }}>
                   <Show
                     when={folder()}
                     keyed
@@ -362,9 +378,14 @@ export function App() {
                     )}
                   </Show>
                 </div>
+                <Show when={mainView() === 'chats'}>
+                  <div class="list-layer chats-layer">
+                    <ChatList onOpen={openReader} />
+                  </div>
+                </Show>
                 <Show when={searchKey() != null && folder()}>
                   {(f) => (
-                    <div class="list-layer search-layer">
+                    <div class="list-layer search-layer" classList={{ hidden: mainView() === 'chats' }}>
                       <MessageList
                         folder={f()}
                         threaded={false}

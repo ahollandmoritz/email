@@ -121,7 +121,7 @@ const LIST_PAD = 3;
 /** The selected row's colours, set on the row itself (see styles.css, `.row:hover`): the
  *  selected background, and while the list has the focus the colours of its contents; grey
  *  while the window is in the background (keys go elsewhere). */
-function selectedRowVars(selected: boolean, active: boolean, away = false): Record<string, string> {
+export function selectedRowVars(selected: boolean, active: boolean, away = false): Record<string, string> {
   if (!selected) return {};
   if (away) return { '--row-bg': 'var(--sel-bg-away)' };
   if (!active) return { '--row-bg': 'var(--sel-bg-inactive)' };
@@ -1020,7 +1020,7 @@ export function MessageList(props: {
     // Enter/Space on a focused button, link or menu item activates it (popup triggers, toolbar…).
     if ((e.key === 'Enter' || e.key === ' ') && e.target instanceof Element && e.target.closest('button, a[href], summary, [role="button"], [role^="menuitem"], [role="option"]')) return;
     if (document.querySelector('.modal-backdrop')) return;
-    if (mainView() !== 'mail') return; // the address book is over the list
+    if (mainView() !== 'mail') return; // the address book, or Chats' list, is over the list
     // Only one list drives the keyboard: results while searching, the folder otherwise.
     if (!!search !== searchActive()) return;
     // The sender panel has its own keys.

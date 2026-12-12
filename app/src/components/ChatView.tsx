@@ -7,7 +7,6 @@ import { GMAIL_LIMIT, QUOTE_STYLE, sendingToast, sendReplyNow } from '../lib/com
 import { onFileDropOn, pickFiles } from '../lib/windows';
 import { pastedPictures, scalePicture } from '../lib/pictures';
 import { dayLabel, fmtSize, longDate, timeOfDay } from '../lib/format';
-import { localSetting } from '../lib/settings';
 import { accountMark, accounts, accountTitle, folderById, readChangeCount } from '../state';
 import { accountLogo } from '../lib/accountLogos';
 import { t } from '../locales';
@@ -21,17 +20,10 @@ import { SendState } from './MessageList';
 
 // A conversation as a chat (#131): the same messages, drawn as bubbles with only what each one
 // adds, and a box at the bottom that sends an ordinary reply. Nothing about the mail changes:
-// it's how this conversation is shown here, remembered on this computer.
+// it's how this conversation is shown, marked with a keyword on one of its messages
+// (`Core::set_chat`) so every device shows it so, and Chats lists it; where the server keeps no
+// keywords, remembered on this computer.
 
-/** The conversations shown as a chat, by thread id (the newest 500). */
-const [chatThreads, setChatThreads] = localSetting<number[]>('chat.threads', (v) =>
-  Array.isArray(v) ? v.filter((x): x is number => Number.isInteger(x)).slice(-500) : [],
-);
-export const isChat = (threadId: number) => chatThreads().includes(threadId);
-export function setChat(threadId: number, on: boolean): void {
-  const rest = chatThreads().filter((x) => x !== threadId);
-  setChatThreads(on ? [...rest, threadId].slice(-500) : rest);
-}
 
 // ------------------------------------------------------------- a message's text
 

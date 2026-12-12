@@ -1124,6 +1124,14 @@ export const en = {
     /** On a bubble's reactions, under who sent which. */
     showReactions: 'Click to show them as messages',
     hideReactions: 'Click to hide them again',
+    /** The sidebar's view of every conversation shown as a chat, in every account. */
+    chats: 'Chats',
+    /** Its button's tooltip: the conversations stay in their folders too. */
+    chatsTitle: 'Chats: your conversations shown as chats, from every account',
+    /** Its button's count, for screen readers. */
+    unreadChats: '{n} with unread messages',
+    allChats: 'All chats',
+    noChats: 'No chats here. Turn on Chat in a conversation to find it here too: it stays where it is.',
   },
   /** The strip with the sender at the top of a message, once its header has scrolled away. */
   whoStrip: {

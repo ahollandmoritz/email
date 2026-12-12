@@ -140,10 +140,14 @@ export function selectMessage(m: MessageSummary | null): void {
 
 // ------------------------------------------------------------- main view
 
-/** What fills the window beside the sidebar: mail, or the address book. */
-export type MainView = 'mail' | 'contacts';
+/** What fills the window beside the sidebar: mail, the conversations shown as chats (#131,
+ *  every account's, as a list over the folder's), or the address book. */
+export type MainView = 'mail' | 'chats' | 'contacts';
 const [mainView, setMainView] = createSignal<MainView>('mail');
 export { mainView, setMainView };
+/** In Chats: one account's (its id), or every account's (null). */
+const [chatsAccount, setChatsAccount] = createSignal<number | null>(null);
+export { chatsAccount, setChatsAccount };
 
 // ------------------------------------------------------------- sender pane
 

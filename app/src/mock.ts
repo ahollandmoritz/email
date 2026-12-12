@@ -1033,6 +1033,12 @@ export function createMockBackend(): Backend {
   let chatArrival: ((subject: string, text: string) => number | null) | null = null;
   /** Tests: the messages whose body was asked for (`get_message`). */
   const bodiesRead = new Set<number>();
+  /** The messages marked as a chat (the core's `$chat` keyword, not a tag): one per chat (#131).
+   *  Kept as the server keeps them: across reloads. */
+  const chatMarks = new Set<number>(JSON.parse(localStorage.getItem('mock.chatMarks') ?? '[]') as number[]);
+  const saveChatMarks = () => localStorage.setItem('mock.chatMarks', JSON.stringify([...chatMarks]));
+  const live = (m: MessageSummary) => !['trash', 'junk'].includes(folders.get(m.folderId)?.role ?? '');
+  const isChatThread = (tid: number) => threadMembers(tid).some((m) => chatMarks.has(m.id) && live(m));
   /** Tests: how long a body takes to read (the real app's can take most of a second). */
   let bodyDelay = 6;
 
@@ -2784,7 +2790,45 @@ export function createMockBackend(): Backend {
         if (role === 'trash' || role === 'junk') hiddenTrash++;
         else hiddenOther++;
       }
-      return { messages: shown.map((m) => ({ ...m, fromVouched: vouchedFor(m), senderFailed: !isOwn(m) && forged(m.fromAddr) })), hiddenOther, hiddenTrash };
+      return {
+        messages: shown.map((m) => ({ ...m, fromVouched: vouchedFor(m), senderFailed: !isOwn(m) && forged(m.fromAddr) })),
+        hiddenOther,
+        hiddenTrash,
+        chat: isChatThread(threadId),
+      };
+    },
+    async list_chats({ accountId, extra, offset, limit }) {
+      await latency();
+      const tids = new Set<number>(extra);
+      for (const id of chatMarks) {
+        const m = byId.get(id);
+        if (m && live(m)) tids.add(threadOf(m));
+      }
+      const rows = [...tids]
+        .map((tid) => {
+          const shown = threadMembers(tid).filter(live);
+          const newest = shown[shown.length - 1];
+          const at = shown.find((m) => folders.get(m.folderId)?.role === 'inbox') ?? newest;
+          return newest && at ? { tid, newest, folderId: at.folderId } : null;
+        })
+        .filter((r): r is NonNullable<typeof r> => !!r && (accountId == null || folders.get(r.folderId)?.accountId === accountId))
+        .sort((a, b) => b.newest.date - a.newest.date || b.tid - a.tid);
+      return {
+        total: rows.length,
+        threads: rows.slice(offset, offset + limit).map((r) => ({ ...threadSummary(r.tid, r.folderId, r.newest, 'all', false), date: r.newest.date })),
+      };
+    },
+    async set_chat({ threadId, on }) {
+      await sleep(4);
+      const members = threadMembers(threadId);
+      if (on) {
+        if (isChatThread(threadId)) return;
+        const newest = members.filter(live).pop();
+        if (!newest) throw 'This conversation has no message outside Trash and Spam to show as a chat.';
+        chatMarks.add(newest.id);
+      } else members.forEach((m) => chatMarks.delete(m.id));
+      saveChatMarks();
+      emit('messages-changed', { folderIds: [...new Set(members.map((m) => m.folderId))] });
     },
     async get_message({ id, allowRemote }) {
       bodiesRead.add(id);
@@ -3215,7 +3259,18 @@ export function createMockBackend(): Backend {
     },
     async apply_action({ action, messageIds, folderId }) {
       await sleep(4);
-      return applyAction(action, messageIds, folderId);
+      // A chat's mark on a message going to Trash or Spam: on the newest of the rest (as the core).
+      const chats = ['trash', 'deleteForever', 'spam'].includes(action.kind)
+        ? [...new Set(messageIds.filter((id) => chatMarks.has(id)).map((id) => threadOf(byId.get(id)!)))]
+        : [];
+      const r = await applyAction(action, messageIds, folderId);
+      for (const tid of chats) {
+        if (isChatThread(tid)) continue;
+        const next = threadMembers(tid).filter((m) => live(m) && !messageIds.includes(m.id)).pop();
+        if (next) chatMarks.add(next.id);
+      }
+      if (chats.length) saveChatMarks();
+      return r;
     },
     async undo_action({ opId }) {
       // As slow as the real core's (a transaction behind IPC): what the UI does meanwhile shows.

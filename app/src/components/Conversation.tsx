@@ -17,7 +17,9 @@ import {
   takeConversationFocus,
 } from '../state';
 import { ChatIcon, ForwardIcon, ImageIcon, PaperclipIcon, ReplyIcon } from './Icons';
-import { ChatView, isChat, setChat } from './ChatView';
+import { ChatView } from './ChatView';
+import { isLocalChat, marksChats, setLocalChat } from '../lib/chats';
+import { showToast } from './Toast';
 import { chatLike } from '../lib/chat';
 import { WhoStrip } from './WhoStrip';
 import { AlwaysLoad, Recipients, AttachmentChips, Avatar, BodySkeleton, buildSrcdoc, PlainBody, ReaderEmpty } from './Reader';
@@ -269,7 +271,9 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
     all: MessageSummary[];
     loaded: boolean;
     error: string | null;
-  }>({ all: [], loaded: false, error: null });
+    /** Marked as a chat (on the server; see `chat` for those marked here). */
+    chat: boolean;
+  }>({ all: [], loaded: false, error: null, chat: false });
   /** Messages revealed by their rows (temporary: resets per conversation and on View changes). */
   const [revealed, setRevealed] = createSignal<ReadonlySet<number>>(new Set());
   const kind = (m: MessageSummary): 'here' | 'other' | 'trash' => {
@@ -333,6 +337,9 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
   const [scrollTarget, setScrollTarget] = createSignal<number | null>(null);
   let scrollEl!: HTMLDivElement;
   let token = 0;
+  // The chat switch: used (so a load begun before it is out of date), and being saved.
+  let chatSwitches = 0;
+  let chatSaving = 0;
   let initialized = false;
   const seen = new Set<number>();
 
@@ -373,6 +380,7 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
 
   async function load() {
     const my = ++token;
+    const switched = chatSwitches;
     try {
       const view = await api.getThread(thread.id, thread.folderId, 'all', true);
       if (my !== token) return;
@@ -386,9 +394,18 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
       }
       batch(() => {
         setState('all', reconcile(all, { key: 'id' }));
+        // Not from a load that began before the switch was last used, or while it's being saved:
+        // that would turn it back for a moment.
+        if (switched === chatSwitches && !chatSaving) setState('chat', view.chat);
         setState('loaded', true);
         setState('error', null);
       });
+      // Shown as a chat from before the keyword (remembered here), its server keeping keywords:
+      // marked there now, so it's one on every device and in Chats.
+      if (!view.chat && isLocalChat(thread.id) && marksChats(thread.folderId)) {
+        setState('chat', true);
+        api.setChat(thread.id, true).then(() => setLocalChat(thread.id, false), () => {});
+      }
       // Opened (and expanded) as they'd be shown: hidden ones come in collapsed when revealed.
       const list = all.filter(shownByDefault);
       if (!initialized) {
@@ -574,7 +591,24 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
   const subject = () => list()[0]?.subject || thread.subject || t('common.noSubject');
 
   // As a chat (#131): every message of the conversation but those in Trash or Spam, and drafts.
-  const chat = () => isChat(thread.id);
+  const chat = () => state.chat || isLocalChat(thread.id);
+  /** The switch: marked on the server (it shows at once; back as it was if that fails), or here. */
+  async function setChat(on: boolean) {
+    if (!marksChats(thread.folderId)) return setLocalChat(thread.id, on);
+    setLocalChat(thread.id, false);
+    setState('chat', on);
+    chatSwitches++;
+    chatSaving++;
+    try {
+      await api.setChat(thread.id, on);
+    } catch (e) {
+      setState('chat', !on);
+      showToast({ kind: 'error', text: errorMessage(e) });
+    } finally {
+      chatSaving--;
+      chatSwitches++;
+    }
+  }
   const chatMessages = createMemo(() =>
     state.all.filter((m) => {
       const role = folderById(m.folderId)?.role;
@@ -652,7 +686,7 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
             role="switch"
             aria-checked={chat()}
             title={chat() ? t('chat.offTitle') : chatSuggested() ? t('chat.suggestTitle') : t('chat.onTitle')}
-            onClick={() => setChat(thread.id, !chat())}
+            onClick={() => void setChat(!chat())}
           >
             <ChatIcon size={15} />
             <span>{t('chat.switch')}</span>

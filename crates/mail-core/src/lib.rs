@@ -1564,13 +1564,69 @@ impl Core {
             }
         }
         let message_ids = if kept.is_empty() { message_ids } else { &kept };
+        // A chat's mark on a message going to Trash or Spam: the conversation stays a chat.
+        let leaving = matches!(action, actions::Action::Trash | actions::Action::DeleteForever | actions::Action::Spam);
+        let mut chats = Vec::new();
+        if leaving {
+            for &id in message_ids {
+                if crate::tags::parse(&self.store.message_keywords(id)?).iter().any(|k| k == crate::tags::CHAT_KEYWORD) {
+                    chats.extend(self.store.message_thread_id(id)?);
+                }
+            }
+        }
         let result = queue_action(&self.store, &self.events, action, message_ids, folder_id)?;
         if result.op_id.is_some() {
             if let Some(s) = self.running.lock().unwrap().get(&account_id) {
                 s.wake_outbox();
             }
         }
+        for thread_id in chats {
+            if let Err(e) = self.keep_chat_mark(thread_id, message_ids) {
+                tracing::warn!("keeping a chat's mark: {e:#}");
+            }
+        }
         Ok(result)
+    }
+
+    /// A conversation is shown as a chat on every device (#131): the `$chat` keyword
+    /// (`tags::CHAT_KEYWORD`) on one of its messages, its newest outside Trash and Spam (and
+    /// moved to another should that one be deleted, `keep_chat_mark`). Off: from each that has it.
+    pub fn set_chat(&self, thread_id: i64, on: bool) -> Result<()> {
+        let marks = self.store.chat_marks(thread_id)?;
+        if on {
+            if !marks.is_empty() {
+                return Ok(());
+            }
+            let Some((id, folder)) = self.store.chat_mark_place(thread_id, &[])? else {
+                bail!("This conversation has no message outside Trash and Spam to show as a chat.");
+            };
+            return self.chat_keyword(id, folder, true);
+        }
+        for (id, folder) in marks {
+            self.chat_keyword(id, folder, false)?;
+        }
+        Ok(())
+    }
+
+    /// The marked message of a chat went to Trash or Spam (`gone`): the mark goes on another.
+    fn keep_chat_mark(&self, thread_id: i64, gone: &[i64]) -> Result<()> {
+        if !self.store.chat_marks(thread_id)?.is_empty() {
+            return Ok(());
+        }
+        match self.store.chat_mark_place(thread_id, gone)? {
+            Some((id, folder)) => self.chat_keyword(id, folder, true),
+            None => Ok(()),
+        }
+    }
+
+    fn chat_keyword(&self, id: i64, folder: i64, on: bool) -> Result<()> {
+        let action = actions::Action::SetKeyword { keyword: crate::tags::CHAT_KEYWORD.into(), on };
+        self.apply_action(action, &[id], folder).map(|_| ())
+    }
+
+    /// The conversations shown as chats (see `Store::list_chats`).
+    pub fn list_chats(&self, account_id: Option<i64>, extra: &[i64], offset: u32, limit: u32) -> Result<ThreadPage> {
+        self.store.list_chats(account_id, extra, offset, limit)
     }
 
     /// The picture for a sender's address (a data: URL): their own when they're a Google
@@ -4348,6 +4404,65 @@ mod reaction_tests {
         let msg = core.outgoing_of(&acct, &req).unwrap();
         assert_eq!(msg.reaction.as_deref(), Some("👍"));
         assert_eq!(msg.html, format!("<blockquote><p>Lunch?</p></blockquote>{}", compose::reaction_html("👍")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod chat_tests {
+    use super::*;
+    use crate::store::{HeaderRecord, ListedFolder};
+
+    /// A conversation shown as a chat: the mark on its newest message, so the chats list and the
+    /// conversation say so; deleting that message moves the mark; off takes it away.
+    #[test]
+    fn a_chat_is_a_conversations_mark_on_one_message() {
+        let dir = std::env::temp_dir().join(format!("mail-core-chat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let core = Core::open(&dir, Secrets::memory()).unwrap();
+        let acct = core.store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "imap.example.com", 993).unwrap();
+        let folder = |raw: &str, role| ListedFolder { raw_name: raw.into(), path: vec![raw.into()], role: Some(role), selectable: true };
+        core.store.sync_folder_list(acct.id, &[folder("INBOX", FolderRole::Inbox), folder("Trash", FolderRole::Trash)]).unwrap();
+        let folders = core.store.folders(acct.id).unwrap();
+        let inbox = folders.iter().find(|f| f.role == Some(FolderRole::Inbox)).unwrap().id;
+        let msg = |uid: u32, id: &str, re: Option<&str>, date: i64| HeaderRecord {
+            uid,
+            subject: "Lunch".into(),
+            from_addr: "jane.doe@example.net".into(),
+            message_id: Some(format!("{id}@example.net")),
+            in_reply_to: re.map(|r| format!("<{r}@example.net>")),
+            date,
+            ..Default::default()
+        };
+        let recs = [msg(1, "a", None, 1_800_000_000), msg(2, "b", Some("a"), 1_800_000_100), msg(3, "c", Some("b"), 1_800_000_200)];
+        core.store.upsert_headers(acct.id, inbox, &recs, &std::collections::HashMap::new()).unwrap();
+        let ids = core.store.message_ids_for_uids(inbox, &[1, 2, 3]).unwrap();
+        let thread = core.store.message_thread_id(ids[0]).unwrap().unwrap();
+        assert_eq!(core.store.message_thread_id(ids[2]).unwrap(), Some(thread), "one conversation");
+        let scope = ThreadScope { all_folders: true, include_trash: false };
+        assert!(core.list_chats(None, &[], 0, 50).unwrap().threads.is_empty());
+        assert!(!core.thread_messages(thread, inbox, scope).unwrap().chat);
+
+        core.set_chat(thread, true).unwrap();
+        assert_eq!(core.store.chat_marks(thread).unwrap(), [(ids[2], inbox)], "on its newest message only");
+        assert!(core.thread_messages(thread, inbox, scope).unwrap().chat);
+        let chats = core.list_chats(None, &[], 0, 50).unwrap();
+        assert_eq!(chats.threads.iter().map(|t| (t.id, t.folder_id, t.message_count)).collect::<Vec<_>>(), [(thread, inbox, 3)]);
+        assert!(chats.threads[0].tags.is_empty(), "not a tag");
+        assert!(core.list_chats(Some(acct.id + 1), &[], 0, 50).unwrap().threads.is_empty(), "another account's");
+        core.set_chat(thread, true).unwrap();
+        assert_eq!(core.store.chat_marks(thread).unwrap().len(), 1, "once");
+
+        // The marked message deleted: the newest of the rest has the mark.
+        core.apply_action(actions::Action::Trash, &[ids[2]], inbox).unwrap();
+        assert_eq!(core.store.chat_marks(thread).unwrap(), [(ids[1], inbox)]);
+        assert_eq!(core.list_chats(None, &[], 0, 50).unwrap().threads.len(), 1);
+
+        core.set_chat(thread, false).unwrap();
+        assert!(core.store.chat_marks(thread).unwrap().is_empty());
+        assert!(core.list_chats(None, &[], 0, 50).unwrap().threads.is_empty());
+        // Marked on this computer (a server that keeps no keywords): listed all the same.
+        assert_eq!(core.list_chats(None, &[thread], 0, 50).unwrap().threads.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
