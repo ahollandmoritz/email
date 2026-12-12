@@ -616,13 +616,14 @@ export function ChatView(props: {
     const y = above >= 8 ? above : r.bottom + 6;
     return Math.max(8, Math.min(y, window.innerHeight - h - 8));
   };
-  /** Send a reaction: a reply in Gmail's format, quoting the bubble as a reply from here does,
-   *  with Undo as for any message. Its copy in Sent shows it on the bubble. */
+  /** Send a reaction: a reply in Gmail's format, the bubble quoted over it as a reply to a chosen
+   *  bubble has it (the core puts the emoji under it), with Undo as for any message. Its copy in
+   *  Sent shows it on the bubble. */
   async function react(m: MessageSummary, emoji: string) {
     setReacting(null);
     try {
       const quote = quoteOf(shown().get(m.id)?.text ?? '');
-      const q = await sendReplyNow(m.id, people() > 1, '', [], quote || undefined, emoji);
+      const q = await sendReplyNow(m.id, people() > 1, quote ? `<blockquote style="${QUOTE_STYLE}">${quote}</blockquote>` : '', [], null, emoji);
       props.onSent();
       sendingToast(q.id, q.sendAt, () => props.onSent());
     } catch (e) {

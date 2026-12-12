@@ -8922,9 +8922,10 @@ describe('a conversation as a chat', () => {
       });
       assert.equal(sent.reaction, '👍');
       assert.equal(sent.draft.replyingTo, id);
-      assert.equal(sent.draft.html, '');
-      const quote = await page.evaluate((h) => [...(new DOMParser().parseFromString(h, 'text/html').querySelector('div.gmail_quote > blockquote')?.children ?? [])].map((e) => e.textContent), sent.draft.quoteHtml);
-      assert.deepEqual(quote, ['Hi John,', 'The seed library opens on Thursday. Could you bring the tomato seeds?']);
+      // The bubble quoted over the reaction, as a reply to a chosen bubble has it (the core puts
+      // the emoji and "Reacted to your message." under it), and nothing quoted under it.
+      assert.equal(sent.draft.html, '<blockquote style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex"><p>Hi John,</p><p>The seed library opens on Thursday. Could you bring the tomato seeds?</p></blockquote>');
+      assert.equal(sent.draft.quoteHtml, null);
       // On the bubble, as the user's own; not a bubble of its own.
       const chip = first.locator('.chat-react.own');
       await chip.waitFor();
