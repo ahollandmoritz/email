@@ -1041,6 +1041,8 @@ export function createMockBackend(): Backend {
   const isChatThread = (tid: number) => threadMembers(tid).some((m) => chatMarks.has(m.id) && live(m));
   /** Tests: how long a body takes to read (the real app's can take most of a second). */
   let bodyDelay = 6;
+  /** Tests: how much longer a reply's context takes (the real core's waits behind body reads). */
+  let replyDelay = 0;
 
   /** The `?chat` samples: a back-and-forth with Jane, and a plan between three. */
   function addChatSamples(accountId: number, inboxId: number) {
@@ -1727,6 +1729,7 @@ export function createMockBackend(): Backend {
       __chatArrival: (subject: string, text: string) => number | null;
       __bodiesRead: () => number[];
       __bodyDelay: (ms: number) => void;
+      __replyDelay: (ms: number) => void;
       __askClose: (quit: boolean) => boolean;
       __mcpAsk: (c: EventMap['mcp-confirm']) => Promise<boolean>;
       __pendingActions: (list: { accountId: number; commands: number }[]) => void;
@@ -1819,6 +1822,7 @@ export function createMockBackend(): Backend {
     w.__chatArrival = (subject, text) => chatArrival?.(subject, text) ?? null;
     w.__bodiesRead = () => [...bodiesRead];
     w.__bodyDelay = (ms) => (bodyDelay = ms);
+    w.__replyDelay = (ms) => (replyDelay = ms);
     w.__newInboxMail = () => {
       const acc = accounts[0]!;
       deliverNewMail(acc);
@@ -3970,7 +3974,7 @@ export function createMockBackend(): Backend {
       // The preview opens compose popups itself (lib/windows.ts).
     },
     async reply_context({ id, mode }) {
-      await sleep(30);
+      await sleep(30 + replyDelay);
       const m = byId.get(id);
       if (!m) throw 'no such message';
       const d = buildDetail(m, false);

@@ -9219,10 +9219,14 @@ describe('a conversation as a chat', () => {
       await page.keyboard.press('Shift+Enter');
       await page.keyboard.press('Shift+Enter');
       await page.keyboard.type('Jane, too?');
+      // The box is empty at once, however long the reply takes to queue (the core can be busy).
+      await page.evaluate(() => window.__replyDelay(1500));
       await page.keyboard.press('Enter');
+      assert.equal(await box.inputValue(), '', 'emptied at once');
       // Sent as a reply to Jane's newest, with her message quoted under it (for any mail program).
       const toast = page.locator('.toast', { hasText: 'Sending…' });
       await toast.waitFor();
+      await page.evaluate(() => window.__replyDelay(0));
       const last = page.locator('.chat-row').last();
       await page.locator('.chat-row').nth(7).waitFor();
       assert.equal(await last.evaluate((r) => r.classList.contains('mine')), true);
@@ -9274,6 +9278,8 @@ describe('a conversation as a chat', () => {
       await page.locator('.chat-pasted img').waitFor();
       await box.press('Enter');
       await page.locator('.chat-pasted').waitFor({ state: 'detached' });
+      // (Out of the box at once; queued a moment later.)
+      await page.locator('.toast', { hasText: 'Sending…' }).waitFor();
       const html = await page.evaluate(() => {
         const all = Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft.html);
         return all[all.length - 1];

@@ -667,35 +667,38 @@ export function ChatView(props: {
     const chosen = answered();
     if (!canSend() || !to) return;
     setBusy(true);
+    const pictures = pasted.map((p) => `<p><img src="${p.src}" width="${p.width}" height="${p.height}"></p>`).join('');
+    // A bubble chosen (Reply on it): what of it is answered goes over the answer, as a quote,
+    // and nothing under it; so every mail program, and the chat on both sides, shows what it's
+    // for. Else the bubble answered is quoted under it, as replies are.
+    const body = chosen ? `<blockquote style="${QUOTE_STYLE}">${quoteOf(chosen.text)}</blockquote>${html(text)}${pictures}` : html(text) + pictures;
+    const quote = chosen ? null : quoteOf(shown().get(to.id)?.text ?? '') || undefined;
+    // The box is empty at once, as in any chat (queuing the reply can wait for the core a moment);
+    // what was in it comes back should it not go, or with Undo (unless something else is in it now).
+    setDraft('');
+    setFiles([]);
+    setPics([]);
+    setAnswering(null);
+    stick = true;
+    const putBack = () => {
+      if (draft().trim() || files().length || pics().length) return;
+      setDraft(text);
+      setFiles(sending);
+      setPics(pasted);
+      if (!answering()) setAnswering(chosen);
+      // What it answered, as when it was written (not what has come in since).
+      if (!chosen) setHeld(to.id);
+    };
     try {
-      const pictures = pasted.map((p) => `<p><img src="${p.src}" width="${p.width}" height="${p.height}"></p>`).join('');
-      // A bubble chosen (Reply on it): what of it is answered goes over the answer, as a quote,
-      // and nothing under it; so every mail program, and the chat on both sides, shows what it's
-      // for. Else the bubble answered is quoted under it, as replies are.
-      const q = chosen
-        ? await sendReplyNow(to.id, people() > 1, `<blockquote style="${QUOTE_STYLE}">${quoteOf(chosen.text)}</blockquote>${html(text)}${pictures}`, sending, null)
-        : await sendReplyNow(to.id, people() > 1, html(text) + pictures, sending, quoteOf(shown().get(to.id)?.text ?? '') || undefined);
-      setDraft('');
-      setFiles([]);
-      setPics([]);
-      setAnswering(null);
-      stick = true;
+      const q = await sendReplyNow(to.id, people() > 1, body, sending, quote);
       props.onSent();
-      // Undo: what was written, and the files, come back into the box (unless something else
-      // is in it now).
       sendingToast(q.id, q.sendAt, () => {
-        if (!draft().trim() && !files().length && !pics().length) {
-          setDraft(text);
-          setFiles(sending);
-          setPics(pasted);
-          if (!answering()) setAnswering(chosen);
-          // What it answered, as when it was written (not what has come in since).
-          if (!chosen) setHeld(to.id);
-        }
+        putBack();
         props.onSent();
         box?.focus();
       });
     } catch (e) {
+      putBack();
       showToast({ kind: 'error', text: errorMessage(e) });
     } finally {
       setBusy(false);
