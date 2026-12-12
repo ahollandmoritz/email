@@ -8839,6 +8839,39 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('a reply to a reply quotes only what that one says, not what it quoted: one level, as shown', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      const first = page.locator('.chat-row').first();
+      await first.locator('.chat-p').first().waitFor();
+      const reply = async (bubble) => {
+        await bubble.click({ button: 'right' });
+        await page.locator('.ctx-menu .vm-item', { hasText: 'Reply' }).click();
+        await page.locator('.chat-answering .chat-answer-text').waitFor();
+      };
+      const sent = () =>
+        page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft.html));
+      await reply(first.locator('.chat-bubble'));
+      await page.keyboard.type('Yes, two packets');
+      await page.keyboard.press('Enter');
+      const mine = page.locator('.chat-row.mine').last();
+      await mine.locator('.chat-quote').waitFor();
+      const before = (await sent()).length;
+      // Answering it: over the box, and in the reply, only "Yes, two packets", not Jim's message too.
+      await reply(mine.locator('.chat-bubble'));
+      assert.equal(await page.locator('.chat-answering .chat-answer-text').innerText(), 'Yes, two packets');
+      await page.keyboard.type('And the beans');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction((n) => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length > n, before);
+      const html = (await sent()).at(-1);
+      assert.equal(html, '<blockquote style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex"><p>Yes, two packets</p></blockquote><p>And the beans</p>');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('Reply in a bubble\'s hover actions answers it in the box too, not in a compose window', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {

@@ -104,6 +104,15 @@ function Para(props: { text: string }) {
   );
 }
 
+/** What a reply quotes of a bubble: what its writer wrote, not what they quoted (a reply to a
+ *  reply quotes one level, as the bubble shows). Only a quote: that, so there's something. */
+function ownText(text: string): string {
+  const lines = text.split('\n');
+  const own = (l: string) => l.trim() && !/^\s*>/.test(l) && !PICTURE.test(l.trim());
+  if (!lines.some(own)) return text;
+  return lines.filter((l) => !/^\s*>/.test(l)).join('\n').replace(/\n\s*\n(\s*\n)+/g, '\n\n');
+}
+
 /** Text as shown in a bubble: its paragraphs (a little apart; a line break within one stays a
  *  line break), and lines marked with ">" (a reply written between the lines it answers) as a
  *  quote. */
@@ -380,7 +389,7 @@ export function ChatView(props: {
     return a && list().some((m) => m.id === a.id) ? a : null;
   });
   function answer(id: number, text: string) {
-    setAnswering({ id, text: text.trim() });
+    setAnswering({ id, text: ownText(text).trim() });
     box?.focus();
   }
   /** The account the reply goes from (the conversation's): its marker by the box, as in the rail. */
@@ -614,7 +623,7 @@ export function ChatView(props: {
   async function react(m: MessageSummary, emoji: string) {
     setReacting(null);
     try {
-      const quote = quoteOf(shown().get(m.id)?.text ?? '');
+      const quote = quoteOf(ownText(shown().get(m.id)?.text ?? ''));
       const q = await sendReplyNow(m.id, people() > 1, quote ? `<blockquote style="${QUOTE_STYLE}">${quote}</blockquote>` : '', [], null, emoji);
       props.onSent();
       sendingToast(q.id, q.sendAt, () => props.onSent());
@@ -672,7 +681,7 @@ export function ChatView(props: {
     // and nothing under it; so every mail program, and the chat on both sides, shows what it's
     // for. Else the bubble answered is quoted under it, as replies are.
     const body = chosen ? `<blockquote style="${QUOTE_STYLE}">${quoteOf(chosen.text)}</blockquote>${html(text)}${pictures}` : html(text) + pictures;
-    const quote = chosen ? null : quoteOf(shown().get(to.id)?.text ?? '') || undefined;
+    const quote = chosen ? null : quoteOf(ownText(shown().get(to.id)?.text ?? '')) || undefined;
     // The box is empty at once, as in any chat (queuing the reply can wait for the core a moment);
     // what was in it comes back should it not go, or with Undo (unless something else is in it now).
     setDraft('');
@@ -1041,16 +1050,19 @@ function Bubble(props: {
               // The menu a card's body has: copy, a link's, a picture's, Show source. Copy is
               // there without a selection too, for the bubble's whole text (not its folder's mark).
               e.preventDefault();
-              const shownText = [...e.currentTarget.children]
-                .filter((c) => !c.classList.contains('chat-where'))
-                .map((c) => (c as HTMLElement).innerText)
-                .join('\n')
-                .trim();
-              // Reply: to the part selected, when it's in this bubble; else to all it shows.
+              const textOf = (skip: string[]) =>
+                [...e.currentTarget.children]
+                  .filter((c) => !skip.some((k) => c.classList.contains(k)))
+                  .map((c) => (c as HTMLElement).innerText)
+                  .join('\n')
+                  .trim();
+              const shownText = textOf(['chat-where']);
+              // Reply: to the part selected, when it's in this bubble; else to what its writer
+              // wrote (not what they quoted: one level, ownText), or the quote if that's all.
               const sel = document.getSelection();
               const bubble = e.currentTarget;
               const part = sel && !sel.isCollapsed && bubble.contains(sel.anchorNode) && bubble.contains(sel.focusNode) ? sel.toString().trim() : '';
-              const text = part || shownText;
+              const text = part || textOf(['chat-where', 'chat-quote']) || shownText;
               const first = text ? [{ label: t('chat.reply'), run: () => props.onReply(text) }] : [];
               const react = props.onReact;
               if (react) first.push({ label: t('chat.react'), run: () => react(bubble) });
