@@ -1987,6 +1987,11 @@ body.resizing iframe {
   font-size: 13px;
   white-space: pre-wrap;
 }
+/* A quote's quote (mail from elsewhere): inside it, with its own bar, a little fainter. */
+.chat-quote .chat-quote {
+  margin: 4px 0;
+  opacity: 0.85;
+}
 .chat-bubble a {
   color: var(--accent);
   text-decoration: none;

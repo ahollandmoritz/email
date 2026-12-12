@@ -115,30 +115,55 @@ function ownText(text: string): string {
 
 /** Text as shown in a bubble: its paragraphs (a little apart; a line break within one stays a
  *  line break), and lines marked with ">" (a reply written between the lines it answers) as a
- *  quote. */
-function BubbleText(props: { text: string }) {
-  const parts = createMemo(() => {
-    const out: { quote: boolean; text: string }[] = [];
-    for (const line of props.text.split('\n')) {
-      const quote = /^\s*>/.test(line);
-      const text = quote ? line.replace(/^\s*>\s?/, '').replace(/^(\s*>\s?)+/, '') : line;
-      const last = out[out.length - 1];
-      if (last && last.quote === quote) last.text += `\n${text}`;
-      else out.push({ quote, text });
+ *  quote, each level of ">" inside the one before (a quote of a quote, as mail from elsewhere can
+ *  have: the chat's own replies quote one level, `ownText`). */
+type Block = { quote: false; paras: string[] } | { quote: true; blocks: Block[] };
+function quoteBlocks(lines: { depth: number; text: string }[], depth: number): Block[] {
+  const out: Block[] = [];
+  for (let i = 0; i < lines.length; ) {
+    let j = i;
+    if (lines[i]!.depth > depth) {
+      while (j < lines.length && lines[j]!.depth > depth) j++;
+      const blocks = quoteBlocks(lines.slice(i, j), depth + 1);
+      if (blocks.length) out.push({ quote: true, blocks });
+    } else {
+      while (j < lines.length && lines[j]!.depth === depth) j++;
+      const text = lines.slice(i, j).map((l) => l.text).join('\n');
+      const paras = text.split(/\n\s*\n/).map((x) => x.replace(/^\n+|\n+$/g, '')).filter((x) => x.trim());
+      if (paras.length) out.push({ quote: false, paras });
     }
-    return out
-      .map((p) => ({ quote: p.quote, paras: p.text.split(/\n\s*\n/).map((x) => x.replace(/^\n+|\n+$/g, '')).filter((x) => x.trim()) }))
-      .filter((p) => p.paras.length);
-  });
-  return (
-    <For each={parts()}>
-      {(p) => (
-        <div class={p.quote ? 'chat-quote' : 'chat-text'}>
-          <For each={p.paras}>{(para) => <Para text={para} />}</For>
-        </div>
-      )}
+    i = j;
+  }
+  return out;
+}
+function BubbleText(props: { text: string }) {
+  const blocks = createMemo(() =>
+    quoteBlocks(
+      props.text.split('\n').map((line) => {
+        const marks = line.match(/^(\s*>\s?)+/)?.[0] ?? '';
+        return { depth: (marks.match(/>/g) ?? []).length, text: line.slice(marks.length) };
+      }),
+      0,
+    ),
+  );
+  const Blocks = (p: { blocks: Block[]; top: boolean }) => (
+    <For each={p.blocks}>
+      {(b) =>
+        b.quote ? (
+          <div class="chat-quote">
+            <Blocks blocks={b.blocks} top={false} />
+          </div>
+        ) : p.top ? (
+          <div class="chat-text">
+            <For each={b.paras}>{(para) => <Para text={para} />}</For>
+          </div>
+        ) : (
+          <For each={b.paras}>{(para) => <Para text={para} />}</For>
+        )
+      }
     </For>
   );
+  return <Blocks blocks={blocks()} top={true} />;
 }
 
 // ------------------------------------------------------------- the chat

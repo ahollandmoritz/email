@@ -8872,6 +8872,32 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('a quote of a quote, from another mail program, shows each level inside the one before', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      const n = await page.locator('.chat-row').count();
+      await page.evaluate(() =>
+        window.__chatArrival('Seed library', '> > Shall we meet at the library at 10?\n> Make it 11, I have a call first.\n\n11 is fine for me.\n\nJane'),
+      );
+      await page.locator('.chat-row').nth(n).waitFor();
+      const bubble = page.locator('.chat-row').last().locator('.chat-bubble');
+      // Jim's line in Jane's quote, with its own bar; her answer under it, outside both.
+      const outer = bubble.locator(':scope > .chat-quote');
+      await outer.waitFor();
+      assert.equal(await outer.count(), 1);
+      assert.equal(await outer.locator(':scope > .chat-quote').innerText(), 'Shall we meet at the library at 10?');
+      assert.match(await outer.innerText(), /Make it 11, I have a call first\.$/);
+      assert.equal(await bubble.locator(':scope > .chat-text').innerText(), '11 is fine for me.');
+      const bars = await outer.evaluate((el) => [el, el.querySelector('.chat-quote')].map((q) => [getComputedStyle(q).borderLeftWidth, q.getBoundingClientRect().left]));
+      assert.equal(bars[1][0], '2px', 'the inner quote has a bar of its own');
+      assert.ok(bars[1][1] > bars[0][1], 'inside the outer one');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('Reply in a bubble\'s hover actions answers it in the box too, not in a compose window', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {
