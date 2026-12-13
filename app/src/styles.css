@@ -2998,6 +2998,31 @@ body.resizing iframe {
   height: 1px;
   background: linear-gradient(to right, var(--sep-strong) 0 4px, transparent 4px 8px) 0 0 / 8px 1px repeat-x;
 }
+/* Shown, the replies have a bar in the right margin, the tab's color, from the first one's top
+   to the last one's end and across the gaps between them, as a change bar marks what was added:
+   they read as the fold's, not as cards of their own, and it takes no room. */
+.card-slot.in-fold {
+  position: relative;
+}
+.card-slot.in-fold::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: -8px;
+  right: -11px;
+  width: 3px;
+  background: color-mix(in srgb, var(--accent) 70%, transparent);
+  pointer-events: none;
+}
+.card-slot.in-fold.fold-first::before {
+  border-top-left-radius: 2px;
+  border-top-right-radius: 2px;
+}
+.card-slot.in-fold.fold-last::before {
+  bottom: 0;
+  border-bottom-left-radius: 2px;
+  border-bottom-right-radius: 2px;
+}
 /* Hangs from the card it belongs to: its top on the card's bottom edge, open to the card. */
 .cm-seam {
   position: absolute;

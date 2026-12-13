@@ -1411,8 +1411,18 @@ describe('conversation keyboard', () => {
       assert.equal(await page.locator('.reveal-row[data-reveal="hide"]').count(), 0);
       assert.equal(await tab.getAttribute('aria-pressed'), 'true');
       assert.equal(await tab.evaluate((b) => b.getBoundingClientRect().top), top, 'it stays where it was');
+      // A bar beside it in the right margin, as a change bar (taking no room: the card is as wide
+      // as the slot, the next one 8px under it).
+      const bar = await next.evaluate((x) => {
+        const o = x.getBoundingClientRect();
+        const b = getComputedStyle(x, '::before');
+        const c = x.querySelector('.card-msg').getBoundingClientRect();
+        return { on: b.content !== 'none', width: b.width, pastCard: o.right - parseFloat(b.right) - parseFloat(b.width) > c.right, card: [c.left - o.left, o.right - c.right], gap: x.nextElementSibling ? x.nextElementSibling.getBoundingClientRect().top - o.bottom : 8 };
+      });
+      assert.deepEqual(bar, { on: true, width: '3px', pastCard: true, card: [0, 0], gap: 8 });
       await tab.click();
       await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length === c, cards);
+      assert.equal(await page.locator('.conv-scroll .card-slot.in-fold').count(), 0);
       // The keyboard: the tab is on the way down, after its card; Enter shows, and hides.
       await page.locator('.conv-scroll .conv-nav').first().focus();
       const onTab = () => page.evaluate(() => document.activeElement?.classList.contains('cm-seam') ?? false);

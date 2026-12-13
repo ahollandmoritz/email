@@ -382,6 +382,12 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
     return { items: out, replies };
   });
   const items = () => view().items;
+  /** The replies shown in a card's fold, under it: a bar beside them all, `first` to `last`. */
+  const inFold = createMemo(() => {
+    const out = new Map<number, { first: boolean; last: boolean }>();
+    for (const r of view().replies.values()) if (r.shown) r.ids.forEach((id, i) => out.set(id, { first: i === 0, last: i === r.ids.length - 1 }));
+    return out;
+  });
   /** A card's replies in Sent, for the tab under it. */
   const repliesOf = (id: number): Replies | undefined => {
     const r = view().replies.get(id);
@@ -766,7 +772,11 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
                 </Show>
               </div>
             ) : (
-              <div class="card-slot" classList={{ 'has-seam': !!repliesOf(it.id) }} data-mid={it.id}>
+              <div
+                class="card-slot"
+                classList={{ 'has-seam': !!repliesOf(it.id), 'in-fold': inFold().has(it.id), 'fold-first': !!inFold().get(it.id)?.first, 'fold-last': !!inFold().get(it.id)?.last }}
+                data-mid={it.id}
+              >
                 <Show
                   when={expanded[it.id]}
                   fallback={<CollapsedCard m={it} me={me()} folderTag={folderTag(it)} onToggle={() => toggle(it.id)} />}
