@@ -193,6 +193,9 @@ CREATE INDEX IF NOT EXISTS messages_list ON messages(account_id, list_id) WHERE 
 CREATE INDEX IF NOT EXISTS messages_local ON messages(account_id) WHERE local_copy = 1;
 -- Messages stored without their attachments (counted for download progress without a scan).
 CREATE INDEX IF NOT EXISTS messages_omitted ON messages(account_id) WHERE omitted IS NOT NULL;
+-- the messages marked as a chat (#131, `tags::CHAT_KEYWORD`), for Chats (`list_chats`): without
+-- it, each read of the chats looked through every message
+CREATE INDEX IF NOT EXISTS messages_chat ON messages(thread_id) WHERE keywords LIKE '% $chat %';
 
 -- Message-IDs each message refers to (In-Reply-To + References), for threading.
 CREATE TABLE IF NOT EXISTS msgrefs (
@@ -701,6 +704,10 @@ const MIGRATIONS: &[(&str, fn(&Connection) -> Result<()>)] = &[
             db.execute_batch("ALTER TABLE messages ADD COLUMN reaction TEXT;")?;
         }
         Ok(())
+    }),
+    // the messages marked as a chat, indexed: Chats read every message each time (see `SCHEMA`)
+    ("chat index", |db| {
+        Ok(db.execute_batch("CREATE INDEX IF NOT EXISTS messages_chat ON messages(thread_id) WHERE keywords LIKE '% $chat %';")?)
     }),
 ];
 const SCHEMA_VERSION: i64 = BASE_VERSION + MIGRATIONS.len() as i64;
@@ -2497,7 +2504,6 @@ impl Store {
             live = LIVE.replace("{m}", "m"),
             live_c = LIVE.replace("{m}", "c"),
         );
-        let total: u32 = db.query_row(&format!("SELECT count(DISTINCT m.thread_id) FROM {from}"), params![account_id, extra], |r| r.get(0))?;
         let page: Vec<(i64, i64)> = {
             let mut stmt = db.prepare_cached(&format!(
                 "SELECT m.thread_id, max(m.date) AS d FROM {from}
@@ -2505,6 +2511,12 @@ impl Store {
             ))?;
             stmt.query_map(params![account_id, extra, limit, offset], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<rusqlite::Result<_>>()?
+        };
+        // Counted only when this page may not hold them all (it nearly always does).
+        let total: u32 = if offset == 0 && (page.len() as u32) < limit {
+            page.len() as u32
+        } else {
+            db.query_row(&format!("SELECT count(DISTINCT m.thread_id) FROM {from}"), params![account_id, extra], |r| r.get(0))?
         };
         let mut place = db.prepare_cached(
             "SELECT e.folder_id, lower(a.email) FROM messages m
@@ -6674,6 +6686,43 @@ mod tests {
         let names: Vec<_> = t.members.iter().map(|a| (a.name.as_deref(), a.addr.as_str())).collect();
         assert_eq!(names, vec![(Some("Jane Doe"), "jane@example.org"), (Some("Jim Doe"), "jim@example.org")]);
         assert_eq!(t.latest_from.addr, "John.Doe@example.com");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chats_are_found_by_their_index_and_counted_only_past_a_page() {
+        let dir = std::env::temp_dir().join(format!("mail-core-chat-index-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "h", 993).unwrap();
+        store
+            .sync_folder_list(acct.id, &[ListedFolder { raw_name: "INBOX".into(), path: vec!["INBOX".into()], role: Some(FolderRole::Inbox), selectable: true }])
+            .unwrap();
+        let inbox = store.folders(acct.id).unwrap()[0].id;
+        // Three conversations, two marked as chats.
+        let mk = |uid: u32, chat: bool| HeaderRecord {
+            message_id: Some(format!("c{uid}@example.com")),
+            from_addr: "jane@example.org".into(),
+            keywords: if chat { vec![crate::tags::CHAT_KEYWORD.into()] } else { vec![] },
+            date: 1_700_000_000 + uid as i64,
+            ..rec(uid, uid as u64, &[])
+        };
+        store.upsert_headers(acct.id, inbox, &[mk(1, true), mk(2, false), mk(3, true)], &HashMap::new()).unwrap();
+        // The marked ones are looked up in their index, not by reading every message: the
+        // index's condition is the one `list_chats` asks (the same keyword, written the same way).
+        let plan: Vec<String> = {
+            let db = store.rdb();
+            let mut stmt = db
+                .prepare(&format!("EXPLAIN QUERY PLAN SELECT c.thread_id FROM messages c WHERE c.keywords LIKE '% {} %'", crate::tags::CHAT_KEYWORD))
+                .unwrap();
+            stmt.query_map([], |r| r.get::<_, String>(3)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+        };
+        assert!(plan.iter().any(|p| p.contains("messages_chat")), "{plan:?}");
+        // All on the page: counted from it. Past it: counted, all the same.
+        let all = store.list_chats(None, &[], 0, 10).unwrap();
+        assert_eq!((all.total, all.threads.len()), (2, 2));
+        let first = store.list_chats(None, &[], 0, 1).unwrap();
+        assert_eq!((first.total, first.threads.len()), (2, 1));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
