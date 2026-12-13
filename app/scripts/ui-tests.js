@@ -9029,6 +9029,8 @@ describe('a conversation as a chat', () => {
       await page.keyboard.type('Got it, see you there');
       await box.press('Enter');
       await page.locator('.chat .chat-undo').first().waitFor();
+      // (Queued: Undo is there before, as the core can take a moment.)
+      await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length > 0);
       // As it goes out: the text, then the quote.
       const html = await page.evaluate(() => {
         const all = Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft.html + x.draft.quoteHtml);
@@ -9075,7 +9077,7 @@ describe('a conversation as a chat', () => {
       assert.equal(await box.getAttribute('placeholder'), 'Reply to Jim…');
       await page.keyboard.type('Yes, two packets');
       await box.press('Enter');
-      await page.locator('.chat .chat-undo').first().waitFor();
+      await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length > 0);
       // It answers that message (not the newest, Jim's P.S.), what it showed quoted over the
       // answer and nothing under it: any mail program shows what it's for.
       const draft = await page.evaluate(() => {
@@ -9242,6 +9244,8 @@ describe('a conversation as a chat', () => {
       await box.press('Enter');
       const undo = page.locator('.chat-row').last().locator('.chat-meta').getByRole('button', { name: 'Undo' });
       await undo.waitFor();
+      // (Queued: Undo is there before, as the core can take a moment.)
+      await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length > 0);
       const html = await page.evaluate(() => {
         const all = Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft.html);
         return all[all.length - 1];
@@ -9527,6 +9531,40 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('Undo is on a reply at once, before the core has queued it; taken back then, it never goes', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      const box = page.locator('.chat-box textarea');
+      const rows = await page.locator('.chat-row').count();
+      await box.click();
+      await page.keyboard.type('Never mind');
+      // The core busy: queuing the reply takes a while.
+      await page.evaluate(() => window.__replyDelay(1500));
+      await box.press('Enter');
+      const undo = page.locator('.chat-row').last().locator('.chat-meta').getByRole('button', { name: 'Undo' });
+      await undo.waitFor({ timeout: 500 });
+      await undo.click();
+      // At once: the bubble gone, the text back in the box.
+      await page.waitForFunction((n) => document.querySelectorAll('.chat-row').length === n, rows, { timeout: 500 });
+      assert.equal(await box.inputValue(), 'Never mind');
+      // Once it's queued, it's canceled: nothing waits to go, and no bubble comes back.
+      await page.waitForTimeout(2000);
+      assert.equal(await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length), 0);
+      assert.equal(await page.locator('.chat-row', { hasText: 'Never mind' }).count(), 0);
+      // Ctrl+Z in the empty box does the same; with text in it, it's the text's own undo.
+      await page.evaluate(() => window.__replyDelay(0));
+      await box.press('Enter');
+      await page.locator('.chat-row', { hasText: 'Never mind' }).waitFor();
+      await page.keyboard.press('Control+z');
+      await page.locator('.chat-row', { hasText: 'Never mind' }).waitFor({ state: 'detached' });
+      assert.equal(await box.inputValue(), 'Never mind');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a reply from the chat: sent, its time on the bubble and no toast; refused, why and Edit on the bubble, which puts it back in the box', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat', init: () => localStorage.setItem('send.undoSeconds', '5') });
     try {
@@ -9757,6 +9795,8 @@ describe('a conversation as a chat', () => {
       // (Out of the box at once; queued a moment later.)
       const undo = page.locator('.chat-row').last().locator('.chat-meta').getByRole('button', { name: 'Undo' });
       await undo.waitFor();
+      // (Queued: Undo is there before, as the core can take a moment.)
+      await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length > 0);
       const html = await page.evaluate(() => {
         const all = Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft.html);
         return all[all.length - 1];

@@ -3,7 +3,7 @@ import { createStore } from 'solid-js/store';
 import { api, errorMessage, type Attachment, type FileInfo, type FolderRole, type MessageDetail, type MessageSummary } from '../api';
 import { createMessageBody } from '../lib/body';
 import { PICTURE, commonTail, mayBeReaction, newText, pictureLine, reactionEmoji, withoutSignOff, withoutTail } from '../lib/chat';
-import { chatSends, GMAIL_LIMIT, QUOTE_STYLE, reopen, sendingToast, sendReplyNow } from '../lib/compose';
+import { chatSends, GMAIL_LIMIT, QUOTE_STYLE, reopen, sendingToast, sendReplyNow, undoSeconds } from '../lib/compose';
 import { onFileDropOn, pickFiles } from '../lib/windows';
 import { pastedPictures, scalePicture } from '../lib/pictures';
 import { dayLabel, fmtSize, longDate, timeOfDay } from '../lib/format';
@@ -416,19 +416,36 @@ export function ChatView(props: {
   // ---- sends that can still be taken back: Undo on the bubble (beside a reply's "Sending…", or
   // by the reaction on the bubble reacted to), not in a toast over the box. `on`: the bubble (a
   // reply's stand-in, until its copy in Sent, `real`, takes its place); `away`: what Undo does
-  // once the chat is closed, where a toast offers it for the time left.
-  type Undoable = { qid: number; sendAt: number; on: number; real: number | null; react: boolean; undone: () => void; away: (draft: unknown) => void };
+  // once the chat is closed, where a toast offers it for the time left. A reply's Undo is there
+  // with its bubble, before the core has queued it (`qid` null: that can wait a moment behind
+  // other reads): taken back then, it's canceled as soon as it's queued (`early`), and never goes.
+  type Undoable = { key: number; qid: number | null; sendAt: number; on: number; real: number | null; react: boolean; undone: () => void; away: (draft: unknown) => void };
   const [undoable, setUndoable] = createSignal<Undoable[]>([]);
-  const forget = (qid: number) => setUndoable(undoable().filter((u) => u.qid !== qid));
+  const forget = (key: number) => setUndoable(undoable().filter((u) => u.key !== key));
+  /** Replies taken back before they were queued, by key. */
+  const early = new Set<number>();
+  let closed = false;
   function offerUndo(u: Undoable) {
     // As the toast: none for a send with (next to) no wait.
     if (u.sendAt - Date.now() < 1000) return;
     // (Its copy may be in already.)
     setUndoable([...undoable(), { ...u, real: u.real ?? pending().find((p) => p.m.id === u.on)?.real ?? null }]);
-    setTimeout(() => forget(u.qid), u.sendAt - Date.now());
+    if (u.qid != null) setTimeout(() => forget(u.key), u.sendAt - Date.now());
+  }
+  /** The reply offered as `key` is queued: Undo cancels it, until it goes. */
+  function queued(key: number, qid: number, sendAt: number) {
+    if (!undoable().some((u) => u.key === key)) return;
+    if (sendAt - Date.now() < 1000) return forget(key);
+    setUndoable(undoable().map((u) => (u.key === key ? { ...u, qid, sendAt } : u)));
+    setTimeout(() => forget(key), sendAt - Date.now());
   }
   function undo(u: Undoable) {
-    forget(u.qid);
+    forget(u.key);
+    if (u.qid == null) {
+      early.add(u.key);
+      u.undone();
+      return;
+    }
     void api.cancelSend(u.qid).then(u.undone, (e) => showToast({ kind: 'error', text: errorMessage(e) }));
   }
   /** A reply whose copy turned out to be a reaction (only an emoji): the bubble it's shown on. */
@@ -438,7 +455,8 @@ export function ChatView(props: {
   /** Undo beside the reactions on bubble `id`: one sent from its menu, or a reply of only an emoji. */
   const reactUndo = (id: number) => undoable().find((u) => (u.react ? u.on === id : reactsOn(u) === id));
   onCleanup(() => {
-    for (const u of undoable()) sendingToast(u.qid, u.sendAt, u.away);
+    closed = true;
+    for (const u of undoable()) if (u.qid != null) sendingToast(u.qid, u.sendAt, u.away);
   });
   // ---- how a send ends, on its bubble while the chat is open: "Sending…" becomes its time, so no
   // "Sent" toast; refused, "Couldn't send" and why, with Edit (its text back in the box), in place
@@ -766,7 +784,7 @@ export function ChatView(props: {
       const q = await sendReplyNow(m.id, people() > 1, quote ? `<blockquote style="${QUOTE_STYLE}">${quote}</blockquote>` : '', [], null, emoji);
       props.onSent();
       claim(q.id, null);
-      offerUndo({ qid: q.id, sendAt: q.sendAt, on: m.id, real: null, react: true, undone: () => props.onSent(), away: () => {} });
+      offerUndo({ key: q.id, qid: q.id, sendAt: q.sendAt, on: m.id, real: null, react: true, undone: () => props.onSent(), away: () => {} });
     } catch (e) {
       showToast({ kind: 'error', text: errorMessage(e) });
     }
@@ -840,16 +858,25 @@ export function ChatView(props: {
       // What it answered, as when it was written (not what has come in since).
       if (!chosen) setHeld(to.id);
     };
+    const takeBack = () => {
+      putBack();
+      props.onSent();
+      box?.focus();
+    };
+    // Undo at once, with the bubble (its stand-in's id as its key until it's queued).
+    offerUndo({ key: stand, qid: null, sendAt: Date.now() + undoSeconds() * 1000, on: stand, real: null, react: false, undone: takeBack, away: reopen });
     try {
       const q = await sendReplyNow(to.id, people() > 1, body, sending, quote);
+      // Taken back while it was being queued: canceled now, so it never goes.
+      if (early.has(stand)) {
+        void api.cancelSend(q.id).then(() => props.onSent(), (e) => showToast({ kind: 'error', text: errorMessage(e) }));
+        return;
+      }
+      // The chat closed meanwhile: the toast offers Undo, as for one closed after it was queued.
+      if (closed) return sendingToast(q.id, q.sendAt, reopen);
       props.onSent();
       // Its copy should be in long before this: if not, it shows as it comes, as any message.
       setTimeout(() => dropPending(stand), 15000);
-      const takeBack = () => {
-        putBack();
-        props.onSent();
-        box?.focus();
-      };
       claim(q.id, (message) => {
         const f: Failed = {
           on: stand,
@@ -861,8 +888,10 @@ export function ChatView(props: {
         };
         setFailed([...failed(), f]);
       });
-      offerUndo({ qid: q.id, sendAt: q.sendAt, on: stand, real: null, react: false, undone: takeBack, away: reopen });
+      queued(stand, q.id, q.sendAt);
     } catch (e) {
+      forget(stand);
+      if (early.has(stand)) return;
       putBack();
       showToast({ kind: 'error', text: errorMessage(e) });
     } finally {
@@ -1083,6 +1112,13 @@ export function ChatView(props: {
               if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing) {
                 e.preventDefault();
                 void send();
+              } else if (e.key.toLowerCase() === 'z' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !draft() && !files().length && !pics().length) {
+                // The box empty (no text to undo): ⌘Z / Ctrl+Z takes back the latest send that can be.
+                const u = undoable()[undoable().length - 1];
+                if (u) {
+                  e.preventDefault();
+                  undo(u);
+                }
               } else if (e.key === 'Escape') {
                 e.preventDefault();
                 // First the bubble being answered goes; then the box is left.
