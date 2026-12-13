@@ -123,7 +123,9 @@ impl ChunkedNewestFirst {
             };
             if !changes.is_empty() {
                 let changed = store.update_flags_since(Some(ctx.epoch), folder.id, &changes, ctx.label_folders)?;
-                (ctx.report)(Progress::Changed(changed));
+                if !changed.is_empty() {
+                    (ctx.report)(Progress::Changed(changed));
+                }
             }
             if server_modseq > 0 {
                 state.highest_modseq = server_modseq;
