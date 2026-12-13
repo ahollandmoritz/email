@@ -336,8 +336,13 @@ body.resizing iframe {
   height: 52px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 0 10px 0 18px;
+  gap: 6px;
+  /* the sidebar button's centre 24px in, as the rail's (48px wide) is */
+  padding: 0 10px 0 11px;
+}
+.sidebar-top .sidebar-title {
+  flex: 1;
+  min-width: 0;
 }
 .sidebar-title {
   font-size: 11px;
@@ -3407,8 +3412,9 @@ body.resizing iframe {
    ========================================================================== */
 
 html.macos .sidebar-top {
-  /* lights occupy x 18→~72: keep clear, like Apple Mail (no title there) */
-  padding-left: 84px;
+  /* lights occupy x 18→~72: keep clear, like Apple Mail (no title there); the sidebar button
+     right after them */
+  padding-left: 80px;
 }
 html.macos .sidebar-title {
   visibility: hidden;

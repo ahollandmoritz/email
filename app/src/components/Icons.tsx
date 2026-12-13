@@ -168,10 +168,13 @@ export const TagIcon = (p: P) => (
     <circle cx="5.5" cy="5.5" r="1" fill="currentColor" stroke="none" />
   </Svg>
 );
-export const SidebarIcon = (p: P) => (
+/** The sidebar, with a chevron in its open part saying which way the button goes: in (`fold`,
+ *  to the rail) or out (to the full sidebar). */
+export const SidebarIcon = (p: P & { fold?: boolean }) => (
   <Svg {...p}>
     <rect x="2" y="2.75" width="12" height="10.5" rx="1.75" />
     <path d="M6 2.75v10.5" />
+    <path d={p.fold ? 'M10.75 6 8.75 8l2 2' : 'M8.75 6l2 2-2 2'} />
   </Svg>
 );
 export const FoldersIcon = (p: P) => (

@@ -7842,11 +7842,19 @@ describe('favorite folders', () => {
     try {
       // The sidebar button, Mail, the address book: left to right there, top to bottom on the rail.
       const kinds = (labels) => labels.map((l) => (/sidebar/i.test(l) ? 'sidebar' : l));
-      const sidebar = await page.locator('.sidebar-top-btns button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
+      const sidebar = await page.locator('.sidebar-top button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
       assert.deepEqual(kinds(sidebar), ['sidebar', 'Mail', 'Address book']);
+      // And the sidebar button where the rail's is, so it stays under the pointer either way.
+      const centre = async (sel) => {
+        const b = await page.locator(sel).boundingBox();
+        return [Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)];
+      };
+      const before = await centre('.sidebar [aria-label="Collapse sidebar"]');
       await page.locator('.sidebar [aria-label="Collapse sidebar"]').click();
+      await page.waitForTimeout(250); // (the columns slide)
       const rail = await page.locator('.rail-top button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
       assert.deepEqual(kinds(rail), kinds(sidebar));
+      assert.deepEqual(await centre('.rail [aria-label="Expand sidebar"]'), before);
       assert.deepEqual(errors, []);
     } finally {
       await close();
