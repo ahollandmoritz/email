@@ -1089,6 +1089,12 @@ export const en = {
     hiddenIn: { one: '{count} message in {where}', other: '{count} messages in {where}' },
     show: 'Show',
     hide: { one: 'Hide {count} message from {where}', other: 'Hide {count} messages from {where}' },
+    /** The replied arrow on a card, when the user's reply to it is in Sent (not shown here). */
+    showReplies: { one: 'Your reply is in Sent: show it here', other: 'Your {count} replies are in Sent: show them here' },
+    hideReplies: { one: 'Hide your reply', other: 'Hide your {count} replies' },
+    /** In the header: every message the conversation has elsewhere, shown or hidden at once. */
+    showAllHidden: { one: '{count} more', other: '{count} more' },
+    hideAllHidden: 'Hide',
     /** A folder that's gone. */
     anotherFolder: 'another folder',
     /** Folders named in a row: "Archive, Sent and Trash". */

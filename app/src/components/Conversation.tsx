@@ -16,7 +16,7 @@ import {
   conversationFocus,
   takeConversationFocus,
 } from '../state';
-import { ForwardIcon, ImageIcon, PaperclipIcon, ReplyIcon } from './Icons';
+import { ChevronIcon, ForwardIcon, ImageIcon, PaperclipIcon, ReplyIcon, RoleIcon } from './Icons';
 import { WhoStrip } from './WhoStrip';
 import { AlwaysLoad, Recipients, AttachmentChips, Avatar, BodySkeleton, buildSrcdoc, PlainBody, ReaderEmpty } from './Reader';
 import { DRAG } from '../lib/platform';
@@ -50,6 +50,38 @@ type Me = { name: string; email: string } | undefined;
 function senderLabel(m: MessageSummary, me: Me) {
   if (me && m.fromAddr.toLowerCase() === me.email.toLowerCase()) return t('conversationView.me');
   return m.fromName || m.fromAddr;
+}
+
+/** The user's replies to a card that are in Sent, not shown here: how many, and whether the
+ *  tab under the card has shown them. */
+type Replies = { count: number; shown: boolean; toggle: () => void };
+
+/** The user's replies in Sent to a card, not shown here: a tab hanging from the card onto the
+ *  fold under it, over the next card's corner, so it takes no room. It shows them in the fold, under the
+ *  card, and hides them again. Not the reply arrow, which an open card's Reply action uses. */
+function RepliesTab(props: { r: Replies }) {
+  const label = () => (props.r.shown ? t('conversationView.hideReplies', { count: props.r.count }) : t('conversationView.showReplies', { count: props.r.count }));
+  return (
+    <button
+      type="button"
+      class="cm-seam conv-nav"
+      classList={{ on: props.r.shown }}
+      aria-pressed={props.r.shown}
+      aria-label={label()}
+      title={label()}
+      onClick={(e) => {
+        e.stopPropagation();
+        props.r.toggle();
+      }}
+    >
+      <RoleIcon role="sent" size={12} />
+      <Show when={props.r.count > 1}>
+        <span class="cm-replies-n">{props.r.count}</span>
+      </Show>
+      {/* Down to show, up to hide: not only the color says which. */}
+      <ChevronIcon size={10} class="cm-seam-chev" />
+    </button>
+  );
 }
 
 /** Replied / forwarded arrows for a message card. */
@@ -295,17 +327,41 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
     if (!r) rows.set(key, (r = { row, ids, where }));
     return r;
   };
-  /** Cards and rows in date order. */
-  const items = createMemo(() => {
+  const me = createMemo<Me>(() => {
+    const f = folderById(thread.folderId);
+    const a = (accounts() ?? []).find((x) => x.id === f?.accountId);
+    return a ? { name: a.displayName, email: a.email } : undefined;
+  });
+  /** The user's own reply, in Sent (not shown here unless revealed). */
+  const ownSent = (m: MessageSummary) => {
+    const my = me();
+    return kind(m) === 'other' && folderById(m.folderId)?.role === 'sent' && !!my && m.fromAddr.toLowerCase() === my.email.toLowerCase();
+  };
+  /** Cards and rows in date order; and the user's replies in Sent right after a card (in a back-
+   *  and-forth, after nearly every one), by that card: the tab under it shows and hides them,
+   *  rather than a row of their own. */
+  const view = createMemo(() => {
     const out: (MessageSummary | Row)[] = [];
+    const replies = new Map<number, { ids: number[]; shown: boolean }>();
     let hidden: MessageSummary[] = [];
     let shown: MessageSummary[] = [];
+    /** The card just before a run, when there is one (not a row). */
+    const cardBefore = () => {
+      const last = out[out.length - 1];
+      return last && !('row' in last) ? last : null;
+    };
     const endHidden = () => {
-      if (hidden.length) out.push(rowFor('show', hidden));
+      const card = cardBefore();
+      if (hidden.length && card && hidden.every(ownSent)) replies.set(card.id, { ids: hidden.map((m) => m.id), shown: false });
+      else if (hidden.length) out.push(rowFor('show', hidden));
       hidden = [];
     };
     const endShown = () => {
-      if (shown.length) out.push(rowFor('hide', shown), ...shown);
+      const card = cardBefore();
+      if (shown.length && card && shown.every(ownSent)) {
+        replies.set(card.id, { ids: shown.map((m) => m.id), shown: true });
+        out.push(...shown);
+      } else if (shown.length) out.push(rowFor('hide', shown), ...shown);
       shown = [];
     };
     for (const m of state.all) {
@@ -323,8 +379,28 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
     }
     endHidden();
     endShown();
-    return out;
+    return { items: out, replies };
   });
+  const items = () => view().items;
+  /** A card's replies in Sent, for the tab under it. */
+  const repliesOf = (id: number): Replies | undefined => {
+    const r = view().replies.get(id);
+    if (!r) return undefined;
+    // Shown expanded: asked for to be read, and usually one (a row's, often many, come in collapsed).
+    const toggle = () => {
+      if (!r.shown) for (const id of r.ids) setExpanded(id, true);
+      toggleRow({ row: r.shown ? 'hide' : 'show', ids: r.ids, where: '' }, id);
+    };
+    return { count: r.ids.length, shown: r.shown, toggle };
+  };
+  /** The messages not shown by default (elsewhere), for the header's Show/Hide them. */
+  const elsewhere = createMemo(() => state.all.filter((m) => !shownByDefault(m)).map((m) => m.id));
+  const allRevealed = () => elsewhere().every((id) => revealed().has(id));
+  function toggleAll() {
+    const anchor = captureAnchor();
+    setRevealed(allRevealed() ? new Set<number>() : new Set(elsewhere()));
+    restoreAnchor(anchor);
+  }
   /** Extra bottom space that lets a reveal keep the reader's card exactly in place. */
   const [spacer, setSpacer] = createSignal(0);
   const [expanded, setExpanded] = createStore<Record<number, boolean>>({});
@@ -334,18 +410,15 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
   let initialized = false;
   const seen = new Set<number>();
 
-  const me = createMemo<Me>(() => {
-    const f = folderById(thread.folderId);
-    const a = (accounts() ?? []).find((x) => x.id === f?.accountId);
-    return a ? { name: a.displayName, email: a.email } : undefined;
-  });
-
   /**
    * The card the user is looking at (the one crossing the upper third of the viewport,
    * else the topmost visible one) and its offset in the viewport.
    */
-  function captureAnchor(): { id: number; offset: number } | null {
+  function captureAnchor(at?: number): { id: number; offset: number } | null {
     const top = scrollEl.scrollTop;
+    // A card asked for (the tab under it clicked): that one stays where it is, and so the tab.
+    const asked = at != null ? scrollEl.querySelector<HTMLElement>(`.card-slot[data-mid="${at}"]`) : null;
+    if (asked) return { id: at!, offset: asked.offsetTop - top };
     const eye = top + scrollEl.clientHeight / 3;
     const cards = [...scrollEl.querySelectorAll<HTMLElement>('.card-slot')];
     const el =
@@ -419,11 +492,12 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
   }
   void load();
 
-  /** Show or hide a row's messages, there; the card being read stays still, and with the
+  /** Show or hide a row's messages, there; the card being read (or `at`, whose replied arrow was
+   *  clicked) stays still, and with the
    *  keyboard on the row, the focus goes to the row that stands there after (Hide, or Show). */
-  function toggleRow(r: Row) {
+  function toggleRow(r: Row, at?: number) {
     const keep = !!document.activeElement?.closest('.reveal-row');
-    const anchor = captureAnchor();
+    const anchor = captureAnchor(at);
     setRevealed((cur) => {
       const next = new Set(cur);
       for (const id of r.ids) {
@@ -629,7 +703,15 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
         <div class="conv-meta" data-tauri-drag-region={DRAG}>
           <span class="conv-count" data-tauri-drag-region={DRAG}>
             <Show when={state.loaded} fallback={<>&nbsp;</>}>
-              {metaText()}
+              <span class="conv-count-text">{metaText()}</span>
+              {/* What the conversation has elsewhere (Sent, Trash…), all shown or hidden at once;
+                  as wide as its longer label, so nothing after it moves. */}
+              <Show when={elsewhere().length > 0}>
+                <button class="link-btn conv-all" onClick={toggleAll}>
+                  <span classList={{ gone: allRevealed() }}>{t('conversationView.showAllHidden', { count: elsewhere().length })}</span>
+                  <span classList={{ gone: !allRevealed() }}>{t('conversationView.hideAllHidden')}</span>
+                </button>
+              </Show>
             </Show>
           </span>
           <Show when={headerTarget()}>
@@ -684,13 +766,15 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
                 </Show>
               </div>
             ) : (
-              <div class="card-slot" data-mid={it.id}>
+              <div class="card-slot" classList={{ 'has-seam': !!repliesOf(it.id) }} data-mid={it.id}>
                 <Show
                   when={expanded[it.id]}
                   fallback={<CollapsedCard m={it} me={me()} folderTag={folderTag(it)} onToggle={() => toggle(it.id)} />}
                 >
                   <ExpandedCard m={it} me={me()} folderTag={folderTag(it)} actions={cardTarget(it)} onToggle={() => toggle(it.id)} />
                 </Show>
+                {/* After its card, so it's next on the arrow path (conv-nav), where a row would be. */}
+                <Show when={repliesOf(it.id)}>{(r) => <RepliesTab r={r()} />}</Show>
               </div>
             )
           }

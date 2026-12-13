@@ -308,16 +308,19 @@ const SCENES = [
     },
   },
   {
-    // A conversation: a reply of yours in Sent, hidden here, as a row where it falls.
+    // A conversation: a reply of yours in Sent, shown under the message it answers by that
+    // message's tab.
     name: 'conversation',
     async run({ page, shot }) {
       const rows = page.locator('.folder-layer .row');
-      const sent = page.locator('.reveal-row[data-reveal="show"]', { hasText: 'in Sent' });
-      for (let i = 0; i < 10 && !(await sent.count()); i++) {
+      const tab = page.locator('.conv-scroll .cm-seam');
+      for (let i = 0; i < 10 && !(await tab.count()); i++) {
         await rows.nth(i).click();
         await page.waitForSelector('.conv-scroll .card-slot');
         await page.waitForTimeout(300);
       }
+      await tab.first().click();
+      await page.waitForTimeout(300);
       await bodyShown(page);
       await shot(page);
     },
