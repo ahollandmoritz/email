@@ -3415,15 +3415,12 @@ html.macos .sidebar-top {
   /* The lights (x 18→~72) keep the band above to themselves, as the collapsed rail leaves it
      (see "macOS rail" below); the buttons go in the row under it, as the rail's first, so the
      sidebar button is where the rail's is (24px in, the same height) and folding or unfolding
-     leaves it under the pointer. */
+     leaves it under the pointer. The title has room there again, as on Linux. */
   box-sizing: border-box;
   /* the row the rail's first button's height (32px), so the centres line up */
   height: calc(var(--search-bar-h) + 6px + 32px + 6px);
   padding-top: calc(var(--search-bar-h) + 6px);
   padding-bottom: 6px;
-}
-html.macos .sidebar-title {
-  visibility: hidden;
 }
 
 /* ==========================================================================

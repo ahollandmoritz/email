@@ -3157,6 +3157,8 @@ describe('mac title band', () => {
           for (const b of await page.locator('.sidebar-top button').all()) {
             assert.ok((await b.boundingBox()).y >= band.y + band.height, 'no button beside the lights');
           }
+          // The title has room in the row again, as on Linux.
+          assert.equal(await page.locator('.sidebar-top .sidebar-title').evaluate((e) => getComputedStyle(e).visibility), 'visible');
         }
         assert.deepEqual(errors, []);
       } finally {
