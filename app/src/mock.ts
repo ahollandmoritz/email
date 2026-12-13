@@ -725,6 +725,7 @@ export function createMockBackend(): Backend {
   };
 
   const accounts: Account[] = [];
+  let chatListReads = 0;
   const aiCancelled = new Set<number>();
   const mcpAnswers = new Map<number, (allow: boolean) => void>();
   const googleLoad = (): GoogleStatus => {
@@ -1748,6 +1749,8 @@ export function createMockBackend(): Backend {
       __stopBusySync: () => void;
       __newInboxMail: () => string;
       __chatArrival: (subject: string, text: string) => number | null;
+      __chatListReads: () => number;
+      __countsChecked: () => void;
       __bodiesRead: () => number[];
       __bodyDelay: (ms: number) => void;
       __replyDelay: (ms: number) => void;
@@ -1841,6 +1844,10 @@ export function createMockBackend(): Backend {
     };
     // New mail in the first account's Inbox; the newest one's subject.
     w.__chatArrival = (subject, text) => chatArrival?.(subject, text) ?? null;
+    w.__chatListReads = () => chatListReads;
+    // A sync pass that found nothing new: "folders changed" for each account, as it says for its
+    // counts every time.
+    w.__countsChecked = () => accounts.forEach((a) => emit('folders-changed', { accountId: a.id }));
     w.__bodiesRead = () => [...bodiesRead];
     w.__bodyDelay = (ms) => (bodyDelay = ms);
     w.__replyDelay = (ms) => (replyDelay = ms);
@@ -2823,6 +2830,7 @@ export function createMockBackend(): Backend {
       };
     },
     async list_chats({ accountId, extra, offset, limit }) {
+      chatListReads++;
       await latency();
       const tids = new Set<number>(extra);
       for (const id of chatMarks) {

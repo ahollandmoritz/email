@@ -3,9 +3,9 @@
 // so every device has it; where the server keeps no keywords, it's remembered on this computer.
 // Being one doesn't take a conversation out of its folders: Chats only finds them.
 
-import { createEffect, createRoot, createSignal, on } from 'solid-js';
+import { createEffect, createMemo, createRoot, createSignal, on } from 'solid-js';
 import { api, events, type ThreadSummary } from '../api';
-import { accounts, folderById } from '../state';
+import { accounts, folderById, foldersByAccount } from '../state';
 import { localSetting } from './settings';
 
 /** The conversations shown as a chat on this computer only, by thread id (the newest 500):
@@ -38,19 +38,43 @@ export const unreadChats = (accountId: number | null = null) =>
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 let started = false;
+// One at a time: a reload asked for while one runs waits for it, then runs once.
+let loading = false;
+let again = false;
+const load = () => {
+  if (loading) {
+    again = true;
+    return;
+  }
+  loading = true;
+  api
+    .listChats(null, chatThreads(), 0, CHATS_MAX)
+    .then((r) => setChats(r.threads), () => {})
+    .finally(() => {
+      loading = false;
+      if (again) {
+        again = false;
+        load();
+      }
+    });
+};
 const reload = () => {
   clearTimeout(timer);
-  timer = setTimeout(() => {
-    api.listChats(null, chatThreads(), 0, CHATS_MAX).then((r) => setChats(r.threads), () => {});
-  }, 150);
+  timer = setTimeout(load, 150);
 };
 /** Kept up to date from now on: as mail comes, goes or is read, and chats are marked. */
 export function watchChats(): void {
   if (started) return;
   started = true;
   createRoot(() => {
-    createEffect(on([chatThreads, () => accounts()?.length], reload));
+    // Folders matter when one is added, removed or renamed, not at each "folders changed": sync
+    // reports that on every pass, for its counts, and a reload each time keeps the list busy.
+    const folders = createMemo(() =>
+      Object.values(foldersByAccount)
+        .flatMap((list) => list.map((f) => `${f.id}:${f.role}:${f.path.join('/')}`))
+        .join(','),
+    );
+    createEffect(on([chatThreads, () => accounts()?.length, folders], reload));
   });
   void events.onMessagesChanged(reload);
-  void events.onFoldersChanged(reload);
 }

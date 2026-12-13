@@ -8596,6 +8596,15 @@ describe('a conversation as a chat', () => {
       // A reply coming in: the button counts the chat (from Mail too), and the Inbox still has it.
       await page.locator('.sidebar-top-btns button[aria-label="Mail"]').click();
       await page.locator('.folder-layer .row', { hasText: 'Saturday' }).first().waitFor();
+      // A sync pass that finds nothing new doesn't read the list again: it says "folders
+      // changed" each time, and with many folders that kept the list being read.
+      const reads = await page.evaluate(() => window.__chatListReads());
+      for (let i = 0; i < 5; i++) {
+        await page.evaluate(() => window.__countsChecked());
+        await page.waitForTimeout(100);
+      }
+      await page.waitForTimeout(400);
+      assert.equal(await page.evaluate(() => window.__chatListReads()), reads);
       await page.evaluate(() => window.__chatArrival('Saturday', 'Running late, ten minutes'));
       await button.locator('.rail-badge', { hasText: '1' }).waitFor();
       assert.match(await button.getAttribute('aria-label'), /^Chats, 1 with unread messages$/);
