@@ -1397,11 +1397,15 @@ export function createMockBackend(): Backend {
   ): ThreadSummary {
     const first = threadMembers(tid)[0];
     const all = selectMembers(tid, folderId, scope, includeTrash);
+    // Each person once, by address (as the core: one address can come with several names).
     const participants: string[] = [];
+    const seenAddrs = new Set<string>();
     for (let i = all.length - 1; i >= 0 && participants.length < 4; i--) {
       const m = all[i]!;
       const n = m.fromName || m.fromAddr;
-      if (!participants.includes(n)) participants.push(n);
+      const first = !seenAddrs.has(m.fromAddr.toLowerCase());
+      seenAddrs.add(m.fromAddr.toLowerCase());
+      if (first && !participants.includes(n)) participants.push(n);
     }
     return {
       id: tid,

@@ -1146,10 +1146,13 @@ fn thread_summary(
         .collect::<rusqlite::Result<_>>()?;
     let Some(first) = rows.first() else { return Ok(None) };
     let latest = rows.last().unwrap();
+    // Each person once, by address: the name they last wrote under (one address can come with
+    // several, "Jane Doe" and "Jane M. Doe").
     let mut participants: Vec<String> = Vec::new();
+    let mut seen_addrs = std::collections::HashSet::new();
     for r in rows.iter().rev() {
         let who = if r.2.is_empty() { r.3.clone() } else { r.2.clone() };
-        if !who.is_empty() && !participants.contains(&who) {
+        if !who.is_empty() && seen_addrs.insert(r.3.to_lowercase()) && !participants.contains(&who) {
             participants.push(who);
         }
     }
@@ -6549,6 +6552,39 @@ mod tests {
         // a reaction too).
         assert_eq!((v[2].reaction.as_deref(), v[2].replies_to), (None, Some(first)), "an ordinary reply");
         assert_eq!((v[0].reaction.as_deref(), v[0].replies_to), (None, None));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_conversations_people_are_told_apart_by_address_not_name() {
+        let dir = std::env::temp_dir().join(format!("mail-core-people-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "h", 993).unwrap();
+        store
+            .sync_folder_list(acct.id, &[ListedFolder { raw_name: "INBOX".into(), path: vec!["INBOX".into()], role: Some(FolderRole::Inbox), selectable: true }])
+            .unwrap();
+        let inbox = store.folders(acct.id).unwrap()[0].id;
+        let mk = |uid: u32, mid: &str, irt: Option<&str>, name: &str, addr: &str| HeaderRecord {
+            gm_msgid: None,
+            gm_labels: None,
+            message_id: Some(mid.into()),
+            in_reply_to: irt.map(Into::into),
+            refs: irt.map(Into::into),
+            from_name: name.into(),
+            from_addr: addr.into(),
+            ..rec(uid, 0, &[])
+        };
+        store
+            .upsert_headers(acct.id, inbox, &[
+                mk(1, "a@example.com", None, "Jane Doe", "jane@example.org"),
+                mk(2, "b@example.com", Some("<a@example.com>"), "Jim Doe", "jim@example.org"),
+                mk(3, "c@example.com", Some("<b@example.com>"), "Jane M. Doe", "Jane@example.org"),
+            ], &HashMap::new())
+            .unwrap();
+        let t = &store.list_threads(inbox, ThreadScope::default(), 0, 10).unwrap().threads[0];
+        assert_eq!(t.message_count, 3);
+        assert_eq!(t.participants, vec!["Jane M. Doe", "Jim Doe"], "Jane once, by the name she last wrote under");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
