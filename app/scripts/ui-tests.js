@@ -9527,6 +9527,39 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('a reply from the chat: sent, its time on the bubble and no toast; refused, why and Edit on the bubble, which puts it back in the box', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat', init: () => localStorage.setItem('send.undoSeconds', '5') });
+    try {
+      await openChat(page, 'Saturday');
+      const box = page.locator('.chat-box textarea');
+      await box.click();
+      await page.keyboard.type('On my way');
+      await box.press('Enter');
+      const meta = page.locator('.chat-row').last().locator('.chat-meta');
+      await meta.getByRole('button', { name: 'Undo' }).waitFor();
+      // Sent: "Sending…" becomes its time, and no "Message sent" over the box.
+      await meta.locator('time').waitFor({ timeout: 10000 });
+      await page.waitForTimeout(300);
+      assert.equal(await page.locator('.toast', { hasText: 'Message sent' }).count(), 0);
+      // Refused by the server: why, on the bubble, with Edit; no toast over the box.
+      await page.evaluate(() => window.__failSends('535 Authentication failed'));
+      await box.click();
+      await page.keyboard.type('Running late');
+      await box.press('Enter');
+      const failed = page.locator('.chat-row').last().locator('.chat-meta', { hasText: "Couldn't send" });
+      await failed.waitFor({ timeout: 10000 });
+      assert.match(await failed.innerText(), /^Couldn't send: 535 Authentication failed\s*·\s*Edit$/);
+      assert.equal(await page.locator('.toast', { hasText: "Couldn't send" }).count(), 0);
+      // Edit: taken back, its text in the box again.
+      await failed.getByRole('button', { name: 'Edit' }).click();
+      await page.locator('.chat-row', { hasText: 'Running late' }).waitFor({ state: 'detached' });
+      assert.equal(await box.inputValue(), 'Running late');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a reply still waiting to go when the chat is closed: Undo in a toast, the text back in a compose window', async () => {
     const { page, errors, context, close } = await open({ threaded: true, query: '&chat' });
     try {

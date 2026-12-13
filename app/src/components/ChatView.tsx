@@ -3,7 +3,7 @@ import { createStore } from 'solid-js/store';
 import { api, errorMessage, type Attachment, type FileInfo, type FolderRole, type MessageDetail, type MessageSummary } from '../api';
 import { createMessageBody } from '../lib/body';
 import { PICTURE, commonTail, mayBeReaction, newText, pictureLine, reactionEmoji, withoutSignOff, withoutTail } from '../lib/chat';
-import { GMAIL_LIMIT, QUOTE_STYLE, reopen, sendingToast, sendReplyNow } from '../lib/compose';
+import { chatSends, GMAIL_LIMIT, QUOTE_STYLE, reopen, sendingToast, sendReplyNow } from '../lib/compose';
 import { onFileDropOn, pickFiles } from '../lib/windows';
 import { pastedPictures, scalePicture } from '../lib/pictures';
 import { dayLabel, fmtSize, longDate, timeOfDay } from '../lib/format';
@@ -440,6 +440,22 @@ export function ChatView(props: {
   onCleanup(() => {
     for (const u of undoable()) sendingToast(u.qid, u.sendAt, u.away);
   });
+  // ---- how a send ends, on its bubble while the chat is open: "Sending…" becomes its time, so no
+  // "Sent" toast; refused, "Couldn't send" and why, with Edit (its text back in the box), in place
+  // of the toast over the box. Closed, the chat lets go of them, and the toasts say it.
+  const claimed = new Set<number>();
+  /** Stand-ins' copies in Sent (see the effect that finds them), for a failure after it's gone. */
+  const realOf = new Map<number, number>();
+  type Failed = { on: number; message: string; edit: () => void };
+  const [failed, setFailed] = createSignal<Failed[]>([]);
+  function claim(qid: number, onFailed: ((message: string | null) => void) | null) {
+    claimed.add(qid);
+    chatSends.set(qid, onFailed);
+  }
+  onCleanup(() => {
+    for (const qid of claimed) chatSends.delete(qid);
+  });
+  const failedOn = (id: number) => failed().find((f) => f.on === id || realOf.get(f.on) === id);
   // Its copy in Sent: the user's newest not there when it was sent. Hidden (its body read) until
   // its text is in; then it's shown, where its stand-in was, without sliding in again.
   createEffect(
@@ -456,6 +472,7 @@ export function ChatView(props: {
           if (!real) return p;
           taken.add(real.id);
           replaced.add(real.id);
+          realOf.set(p.m.id, real.id);
           changed = true;
           return { ...p, real: real.id };
         });
@@ -748,6 +765,7 @@ export function ChatView(props: {
       const quote = quoteOf(ownText(shown().get(m.id)?.text ?? ''));
       const q = await sendReplyNow(m.id, people() > 1, quote ? `<blockquote style="${QUOTE_STYLE}">${quote}</blockquote>` : '', [], null, emoji);
       props.onSent();
+      claim(q.id, null);
       offerUndo({ qid: q.id, sendAt: q.sendAt, on: m.id, real: null, react: true, undone: () => props.onSent(), away: () => {} });
     } catch (e) {
       showToast({ kind: 'error', text: errorMessage(e) });
@@ -827,19 +845,23 @@ export function ChatView(props: {
       props.onSent();
       // Its copy should be in long before this: if not, it shows as it comes, as any message.
       setTimeout(() => dropPending(stand), 15000);
-      offerUndo({
-        qid: q.id,
-        sendAt: q.sendAt,
-        on: stand,
-        real: null,
-        react: false,
-        undone: () => {
-          putBack();
-          props.onSent();
-          box?.focus();
-        },
-        away: reopen,
+      const takeBack = () => {
+        putBack();
+        props.onSent();
+        box?.focus();
+      };
+      claim(q.id, (message) => {
+        const f: Failed = {
+          on: stand,
+          message: message ?? t('composer.unknownError'),
+          edit: () => {
+            setFailed(failed().filter((x) => x !== f));
+            void api.cancelSend(q.id).then(takeBack, (e) => showToast({ kind: 'error', text: errorMessage(e) }));
+          },
+        };
+        setFailed([...failed(), f]);
       });
+      offerUndo({ qid: q.id, sendAt: q.sendAt, on: stand, real: null, react: false, undone: takeBack, away: reopen });
     } catch (e) {
       putBack();
       showToast({ kind: 'error', text: errorMessage(e) });
@@ -915,6 +937,7 @@ export function ChatView(props: {
                         onReact={canReact(m) ? (bubble) => openReact(m, bubble) : undefined}
                         onText={(full) => setTexts(m.id, full)}
                         undo={((u) => (u ? () => undo(u) : undefined))(replyUndo(m.id))}
+                        failed={failedOn(m.id)}
                         undoReact={((u) => (u ? () => undo(u) : undefined))(reactUndo(m.id))}
                       />
                     )}
@@ -1147,6 +1170,8 @@ function Bubble(props: {
   onText: (full: string) => void;
   /** It's being sent and can still be taken back: Undo beside "Sending…". */
   undo?: () => void;
+  /** Its server refused it: why, and Edit, which takes it back into the box. */
+  failed?: { message: string; edit: () => void };
   /** The user's reaction to it is being sent: Undo beside its reactions. */
   undoReact?: () => void;
 }) {
@@ -1319,10 +1344,23 @@ function Bubble(props: {
             <AttachmentChips messageId={id} list={attachments()} />
           </div>
         </Show>
-        <Show when={props.last || props.m.sending || props.m.sendFailed || props.undo}>
+        <Show when={props.last || props.m.sending || props.m.sendFailed || props.undo || props.failed}>
           <div class="chat-meta">
-            <SendState m={props.m} class="chat-time" fallback={<time class="chat-time" dateTime={new Date(props.m.date * 1000).toISOString()}>{timeOfDay(props.m.date)}</time>} />
-            <Show when={props.undo}>
+            <Show
+              when={props.failed}
+              fallback={<SendState m={props.m} class="chat-time" fallback={<time class="chat-time" dateTime={new Date(props.m.date * 1000).toISOString()}>{timeOfDay(props.m.date)}</time>} />}
+            >
+              {(f) => (
+                <>
+                  <span class="send-state chat-time failed">{t('composer.sendFailed', { message: f().message })}</span>
+                  <span class="dot-sep">·</span>
+                  <button type="button" class="chat-undo" onClick={() => f().edit()}>
+                    {t('composer.edit')}
+                  </button>
+                </>
+              )}
+            </Show>
+            <Show when={!props.failed && props.undo}>
               {(run) => (
                 <>
                   <span class="dot-sep">·</span>

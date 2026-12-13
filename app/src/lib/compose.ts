@@ -469,12 +469,23 @@ if (isComposeWindow) {
   });
 }
 
+/** Sends whose outcome the open chat shows on their bubble, by queue id: no "Sent" toast (the
+ *  bubble's "Sending…" becomes its time), and on a failure the handler, when there is one, in
+ *  place of the "Couldn't send" toast. The chat lets go of them when it closes. */
+export const chatSends = new Map<number, ((message: string | null) => void) | null>();
+
 // The main window only: Settings' window has these events too, and would show each toast again.
 if (!isComposeWindow && !isSettingsWindow) {
   // A compose window sent a message (and closed): the undo window plays out here.
   onBroadcast('compose-sent', ({ id, sendAt }) => sendingToast(id, sendAt, reopen));
-  void events.onMessageSent(() => showToast({ kind: 'ok', text: t('composer.sent'), ms: 2500 }));
-  void events.onSendFailed(({ id, message }) =>
+  void events.onMessageSent(({ id }) => {
+    if (chatSends.delete(id)) return;
+    showToast({ kind: 'ok', text: t('composer.sent'), ms: 2500 });
+  });
+  void events.onSendFailed(({ id, message }) => {
+    const shown = chatSends.get(id);
+    chatSends.delete(id);
+    if (shown) return shown(message);
     showToast({
       kind: 'error',
       text: t('composer.sendFailed', { message: message ?? t('composer.unknownError') }),
@@ -482,8 +493,8 @@ if (!isComposeWindow && !isSettingsWindow) {
         label: t('composer.edit'),
         run: () => void api.cancelSend(id).then(reopen, (e) => showToast({ kind: 'error', text: errorMessage(e) })),
       },
-    }),
-  );
+    });
+  });
 }
 
 // ------------------------------------------------------------- compose window: the draft

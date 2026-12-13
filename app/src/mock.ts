@@ -64,6 +64,8 @@ function storeMockDrafts(d: Record<number, SendRequest>) {
 
 /** Mock send queue: id -> pending timer and the draft to hand back on undo. */
 let sendSeq = 0;
+/** The server refusing sends (`__failSends`): its message, or null while sends go. */
+let failSends: string | null = null;
 const outgoing = new Map<number, { draft: unknown; timer: ReturnType<typeof setTimeout>; copy?: () => void }>();
 
 // ---------------------------------------------------------------- utilities
@@ -1759,6 +1761,7 @@ export function createMockBackend(): Backend {
       __pendingActions: (list: { accountId: number; commands: number }[]) => void;
       __failedSend: (message: string) => string;
       __sendFailed: (message: string) => void;
+      __failSends: (message: string | null) => void;
     };
     // A message the first account's server refused to send, as the core leaves it: its copy in
     // Sent marked not sent, and the send-failed event. Returns its subject.
@@ -1814,6 +1817,10 @@ export function createMockBackend(): Backend {
     };
     // Just the event, as every window gets it.
     w.__sendFailed = (message) => emit('send-failed', { accountId: accounts[0]?.id ?? 0, id: 0, message });
+    // Sends from now on refused by the server with `message` (null: they go again).
+    w.__failSends = (message) => {
+      failSends = message;
+    };
     // Changes waiting to be sent, as the core would count them (the demo sends at once).
     w.__pendingActions = (list) => {
       pendingActions = list;
@@ -3708,6 +3715,17 @@ export function createMockBackend(): Backend {
         draft: request.draft,
         copy: removeCopy,
         timer: setTimeout(() => {
+          // Refused (`__failSends`): as the core leaves it, its copy marked not sent and still
+          // queued, so Edit (cancel_send) takes it back.
+          if (failSends != null) {
+            if (copy && sent) {
+              copy.sending = false;
+              copy.sendFailed = true;
+              emit('messages-changed', { folderIds: [sent.id] });
+            }
+            emit('send-failed', { accountId: request.accountId, id, message: failSends });
+            return;
+          }
           outgoing.delete(id);
           if (copy && sent) {
             copy.sending = false;
