@@ -913,20 +913,20 @@ export function Sidebar(props: { flyout?: boolean }) {
   return (
     <nav class="sidebar" classList={{ flyout: !!props.flyout }} aria-label={title()}>
       <div class="sidebar-top" data-tauri-drag-region={DRAG}>
+        {/* First, where the rail has it (left of the title, at the rail button's place), so
+            folding and unfolding leave it under the pointer, and the buttons keep their order. */}
+        <button
+          class="icon-btn sidebar-toggle"
+          onClick={() => toggleSidebar()}
+          title={`${props.flyout ? t('sidebar.keepOpen') : t('sidebar.collapse')} (${hint('rail')})`}
+          aria-label={props.flyout ? t('sidebar.keepOpen') : t('sidebar.collapse')}
+        >
+          <SidebarIcon size={17} fold={!props.flyout} />
+        </button>
         <span class="sidebar-title" data-tauri-drag-region={DRAG}>
           {title()}
         </span>
         <span class="sidebar-top-btns">
-          {/* First, as on the rail (top to bottom there, left to right here): folding the sidebar
-              doesn't reorder the buttons. */}
-          <button
-            class="icon-btn"
-            onClick={() => toggleSidebar()}
-            title={`${props.flyout ? t('sidebar.keepOpen') : t('sidebar.collapse')} (${hint('rail')})`}
-            aria-label={props.flyout ? t('sidebar.keepOpen') : t('sidebar.collapse')}
-          >
-            <SidebarIcon />
-          </button>
           <button
             class="icon-btn"
             classList={{ on: mainView() === 'mail' }}
