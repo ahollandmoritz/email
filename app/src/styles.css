@@ -2171,6 +2171,30 @@ body.resizing iframe {
 .chat-meta .send-state {
   font-size: 11px;
 }
+/* Undo while a reply or a reaction waits to go: in place of the toast, which would cover the box. */
+.chat-undo {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.chat-undo:hover {
+  text-decoration: underline;
+}
+.chat-meta .dot-sep {
+  margin: 0 4px;
+}
+.chat-react-undo {
+  padding: 1px 8px;
+  border-radius: 11px;
+  background: var(--bg-elev);
+  box-shadow: 0 0 0 1px var(--sep);
+  font-size: 12px;
+  line-height: 20px;
+}
 .chat-box {
   flex: none;
   display: flex;
@@ -2325,11 +2349,21 @@ body.resizing iframe {
 }
 /* Its reactions: over a bubble's bottom outer corner, past its side (the chevron's room), taking
    no room, so one coming in moves nothing. An emoji each (how many, when more than one). */
-.chat-reacts {
+/* Its reactions, and Undo for the user's while it's being sent. */
+.chat-reacts-at {
   position: absolute;
   z-index: 2;
   bottom: -10px;
   right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.chat-row.mine .chat-reacts-at {
+  right: auto;
+  left: 12px;
+}
+.chat-reacts {
   display: flex;
   gap: 3px;
   padding: 0;
@@ -2337,10 +2371,6 @@ body.resizing iframe {
   background: none;
   font: inherit;
   cursor: pointer;
-}
-.chat-row.mine .chat-reacts {
-  right: auto;
-  left: 12px;
 }
 .chat-reacts:hover .chat-react {
   /* The hover tint is see-through: over the chip's own color, so the bubble's edge doesn't show. */

@@ -3,7 +3,7 @@ import { createStore } from 'solid-js/store';
 import { api, errorMessage, type Attachment, type FileInfo, type FolderRole, type MessageDetail, type MessageSummary } from '../api';
 import { createMessageBody } from '../lib/body';
 import { PICTURE, commonTail, mayBeReaction, newText, pictureLine, reactionEmoji, withoutSignOff, withoutTail } from '../lib/chat';
-import { GMAIL_LIMIT, QUOTE_STYLE, sendingToast, sendReplyNow } from '../lib/compose';
+import { GMAIL_LIMIT, QUOTE_STYLE, reopen, sendingToast, sendReplyNow } from '../lib/compose';
 import { onFileDropOn, pickFiles } from '../lib/windows';
 import { pastedPictures, scalePicture } from '../lib/pictures';
 import { dayLabel, fmtSize, longDate, timeOfDay } from '../lib/format';
@@ -413,6 +413,33 @@ export function ChatView(props: {
     return id;
   }
   const dropPending = (id: number) => setPending(pending().filter((p) => p.m.id !== id));
+  // ---- sends that can still be taken back: Undo on the bubble (beside a reply's "Sending…", or
+  // by the reaction on the bubble reacted to), not in a toast over the box. `on`: the bubble (a
+  // reply's stand-in, until its copy in Sent, `real`, takes its place); `away`: what Undo does
+  // once the chat is closed, where a toast offers it for the time left.
+  type Undoable = { qid: number; sendAt: number; on: number; real: number | null; react: boolean; undone: () => void; away: (draft: unknown) => void };
+  const [undoable, setUndoable] = createSignal<Undoable[]>([]);
+  const forget = (qid: number) => setUndoable(undoable().filter((u) => u.qid !== qid));
+  function offerUndo(u: Undoable) {
+    // As the toast: none for a send with (next to) no wait.
+    if (u.sendAt - Date.now() < 1000) return;
+    // (Its copy may be in already.)
+    setUndoable([...undoable(), { ...u, real: u.real ?? pending().find((p) => p.m.id === u.on)?.real ?? null }]);
+    setTimeout(() => forget(u.qid), u.sendAt - Date.now());
+  }
+  function undo(u: Undoable) {
+    forget(u.qid);
+    void api.cancelSend(u.qid).then(u.undone, (e) => showToast({ kind: 'error', text: errorMessage(e) }));
+  }
+  /** A reply whose copy turned out to be a reaction (only an emoji): the bubble it's shown on. */
+  const reactsOn = (u: Undoable) => (u.real != null ? (reactions().get(u.real)?.on ?? null) : null);
+  /** Undo for a reply's bubble `id` (its stand-in or its copy). */
+  const replyUndo = (id: number) => undoable().find((u) => !u.react && reactsOn(u) == null && (u.on === id || u.real === id));
+  /** Undo beside the reactions on bubble `id`: one sent from its menu, or a reply of only an emoji. */
+  const reactUndo = (id: number) => undoable().find((u) => (u.react ? u.on === id : reactsOn(u) === id));
+  onCleanup(() => {
+    for (const u of undoable()) sendingToast(u.qid, u.sendAt, u.away);
+  });
   // Its copy in Sent: the user's newest not there when it was sent. Hidden (its body read) until
   // its text is in; then it's shown, where its stand-in was, without sliding in again.
   createEffect(
@@ -432,7 +459,10 @@ export function ChatView(props: {
           changed = true;
           return { ...p, real: real.id };
         });
-        if (changed) setPending(next);
+        if (changed) {
+          setPending(next);
+          setUndoable(untrack(undoable).map((u) => (u.real == null ? { ...u, real: next.find((p) => p.m.id === u.on)?.real ?? null } : u)));
+        }
       },
     ),
   );
@@ -718,7 +748,7 @@ export function ChatView(props: {
       const quote = quoteOf(ownText(shown().get(m.id)?.text ?? ''));
       const q = await sendReplyNow(m.id, people() > 1, quote ? `<blockquote style="${QUOTE_STYLE}">${quote}</blockquote>` : '', [], null, emoji);
       props.onSent();
-      sendingToast(q.id, q.sendAt, () => props.onSent());
+      offerUndo({ qid: q.id, sendAt: q.sendAt, on: m.id, real: null, react: true, undone: () => props.onSent(), away: () => {} });
     } catch (e) {
       showToast({ kind: 'error', text: errorMessage(e) });
     }
@@ -797,10 +827,18 @@ export function ChatView(props: {
       props.onSent();
       // Its copy should be in long before this: if not, it shows as it comes, as any message.
       setTimeout(() => dropPending(stand), 15000);
-      sendingToast(q.id, q.sendAt, () => {
-        putBack();
-        props.onSent();
-        box?.focus();
+      offerUndo({
+        qid: q.id,
+        sendAt: q.sendAt,
+        on: stand,
+        real: null,
+        react: false,
+        undone: () => {
+          putBack();
+          props.onSent();
+          box?.focus();
+        },
+        away: reopen,
       });
     } catch (e) {
       putBack();
@@ -876,6 +914,8 @@ export function ChatView(props: {
                         isMine={mine}
                         onReact={canReact(m) ? (bubble) => openReact(m, bubble) : undefined}
                         onText={(full) => setTexts(m.id, full)}
+                        undo={((u) => (u ? () => undo(u) : undefined))(replyUndo(m.id))}
+                        undoReact={((u) => (u ? () => undo(u) : undefined))(reactUndo(m.id))}
                       />
                     )}
                   </For>
@@ -1105,6 +1145,10 @@ function Bubble(props: {
   /** React on its menu, where reactions belong: the row of emoji goes over `bubble`. */
   onReact?: (bubble: HTMLElement) => void;
   onText: (full: string) => void;
+  /** It's being sent and can still be taken back: Undo beside "Sending…". */
+  undo?: () => void;
+  /** The user's reaction to it is being sent: Undo beside its reactions. */
+  undoReact?: () => void;
 }) {
   const id = props.m.id;
   const body = props.pending ? null : createMessageBody(id);
@@ -1233,30 +1277,41 @@ function Bubble(props: {
           {/* Its reactions: over its bottom outer corner, past its side, taking no room (one
               coming in moves nothing); an emoji each, how many when more than one, whose on
               hover, the user's own outlined. Clicked, they're shown as messages too. */}
-          <Show when={reactionGroups().length > 0}>
-            <button
-              type="button"
-              class="chat-reacts"
-              classList={{ on: props.revealed }}
-              aria-pressed={props.revealed}
-              aria-label={[...reactionGroups().map((g) => t('chat.reactedBy', { names: g.names.join(', '), emoji: g.emoji })), props.revealed ? t('chat.hideReactions') : t('chat.showReactions')].join('. ')}
-              onClick={(e) => props.onReactions(e.currentTarget)}
-            >
-              <For each={reactionGroups()}>
-                {(g) => (
-                  <span
-                    class="chat-react"
-                    classList={{ own: g.own }}
-                    title={`${t('chat.reactedBy', { names: g.names.join(', '), emoji: g.emoji })}\n${props.revealed ? t('chat.hideReactions') : t('chat.showReactions')}`}
-                  >
-                    {g.emoji}
-                    <Show when={g.names.length > 1}>
-                      <span class="chat-react-n">{g.names.length}</span>
-                    </Show>
-                  </span>
+          <Show when={reactionGroups().length > 0 || props.undoReact}>
+            <div class="chat-reacts-at">
+            <Show when={reactionGroups().length > 0}>
+              <button
+                type="button"
+                class="chat-reacts"
+                classList={{ on: props.revealed }}
+                aria-pressed={props.revealed}
+                aria-label={[...reactionGroups().map((g) => t('chat.reactedBy', { names: g.names.join(', '), emoji: g.emoji })), props.revealed ? t('chat.hideReactions') : t('chat.showReactions')].join('. ')}
+                onClick={(e) => props.onReactions(e.currentTarget)}
+              >
+                <For each={reactionGroups()}>
+                  {(g) => (
+                    <span
+                      class="chat-react"
+                      classList={{ own: g.own }}
+                      title={`${t('chat.reactedBy', { names: g.names.join(', '), emoji: g.emoji })}\n${props.revealed ? t('chat.hideReactions') : t('chat.showReactions')}`}
+                    >
+                      {g.emoji}
+                      <Show when={g.names.length > 1}>
+                        <span class="chat-react-n">{g.names.length}</span>
+                      </Show>
+                    </span>
+                  )}
+                </For>
+              </button>
+            </Show>
+              <Show when={props.undoReact}>
+                {(run) => (
+                  <button type="button" class="chat-undo chat-react-undo" onClick={() => run()()}>
+                    {t('common.undo')}
+                  </button>
                 )}
-              </For>
-            </button>
+              </Show>
+            </div>
           </Show>
         </div>
         <Show when={attachments().length > 0}>
@@ -1264,9 +1319,19 @@ function Bubble(props: {
             <AttachmentChips messageId={id} list={attachments()} />
           </div>
         </Show>
-        <Show when={props.last || props.m.sending || props.m.sendFailed}>
+        <Show when={props.last || props.m.sending || props.m.sendFailed || props.undo}>
           <div class="chat-meta">
             <SendState m={props.m} class="chat-time" fallback={<time class="chat-time" dateTime={new Date(props.m.date * 1000).toISOString()}>{timeOfDay(props.m.date)}</time>} />
+            <Show when={props.undo}>
+              {(run) => (
+                <>
+                  <span class="dot-sep">·</span>
+                  <button type="button" class="chat-undo" onClick={() => run()()}>
+                    {t('common.undo')}
+                  </button>
+                </>
+              )}
+            </Show>
           </div>
         </Show>
       </div>

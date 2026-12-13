@@ -8824,7 +8824,7 @@ describe('a conversation as a chat', () => {
       assert.equal((await chips('by the fountain').innerText()).trim(), '👍');
       assert.equal(await chips('by the fountain').locator('.chat-react.own').count(), 1);
       // Over the bubble's corner, taking no room.
-      assert.equal(await chips('Get two').evaluate((e) => getComputedStyle(e).position), 'absolute');
+      assert.equal(await chips('Get two').evaluate((e) => getComputedStyle(e.closest('.chat-reacts-at')).position), 'absolute');
       // The box still answers Jane's last message, not a reaction.
       assert.equal(await page.locator('.chat-box textarea').getAttribute('placeholder'), 'Reply to Jane…');
       // Clicked: the reaction as a message too, where it came; the chips where they were.
@@ -8884,7 +8884,8 @@ describe('a conversation as a chat', () => {
           return all[all.length - 1];
         });
       await box.press('Enter');
-      await page.locator('.toast', { hasText: 'Sending…' }).waitFor();
+      // A reaction once its copy is in: its Undo beside the reactions on the bubble it answers.
+      await page.locator(`.chat-row[data-mid="${read}"] .chat-react-undo`).waitFor();
       // The 👍 answers what was read when it was written, not what came in meanwhile.
       assert.equal((await lastSent()).replyingTo, read);
       // The box empty again: the next reply answers the newest.
@@ -9005,7 +9006,7 @@ describe('a conversation as a chat', () => {
       await box.click();
       await page.keyboard.type('Got it, see you there');
       await box.press('Enter');
-      await page.locator('.toast', { hasText: 'Sending…' }).waitFor();
+      await page.locator('.chat .chat-undo').first().waitFor();
       // As it goes out: the text, then the quote.
       const html = await page.evaluate(() => {
         const all = Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft.html + x.draft.quoteHtml);
@@ -9052,7 +9053,7 @@ describe('a conversation as a chat', () => {
       assert.equal(await box.getAttribute('placeholder'), 'Reply to Jim…');
       await page.keyboard.type('Yes, two packets');
       await box.press('Enter');
-      await page.locator('.toast', { hasText: 'Sending…' }).waitFor();
+      await page.locator('.chat .chat-undo').first().waitFor();
       // It answers that message (not the newest, Jim's P.S.), what it showed quoted over the
       // answer and nothing under it: any mail program shows what it's for.
       const draft = await page.evaluate(() => {
@@ -9070,7 +9071,7 @@ describe('a conversation as a chat', () => {
       assert.match(await mineNow.locator('.chat-quote').innerText(), /Could you bring the tomato seeds\?/);
       assert.equal(await mineNow.locator('.chat-text').last().innerText(), 'Yes, two packets');
       // Undo: the text and the bubble answered come back.
-      await page.locator('.toast', { hasText: 'Sending…' }).getByRole('button', { name: 'Undo' }).click();
+      await mineNow.locator('.chat-meta').getByRole('button', { name: 'Undo' }).click();
       await answer.waitFor();
       assert.equal(await box.inputValue(), 'Yes, two packets');
       // ×: the box answers the newest again.
@@ -9217,7 +9218,8 @@ describe('a conversation as a chat', () => {
       await page.locator('.ctx-menu .vm-item', { hasText: 'Reply' }).click();
       await page.keyboard.type('Sure');
       await box.press('Enter');
-      await page.locator('.toast', { hasText: 'Sending…' }).waitFor();
+      const undo = page.locator('.chat-row').last().locator('.chat-meta').getByRole('button', { name: 'Undo' });
+      await undo.waitFor();
       const html = await page.evaluate(() => {
         const all = Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft.html);
         return all[all.length - 1];
@@ -9267,7 +9269,7 @@ describe('a conversation as a chat', () => {
       const size = page.viewportSize();
       assert.ok(box.y >= 0 && box.y + box.height <= size.height && box.x >= 0 && box.x + box.width <= size.width, JSON.stringify(box));
       await pop.getByRole('button', { name: '👍' }).click();
-      await page.locator('.toast', { hasText: 'Sending…' }).waitFor();
+      await page.locator('.chat .chat-undo').first().waitFor();
       assert.equal(await pop.count(), 0, 'closed once picked');
       // What went out: a reply to that message, a reaction with 👍, quoting the bubble.
       const sent = await page.evaluate(() => {
@@ -9285,9 +9287,11 @@ describe('a conversation as a chat', () => {
       await chip.waitFor();
       assert.match(await chip.getAttribute('title'), /^You reacted with 👍\n/);
       assert.equal(await page.locator('.chat-row', { hasText: 'Reacted to your message' }).count(), 0);
-      // Undo: gone again.
-      await page.locator('.toast', { hasText: 'Sending…' }).getByRole('button', { name: 'Undo' }).click();
+      // Undo: beside it while it waits to go (no toast over the box), and it's gone again.
+      assert.equal(await page.locator('.toast', { hasText: 'Sending…' }).count(), 0);
+      await first.locator('.chat-reacts-at').getByRole('button', { name: 'Undo' }).click();
       await page.waitForFunction(() => !document.querySelector('.chat-react.own'));
+      assert.equal(await first.locator('.chat-react-undo').count(), 0);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -9482,8 +9486,8 @@ describe('a conversation as a chat', () => {
       // A file alone can be sent; the box was focused for a word with it.
       await page.keyboard.type('The list');
       await page.keyboard.press('Enter');
-      const toast = page.locator('.toast', { hasText: 'Sending…' });
-      await toast.waitFor();
+      const undo = page.locator('.chat-row').last().locator('.chat-meta').getByRole('button', { name: 'Undo' });
+      await undo.waitFor();
       await page.locator('.chat-files').waitFor({ state: 'detached' });
       // Sent: the reply's bubble with its file under it.
       const last = page.locator('.chat-row').last();
@@ -9491,10 +9495,39 @@ describe('a conversation as a chat', () => {
       await last.locator('.chat-bubble', { hasText: 'The list' }).waitFor();
       await last.locator('.chat-att', { hasText: 'market-list.pdf' }).waitFor();
       // Undo: the text and the file back in the box.
-      await toast.getByRole('button', { name: 'Undo' }).click();
+      await undo.click();
       await page.locator('.chat-row').nth(7).waitFor({ state: 'detached' });
       assert.equal(await page.locator('.chat-box textarea').inputValue(), 'The list');
       assert.deepEqual(await chips.allInnerTexts(), ['market-list.pdf']);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a reply still waiting to go when the chat is closed: Undo in a toast, the text back in a compose window', async () => {
+    const { page, errors, context, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      const box = page.locator('.chat-box textarea');
+      await box.click();
+      await page.keyboard.type('Running late');
+      await box.press('Enter');
+      // While the chat is open, Undo is on the bubble, and no toast covers the box.
+      await page.locator('.chat-row').last().locator('.chat-meta .chat-undo').waitFor();
+      assert.equal(await page.locator('.toast', { hasText: 'Sending…' }).count(), 0);
+      // The chat closed (the cards again): the toast offers it for the time left.
+      await page.locator('.conv-head .chat-switch').click();
+      await page.locator('.chat').waitFor({ state: 'detached' });
+      const toast = page.locator('.toast', { hasText: 'Sending…' });
+      await toast.waitFor();
+      const popup = context.waitForEvent('page');
+      await toast.getByRole('button', { name: 'Undo' }).click();
+      const w = await popup;
+      w.on('pageerror', (e) => errors.push(e.message));
+      const editor = w.locator('.cmp-editor .ProseMirror');
+      await editor.waitFor();
+      assert.match(await editor.innerText(), /^Running late/);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -9528,8 +9561,11 @@ describe('a conversation as a chat', () => {
       await page.keyboard.press('Enter');
       assert.equal(await box.inputValue(), '', 'emptied at once');
       // Sent as a reply to Jane's newest, with her message quoted under it (for any mail program).
-      const toast = page.locator('.toast', { hasText: 'Sending…' });
-      await toast.waitFor();
+      // Undo beside its "Sending…", not in a toast over the box.
+      const meta = page.locator('.chat-row').last().locator('.chat-meta');
+      await meta.getByRole('button', { name: 'Undo' }).waitFor();
+      assert.match(await meta.innerText(), /^Sending…\s*·\s*Undo$/);
+      assert.equal(await page.locator('.toast', { hasText: 'Sending…' }).count(), 0);
       await page.evaluate(() => window.__replyDelay(0));
       const last = page.locator('.chat-row').last();
       await page.locator('.chat-row').nth(7).waitFor();
@@ -9544,7 +9580,7 @@ describe('a conversation as a chat', () => {
         return sc.scrollHeight - sc.scrollTop - sc.clientHeight < 2;
       });
       // Undo: the reply goes, and its text is back in the box.
-      await toast.getByRole('button', { name: 'Undo' }).click();
+      await meta.getByRole('button', { name: 'Undo' }).click();
       await page.locator('.chat-row').nth(7).waitFor({ state: 'detached' });
       assert.equal(await box.inputValue(), 'See you there!\nI’ll bring coffee.\n\nJane, too?');
       assert.deepEqual(errors, []);
@@ -9579,7 +9615,7 @@ describe('a conversation as a chat', () => {
       await page.waitForTimeout(300); // (slid in)
       const top = await last.locator('.chat-bubble').evaluate((b) => b.getBoundingClientRect().top);
       // Its copy in Sent in its place: one bubble, never blank, where it was; still greyed until it's gone.
-      await page.locator('.toast', { hasText: 'Sending…' }).waitFor();
+      await page.locator('.chat .chat-undo').first().waitFor();
       await page.locator('.chat-row.pending').waitFor({ state: 'detached' });
       assert.equal(await rows.count(), before + 1);
       assert.ok(Number(await last.getAttribute('data-mid')) > 0, 'the copy');
@@ -9664,7 +9700,8 @@ describe('a conversation as a chat', () => {
       await box.press('Enter');
       await page.locator('.chat-pasted').waitFor({ state: 'detached' });
       // (Out of the box at once; queued a moment later.)
-      await page.locator('.toast', { hasText: 'Sending…' }).waitFor();
+      const undo = page.locator('.chat-row').last().locator('.chat-meta').getByRole('button', { name: 'Undo' });
+      await undo.waitFor();
       const html = await page.evaluate(() => {
         const all = Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft.html);
         return all[all.length - 1];
@@ -9672,7 +9709,7 @@ describe('a conversation as a chat', () => {
       assert.match(html, /^<p>Here it is<\/p><p><img src="data:image\/png;base64,[^"]+" width="40" height="30"><\/p>/);
       assert.equal(await box.inputValue(), '');
       // Undo: the text and the picture are back in the box.
-      await page.locator('.toast', { hasText: 'Sending…' }).getByRole('button', { name: 'Undo' }).click();
+      await undo.click();
       await page.locator('.chat-pasted img').waitFor();
       assert.equal(await box.inputValue(), 'Here it is');
       assert.deepEqual(errors, []);

@@ -456,7 +456,7 @@ export async function sendReplyNow(
 }
 
 /** A message taken back (undo, or edit after a failure): back into a compose window. */
-function reopen(draft: unknown): void {
+export function reopen(draft: unknown): void {
   const d = draft as ComposeState | null;
   if (d && typeof d === 'object' && 'accountId' in d) void openDraftWindow(d);
 }
