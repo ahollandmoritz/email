@@ -3,9 +3,9 @@
 // so every device has it; where the server keeps no keywords, it's remembered on this computer.
 // Being one doesn't take a conversation out of its folders: Chats only finds them.
 
-import { createEffect, createMemo, createRoot, createSignal, on } from 'solid-js';
+import { createEffect, createMemo, createRoot, createSignal, on, untrack } from 'solid-js';
 import { api, events, type ThreadSummary } from '../api';
-import { accounts, chatsAccount, folderById, foldersByAccount, setChatsAccount } from '../state';
+import { accounts, chatsAccount, folderById, foldersByAccount, mainView, selectedThreadId, setChatsAccount } from '../state';
 import { localSetting } from './settings';
 
 /** The conversations shown as a chat on this computer only, by thread id (the newest 500):
@@ -41,6 +41,23 @@ export const chatsToChoose = () => accountsWithChats().length > 1;
 export const unreadChats = (accountId: number | null = null) =>
   chats().filter((t) => t.unread && (accountId == null || chatAccount(t) === accountId)).length;
 
+/** The chat open in Chats, turned off there: still listed, in its place (and its account with
+ *  it), while it stays open, so the switch can turn it back on; gone once another is chosen or
+ *  Chats is left. Else it would show with nothing in the list for it. */
+let kept: ThreadSummary | null = null;
+function keepOpen(next: ThreadSummary[]): ThreadSummary[] {
+  const open = mainView() === 'chats' ? selectedThreadId() : null;
+  if (open == null || next.some((c) => c.id === open)) {
+    kept = null;
+    return next;
+  }
+  const was = kept?.id === open ? kept : chats().find((c) => c.id === open);
+  if (!was) return next;
+  kept = was;
+  const at = next.findIndex((c) => c.date < was.date);
+  return at < 0 ? [...next, was] : [...next.slice(0, at), was, ...next.slice(at)];
+}
+
 let timer: ReturnType<typeof setTimeout> | undefined;
 let started = false;
 // One at a time: a reload asked for while one runs waits for it, then runs once.
@@ -54,7 +71,7 @@ const load = () => {
   loading = true;
   api
     .listChats(null, chatThreads(), 0, CHATS_MAX)
-    .then((r) => setChats(r.threads), () => {})
+    .then((r) => setChats(keepOpen(r.threads)), () => {})
     .finally(() => {
       loading = false;
       if (again) {
@@ -80,6 +97,15 @@ export function watchChats(): void {
         .join(','),
     );
     createEffect(on([chatThreads, () => accounts()?.length, folders], reload));
+    // Another chosen, or Chats left: the one kept (see `keepOpen`) goes.
+    createEffect(() => {
+      const open = mainView() === 'chats' ? selectedThreadId() : null;
+      const k = kept;
+      if (k && k.id !== open) {
+        kept = null;
+        setChats(untrack(chats).filter((c) => c.id !== k.id));
+      }
+    });
     // The account chosen in Chats no longer has any (its last turned off, moved, deleted):
     // back to all of them. Else the list stays filtered to nothing, and with chats left in one
     // account only there's no account list on screen to undo it.

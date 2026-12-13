@@ -8749,6 +8749,11 @@ describe('a conversation as a chat', () => {
       await page.locator('.chat .chat-row').first().waitFor();
       assert.equal(await sw.getAttribute('aria-checked'), 'true');
       await sw.click();
+      // Still listed while it's open (the switch can turn it back on); gone once another is chosen.
+      await page.locator('.conv-view .card-slot').first().waitFor();
+      await page.waitForTimeout(500);
+      assert.equal(await page.locator('.chat-list-row').count(), 2);
+      await page.locator('.chat-list-row', { hasText: 'Saturday' }).click();
       await page.waitForFunction(() => document.querySelectorAll('.chat-list-row').length === 1);
       await page.locator('.sidebar-top-btns button[aria-label="Mail"]').click();
       await page.locator('.folder-layer .row', { hasText: 'Hike on Sunday?' }).first().waitFor();
@@ -8758,7 +8763,7 @@ describe('a conversation as a chat', () => {
     }
   });
 
-  test('Chats by account: when the account chosen has none left, all chats again', async () => {
+  test('Chats: a chat turned off there stays listed while it is open, so it can be turned back on; when the account chosen has none left, all chats again', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {
       // A chat in each of two accounts.
@@ -8775,10 +8780,27 @@ describe('a conversation as a chat', () => {
       await page.waitForFunction(() => document.querySelectorAll('.sidebar .chat-accounts .folder').length === 3);
       await accounts.nth(2).click();
       await page.waitForFunction(() => document.querySelectorAll('.chat-list-row').length === 1);
-      // Its chat turned off: chats are left in one account only, so the list is in the sidebar,
-      // and it's all of them again, not still that account's (none).
-      await page.locator('.chat-list-row').first().click();
+      // Its chat turned off: shown as cards, and still listed, its account too, while it's open.
+      const row = page.locator('.chat-list-row').first();
+      const subject = (await row.locator('.chat-list-subject').innerText()).trim();
+      await row.click();
+      await page.locator('.chat-row').first().waitFor();
       await page.locator('.conv-head .chat-switch').click();
+      await page.locator('.conv-view .card-slot').first().waitFor();
+      await page.waitForTimeout(500); // (the list reloaded)
+      assert.equal(await page.locator('.chat-list-row').count(), 1);
+      assert.equal(await page.locator('.chat-list-row.selected .chat-list-subject').innerText(), subject);
+      assert.equal(await accounts.count(), 3);
+      // On again: a chat, as it was.
+      await page.locator('.conv-head .chat-switch').click();
+      await page.locator('.chat-row').first().waitFor();
+      assert.equal(await page.locator('.chat-list-row').count(), 1);
+      // Off, and Chats left: it's gone. Chats are left in one account only, so the list is in the
+      // sidebar, and it's all of them again, not still that account's (none).
+      await page.locator('.conv-head .chat-switch').click();
+      await page.locator('.conv-view .card-slot').first().waitFor();
+      await page.locator('.sidebar-top-btns button[aria-label="Mail"]').click();
+      await page.locator('.sidebar-top-btns button[aria-label^="Chats"]').click();
       await page.locator('.sidebar .chat-list-side .chat-list-row', { hasText: 'Saturday' }).waitFor();
       assert.equal(await page.locator('.chat-list-row').count(), 1);
       assert.deepEqual(errors, []);
