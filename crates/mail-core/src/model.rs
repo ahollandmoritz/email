@@ -833,6 +833,17 @@ pub struct ExportStatus {
     pub total: u32,
 }
 
+/// A new message in a conversation shown as a chat (#131), as its notification needs it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatNote {
+    /// The chat's subject (its first message's).
+    pub subject: String,
+    /// What the message adds (its text without what it quotes), the start of it.
+    pub text: Option<String>,
+    /// The emoji, when it's a reaction.
+    pub reaction: Option<String>,
+}
+
 /// A message that just arrived, as far as a notification needs it.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

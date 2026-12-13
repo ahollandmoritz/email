@@ -1629,6 +1629,20 @@ impl Core {
         self.store.list_chats(account_id, extra, offset, limit)
     }
 
+    /// A new message's chat, for a notification that says it's one: None when its
+    /// conversation isn't shown as a chat (or only on this computer, `chat.threads`).
+    pub fn chat_note(&self, message_id: i64) -> Result<Option<ChatNote>> {
+        let Some(mut note) = self.store.chat_note(message_id)? else { return Ok(None) };
+        // What it adds, from its body (stored before it's announced): not the quote a chat's
+        // reply has above its answer. Without one, the start of its text.
+        if note.reaction.is_none()
+            && let Some(text) = self.store.body(message_id)?.and_then(|raw| crate::mime::chat_text(&raw))
+        {
+            note.text = Some(text);
+        }
+        Ok(Some(note))
+    }
+
     /// The picture for a sender's address (a data: URL): their own when they're a Google
     /// contact with a photo, else their domain's, from what's kept or looked up now (see
     /// `icons`). None: no picture (a shared mail service, or the domain has none).
@@ -4442,6 +4456,7 @@ mod chat_tests {
         let scope = ThreadScope { all_folders: true, include_trash: false };
         assert!(core.list_chats(None, &[], 0, 50).unwrap().threads.is_empty());
         assert!(!core.thread_messages(thread, inbox, scope).unwrap().chat);
+        assert_eq!(core.chat_note(ids[1]).unwrap(), None, "mail, as far as a notification goes");
 
         core.set_chat(thread, true).unwrap();
         assert_eq!(core.store.chat_marks(thread).unwrap(), [(ids[2], inbox)], "on its newest message only");
@@ -4450,6 +4465,8 @@ mod chat_tests {
         assert_eq!(chats.threads.iter().map(|t| (t.id, t.folder_id, t.message_count)).collect::<Vec<_>>(), [(thread, inbox, 3)]);
         assert!(chats.threads[0].tags.is_empty(), "not a tag");
         assert!(core.list_chats(Some(acct.id + 1), &[], 0, 50).unwrap().threads.is_empty(), "another account's");
+        // A message in it is notified as a chat's, with the chat's subject.
+        assert_eq!(core.chat_note(ids[1]).unwrap().map(|n| n.subject), Some("Lunch".to_string()));
         core.set_chat(thread, true).unwrap();
         assert_eq!(core.store.chat_marks(thread).unwrap().len(), 1, "once");
 

@@ -350,6 +350,35 @@ pub fn body_summary(raw: &[u8]) -> (Option<String>, bool) {
     (snippet, has_attachments)
 }
 
+/// What a reply adds, as its chat notification shows it (#131): its plain text without the lines
+/// it quotes (">", above or under its answer), up to the attribution over a quote under it ("On …
+/// wrote:", told by its shape: a line ending with a colon over a quoted one), an
+/// "-----Original Message-----" rule, or its "-- " signature; whitespace collapsed, at most 200
+/// characters. None: nothing of its own (only a quote).
+pub fn chat_text(raw: &[u8]) -> Option<String> {
+    let msg = MessageParser::default().parse(raw)?;
+    let text = msg.body_text(0)?;
+    let lines: Vec<&str> = text.lines().collect();
+    let quoted = |l: &str| l.trim_start().starts_with('>');
+    let mut own: Vec<&str> = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let l = line.trim();
+        if line.trim_end() == "--" || (l.starts_with("-----") && l.ends_with("-----")) {
+            break;
+        }
+        if quoted(line) {
+            continue;
+        }
+        let next = lines[i + 1..].iter().find(|n| !n.trim().is_empty());
+        if l.ends_with(':') && next.is_some_and(|n| quoted(n)) && !own.is_empty() {
+            break;
+        }
+        own.push(l);
+    }
+    let out: String = own.join(" ").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
+    (!out.is_empty()).then_some(out)
+}
+
 /// The emoji a message reacts with, when it's a reaction to the message it replies to (its
 /// In-Reply-To): Gmail's (a `text/vnd.google.email-reaction+json` part, not an attachment, of
 /// `{"emoji": one emoji, "version": 1}`, at any depth) or RFC 9078's (a text/plain part with
@@ -928,6 +957,21 @@ pub(crate) mod tests {
         format!(
             "From: Jane Doe <jane@example.com>\r\nTo: John Doe <john.doe@example.com>\r\nSubject: Re: Lunch\r\nIn-Reply-To: <a@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nJane reacted\r\n--b\r\nContent-Type: text/vnd.google.email-reaction+json; charset=UTF-8\r\n{disposition}\r\n{json}\r\n--b\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<p>Jane reacted</p>\r\n--b--\r\n"
         )
+    }
+
+    #[test]
+    fn a_chat_notification_shows_what_a_reply_adds() {
+        let mail = |text: &str| format!("From: Jane Doe <jane@example.com>\r\nSubject: Re: Saturday\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{text}");
+        let of = |text: &str| chat_text(mail(text).as_bytes());
+        // Its answer, not the quote under it, nor its attribution.
+        assert_eq!(of("Running late,\r\nten minutes\r\n\r\nOn Sat, John Doe wrote:\r\n> See you at 9\r\n").as_deref(), Some("Running late, ten minutes"));
+        // The bubble it answers quoted above it (a chat's reply): the answer.
+        assert_eq!(of("> Could you bring the tomato seeds?\r\n\r\nYes, two packets\r\n").as_deref(), Some("Yes, two packets"));
+        // Not its signature, nor what an Outlook-style rule puts under it.
+        assert_eq!(of("Thanks!\r\n-- \r\nJane Doe\r\n").as_deref(), Some("Thanks!"));
+        assert_eq!(of("Sure\r\n-----Original Message-----\r\nFrom: John\r\n").as_deref(), Some("Sure"));
+        // Only a quote: nothing of its own.
+        assert_eq!(of("> See you at 9\r\n"), None);
     }
 
     #[test]

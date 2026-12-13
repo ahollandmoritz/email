@@ -2536,6 +2536,26 @@ impl Store {
         Ok(stmt.query_map([thread_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// A new message's chat, for its notification: None unless its conversation is shown as
+    /// one (has a `$chat` message outside Trash and Spam).
+    pub fn chat_note(&self, message_id: i64) -> Result<Option<ChatNote>> {
+        let db = self.rdb();
+        Ok(db
+            .query_row(
+                &format!(
+                    "SELECT (SELECT f.subject FROM messages f WHERE f.thread_id = m.thread_id ORDER BY f.date, f.id LIMIT 1), m.snippet,
+                            nullif(m.reaction, '')
+                     FROM messages m WHERE m.id = ?1
+                       AND EXISTS (SELECT 1 FROM messages c WHERE c.thread_id = m.thread_id AND c.keywords LIKE '% {} %' AND {})",
+                    crate::tags::CHAT_KEYWORD,
+                    LIVE.replace("{m}", "c"),
+                ),
+                [message_id],
+                |r| Ok(ChatNote { subject: r.get(0)?, text: r.get(1)?, reaction: r.get(2)? }),
+            )
+            .optional()?)
+    }
+
     /// The message of the conversation to mark as a chat, and a folder it's in: its newest
     /// outside Trash and Spam, other than `except` (being deleted).
     pub fn chat_mark_place(&self, thread_id: i64, except: &[i64]) -> Result<Option<(i64, i64)>> {
