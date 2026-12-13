@@ -6582,6 +6582,42 @@ body.dragging-message * {
 .contacts-card-layer > .ct-detail {
   height: 100%;
 }
+/* No one's contacts to choose between: the list in the sidebar's place, the list pane folded. */
+.app.list-aside .pane-list {
+  visibility: hidden;
+  border-right: 0;
+}
+.ct-list.ct-list-side {
+  background: none;
+  border-right: 0;
+  min-height: 100%;
+}
+.ct-list-side .ct-search-row {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 2px 0 8px;
+  background: var(--bg-sidebar);
+}
+.ct-list-side .ct-rows {
+  overflow: visible;
+  padding: 0 8px 12px;
+}
+.ct-search-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.ct-search-row .ct-search {
+  flex: 1;
+  min-width: 0;
+}
+.ct-list-side .ct-search {
+  margin: 0 0 0 8px;
+}
+.ct-list-side .ct-search-row .icon-btn {
+  margin-right: 6px;
+}
 /* Whose contacts: everyone, a Google account's, one of its groups, this computer's. */
 .ct-sources {
   display: flex;

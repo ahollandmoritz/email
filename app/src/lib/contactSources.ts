@@ -1,7 +1,8 @@
 // Whose contacts the address book lists: everyone, a linked Google account's, one of its
 // groups (as in Google Contacts), or the ones kept only on this computer. Chosen in the
-// sidebar while the address book is open (or, with the sidebar as a rail, in a column of the
-// address book), and kept between visits.
+// sidebar while the address book is open (or, with the sidebar as a rail, on the rail), and
+// kept between visits. With no Google account linked there's nothing to choose: the sidebar
+// holds the address book's list instead, and the rail nothing.
 
 import { createMemo, createRoot, createSignal } from 'solid-js';
 import type { Card, ContactGroup } from '../api';
@@ -46,6 +47,8 @@ export function setSource(s: Source): void {
 
 /** The Google accounts linked to their contacts (with their groups). */
 export const contactLinks = () => googleStatus()?.links ?? [];
+/** Whether there's more than everyone to choose from. */
+export const sourcesToChoose = () => contactLinks().length > 0;
 
 /** The source chosen, if it's still there (an account unlinked, a group deleted in Google: all). */
 export const where = createRoot(() =>

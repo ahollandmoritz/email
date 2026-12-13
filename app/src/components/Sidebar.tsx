@@ -12,6 +12,8 @@ import { AlertIcon, BellOffIcon, CheckIcon, ChevronIcon, FolderIcon, LockIcon, M
 import { tagInfo } from '../lib/tags';
 import { SavedSearchIcon } from './SaveSearch';
 import { ContactSources } from './ContactSources';
+import { ContactList } from './ContactsView';
+import { sourcesToChoose } from '../lib/contactSources';
 import { PasswordDialog } from './PasswordPrompt';
 import { restartToUpdate, updateStatus } from '../lib/updates';
 import { showToast } from './Toast';
@@ -959,7 +961,10 @@ export function Sidebar(props: { flyout?: boolean }) {
             </>
           }
         >
-          <ContactSources class="ct-sources-sidebar" />
+          {/* Nothing to choose: the address book's list, not a lone "All contacts". */}
+          <Show when={sourcesToChoose()} fallback={<ContactList aside />}>
+            <ContactSources class="ct-sources-sidebar" />
+          </Show>
         </Show>
       </div>
       <SyncFooter />

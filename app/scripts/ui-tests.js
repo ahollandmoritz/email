@@ -6349,6 +6349,41 @@ describe('contact groups', () => {
     }
   });
 
+  test('with no Google account linked, the address book\'s list is in the sidebar, not a lone "All contacts"', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.evaluate(() => {
+        const card = (id, name) => ({ id, name, emails: [`${name.split(' ')[0].toLowerCase()}@example.com`], phones: [], company: '', notes: '' });
+        localStorage.setItem('mock.cards', JSON.stringify([card(1, 'Jane Doe'), card(2, 'Jim Doe')]));
+        localStorage.removeItem('mock.google');
+      });
+      await page.reload();
+      await page.locator('.sidebar [aria-label="Address book"]').click();
+      // Nothing to choose: the first column holds the list, the contact takes the rest.
+      const side = page.locator('.sidebar .ct-list-side');
+      await side.locator('.ct-row', { hasText: 'Jim Doe' }).waitFor();
+      assert.equal(await page.locator('.ct-sources').count(), 0, 'no lone All contacts');
+      assert.equal(await page.locator('.contacts-list-layer').count(), 0, 'not twice');
+      await page.waitForTimeout(250); // (the columns slide)
+      assert.equal(Math.round((await page.locator('.pane-list').boundingBox()).width), 0, 'the list pane folded away');
+      await side.locator('.ct-row', { hasText: 'Jim Doe' }).click();
+      await page.locator('.ct-detail .ct-big').waitFor();
+      assert.equal(await page.locator('.ct-detail .ct-big').inputValue(), 'Jim Doe');
+      await side.locator('.ct-search').fill('jane');
+      assert.deepEqual(await side.locator('.ct-row .ct-name').allTextContents(), ['Jane Doe']);
+      await side.locator('[aria-label="New contact"]').click();
+      await page.locator('.ct-detail .ct-big').waitFor();
+      assert.equal(await page.locator('.ct-detail .ct-big').inputValue(), '');
+      // With the sidebar as a rail: the list in its own column again, and nothing on the rail.
+      await page.locator('.sidebar [aria-label="Collapse sidebar"]').click();
+      await page.locator('.contacts-list-layer .ct-row').first().waitFor();
+      assert.equal(await page.locator('.rail .ct-sources-rail').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('the address book by Google account and group, with each contact\'s groups on its row', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
@@ -6794,7 +6829,8 @@ describe('language', () => {
       await page.waitForSelector('.folder-layer .row');
       // The address book.
       await page.locator('.sidebar [aria-label="Adressebog"]').click();
-      assert.equal((await page.locator('.ct-list .ct-title').textContent()).trim(), 'Adressebog');
+      // (No Google account linked: its list is in the sidebar, under the sidebar's title.)
+      assert.equal((await page.locator('.sidebar-title').textContent()).trim(), 'Kontakter');
       await page.locator('.ct-list input[placeholder="Søg i navne, adresser, firmaer…"]').waitFor();
       await page.locator('.ct-list [aria-label="Ny kontakt"]').click();
       await page.locator('.ct-detail input[aria-label="Navn"]').waitFor();

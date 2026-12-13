@@ -8,6 +8,7 @@ import { DRAG } from '../lib/platform';
 import { accountMark, accounts, folderById, foldersByAccount, mainView, selectedFolderId, selectFolder, setMainView, accountName, accountTitle, mutedAccount } from '../state';
 import { BellOffIcon, FoldersIcon, MailIcon, PeopleIcon, RoleIcon, SidebarIcon, TagIcon } from './Icons';
 import { ContactSources } from './ContactSources';
+import { sourcesToChoose } from '../lib/contactSources';
 import { favorites, openSavedSearch, openSavedSearchId, pinFavorites, savedSearchCount, savedSearchWhere, tagOf, type SavedSearch } from '../lib/favorites';
 import { tagInfo } from '../lib/tags';
 import { SavedSearchIcon } from './SaveSearch';
@@ -174,7 +175,14 @@ export function Rail() {
         </button>
       </div>
       <div class="rail-scroll">
-        <Show when={!contacts()} fallback={<ContactSources rail />}>
+        <Show
+          when={!contacts()}
+          fallback={
+            <Show when={sourcesToChoose()}>
+              <ContactSources rail />
+            </Show>
+          }
+        >
           <button
             class="rail-btn rail-all-folders"
             classList={{ on: !!flyout() }}

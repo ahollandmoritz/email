@@ -64,6 +64,7 @@ import { ConversationReader } from './components/Conversation';
 import { Resizer } from './components/Resizer';
 import { SenderPane } from './components/SenderPane';
 import { ContactCard, ContactList, ContactsSession } from './components/ContactsView';
+import { sourcesToChoose } from './lib/contactSources';
 import { CompactHost } from './components/Compact';
 import { GraphOfferHost, offerGraph } from './components/GraphOffer';
 import { AddAccountModal, Onboarding } from './components/AddAccount';
@@ -99,6 +100,9 @@ export function App() {
     setListWs({ ...listWs(), [mainView() === 'contacts' ? 'contacts' : 'mail']: clamp(w, l.min, l.max) });
   };
   const contacts = () => mainView() === 'contacts';
+  // The address book with no one's contacts to choose between: its list in the sidebar's place
+  // (`ContactList`'s `aside`), the list pane folded away, the contact taking the rest.
+  const listAside = () => contacts() && sidebarMode() === 'full' && !sourcesToChoose();
   let readerEl: HTMLElement | undefined;
 
   onMount(() => {
@@ -333,8 +337,8 @@ export function App() {
       <Match when={true}>
         <div
           class="app"
-          classList={{ 'rail-mode': sidebarMode() === 'rail', 'with-sender': senderPane() && !contacts(), 'view-contacts': contacts() }}
-          style={{ '--sidebar-w': `${sidebarMode() === 'rail' ? RAIL_W : sidebarW()}px`, '--list-w': `${listW()}px` }}
+          classList={{ 'rail-mode': sidebarMode() === 'rail', 'with-sender': senderPane() && !contacts(), 'view-contacts': contacts(), 'list-aside': listAside() }}
+          style={{ '--sidebar-w': `${sidebarMode() === 'rail' ? RAIL_W : sidebarW()}px`, '--list-w': `${listAside() ? 0 : listW()}px` }}
         >
           <div class="pane pane-sidebar">
             <Show
@@ -395,7 +399,7 @@ export function App() {
               </div>
               {/* The address book's list, over the mail's (kept as it is underneath), its search
                   field included: the mail's is for mail. */}
-              <Show when={contacts()}>
+              <Show when={contacts() && !listAside()}>
                 <div class="list-layer contacts-list-layer">
                   <ContactList />
                 </div>

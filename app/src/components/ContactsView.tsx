@@ -226,27 +226,38 @@ export function ContactsSession() {
   return null;
 }
 
-/** Everyone kept (of the source chosen), searchable. */
-export function ContactList() {
+/** Everyone kept (of the source chosen), searchable: in the list pane, or (`aside`) in the
+ *  sidebar's place when there's no one's contacts to choose between, where the sidebar's title
+ *  is its title and New contact goes beside the search field. */
+export function ContactList(props: { aside?: boolean }) {
   return (
-    <div class="ct-list">
-      <header class="ct-head">
-        <span class="ct-title">
-          <PeopleIcon /> {t('addressBook.title')}
-        </span>
-        <button class="icon-btn" title={t('addressBook.newContact')} aria-label={t('addressBook.newContact')} onClick={() => void newContact()}>
-          <PlusIcon />
-        </button>
-      </header>
-      <input
-        ref={search}
-        class="st-input ct-search"
-        type="search"
-        placeholder={t('addressBook.search')}
-        aria-label={t('addressBook.searchLabel')}
-        value={query()}
-        onInput={(e) => setQuery(e.currentTarget.value)}
-      />
+    <div class="ct-list" classList={{ 'ct-list-side': !!props.aside }}>
+      <Show when={!props.aside}>
+        <header class="ct-head">
+          <span class="ct-title">
+            <PeopleIcon /> {t('addressBook.title')}
+          </span>
+          <button class="icon-btn" title={t('addressBook.newContact')} aria-label={t('addressBook.newContact')} onClick={() => void newContact()}>
+            <PlusIcon />
+          </button>
+        </header>
+      </Show>
+      <div class="ct-search-row">
+        <input
+          ref={search}
+          class="st-input ct-search"
+          type="search"
+          placeholder={t('addressBook.search')}
+          aria-label={t('addressBook.searchLabel')}
+          value={query()}
+          onInput={(e) => setQuery(e.currentTarget.value)}
+        />
+        <Show when={props.aside}>
+          <button class="icon-btn" title={t('addressBook.newContact')} aria-label={t('addressBook.newContact')} onClick={() => void newContact()}>
+            <PlusIcon />
+          </button>
+        </Show>
+      </div>
       <div class="ct-rows" role="listbox" aria-label={t('addressBook.contacts')}>
         <For
           each={shown()}
