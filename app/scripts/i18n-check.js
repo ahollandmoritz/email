@@ -16,10 +16,11 @@ const LOCALES = fileURLToPath(new URL('../src/locales/', import.meta.url));
 
 /** Texts a language doesn't have yet, by its file's name: dotted keys ('tags.menu.manage'). */
 const HIDDEN = ['conversationView.showReplies', 'conversationView.hideReplies', 'conversationView.showAllHidden', 'conversationView.hideAllHidden'];
+const VIEWS = ['frame.resizeContacts'];
 export const NOT_YET = {
-  da: HIDDEN,
-  de: HIDDEN,
-  'zh-CN': HIDDEN,
+  da: [...HIDDEN, ...VIEWS],
+  de: [...HIDDEN, ...VIEWS],
+  'zh-CN': [...HIDDEN, ...VIEWS],
 };
 
 const isText = (v) => typeof v === 'string' || (typeof v === 'object' && v !== null && 'other' in v);

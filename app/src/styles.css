@@ -6558,19 +6558,28 @@ body.dragging-message * {
   margin-top: 8px;
 }
 
-/* The address book: over the mail, beside the sidebar */
-.contacts-layer {
+/* The address book, a view of its own: its list over the mail's in the list pane (its own search
+   field over the mail's), the contact over the message in the reader pane; the mail stays as it
+   is underneath, out of reach. */
+.app.view-contacts .search-bar {
+  visibility: hidden;
+}
+.contacts-list-layer {
+  z-index: 2;
+  background: var(--bg-list, var(--bg));
+}
+.contacts-list-layer > .ct-list {
+  height: 100%;
+  /* the pane draws the border */
+  border-right: 0;
+}
+.contacts-card-layer {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: var(--sidebar-w);
-  right: 0;
-  z-index: 20;
+  inset: 0;
+  z-index: 5;
   background: var(--bg-reader);
 }
-.contacts {
-  display: grid;
-  grid-template-columns: 320px minmax(0, 1fr);
+.contacts-card-layer > .ct-detail {
   height: 100%;
 }
 /* Whose contacts: everyone, a Google account's, one of its groups, this computer's. */

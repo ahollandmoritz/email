@@ -1678,6 +1678,8 @@ export const en = {
   frame: {
     resizeSidebar: 'Resize sidebar',
     resizeList: 'Resize message list',
+    /** The same handle in the address book. */
+    resizeContacts: 'Resize contact list',
     /** A toast's link, for a file just saved. */
     showInFolder: 'Show in folder',
     /** Closes a toast. */
