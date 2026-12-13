@@ -15,6 +15,7 @@ import { ArrowUpIcon, ChevronIcon, CloseIcon, PaperclipIcon, RoleIcon, SmileIcon
 import { EmojiPicker } from './EmojiPicker';
 import { CardActions, type ActionTarget } from './Actions';
 import { bodyMenu } from './BodyMenu';
+import { Modal } from './Modal';
 import { AttachmentChips, Avatar, LinkifiedText } from './Reader';
 import { SendState } from './MessageList';
 
@@ -82,7 +83,10 @@ function htmlText(html: string): string {
     .trim();
 }
 
-/** A paragraph: its text, and its pictures where they are. */
+/** The picture shown over the window (a bubble's, clicked), if one is. */
+const [viewing, setViewing] = createSignal<string | null>(null);
+
+/** A paragraph: its text, and its pictures where they are (clicked, one shows over the window). */
 function Para(props: { text: string }) {
   const runs = createMemo(() => {
     const out: { pic?: string; text?: string }[] = [];
@@ -98,7 +102,7 @@ function Para(props: { text: string }) {
   return (
     <p class="chat-p">
       <For each={runs()}>
-        {(r) => (r.pic ? <img class="chat-pic" src={r.pic} alt="" draggable={false} /> : <LinkifiedText text={r.text!.replace(/^\n+|\n+$/g, '')} />)}
+        {(r) => (r.pic ? <img class="chat-pic" src={r.pic} alt="" draggable={false} onClick={() => setViewing(r.pic!)} /> : <LinkifiedText text={r.text!.replace(/^\n+|\n+$/g, '')} />)}
       </For>
     </p>
   );
@@ -808,6 +812,7 @@ export function ChatView(props: {
 
   let chatEl!: HTMLDivElement;
   onMount(() => onCleanup(onFileDropOn(chatEl, setDropping, addFiles)));
+  onCleanup(() => setViewing(null));
 
   return (
     <div class="chat" classList={{ dropping: dropping() }} ref={chatEl} data-drop={t('composer.dropFiles')}>
@@ -1056,6 +1061,18 @@ export function ChatView(props: {
           <ArrowUpIcon size={16} />
         </button>
       </form>
+      {/* A picture clicked: over the window, as large as fits but never larger than it is; Esc, a
+      click (on it or beside it) or × closes it. */}
+      <Show when={viewing()}>
+        {(src) => (
+          <Modal label={t('chat.picture')} class="pic-view" backdropClass="pic-view-back" onClose={() => setViewing(null)} focusCard>
+            <img src={src()} alt="" draggable={false} onClick={() => setViewing(null)} />
+            <button type="button" class="pic-view-close" aria-label={t('common.close')} title={t('common.close')} onClick={() => setViewing(null)}>
+              <CloseIcon size={14} />
+            </button>
+          </Modal>
+        )}
+      </Show>
     </div>
   );
 }

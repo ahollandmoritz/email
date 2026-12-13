@@ -16,7 +16,7 @@ const LOCALES = fileURLToPath(new URL('../src/locales/', import.meta.url));
 
 /** Texts a language doesn't have yet, by its file's name: dotted keys ('tags.menu.manage'). */
 // The chat view (#131), a proof of concept: in English only until it's settled.
-const CHAT = ['chat.switch', 'chat.onTitle', 'chat.offTitle', 'chat.suggestTitle', 'chat.today', 'chat.replyTo', 'chat.replyAll', 'chat.reply', 'chat.answering', 'chat.stopAnswering', 'chat.react', 'chat.reactMore', 'chat.reactedBy', 'chat.you', 'chat.box', 'chat.send', 'chat.showAll', 'chat.showLess', 'chat.from', 'chat.inFolder', 'chat.showReactions', 'chat.hideReactions', 'chat.chats', 'chat.chatsTitle', 'chat.unreadChats', 'chat.allChats', 'chat.noChats', 'chat.lastFrom'];
+const CHAT = ['chat.switch', 'chat.onTitle', 'chat.offTitle', 'chat.suggestTitle', 'chat.today', 'chat.replyTo', 'chat.replyAll', 'chat.reply', 'chat.answering', 'chat.stopAnswering', 'chat.react', 'chat.reactMore', 'chat.reactedBy', 'chat.you', 'chat.box', 'chat.send', 'chat.showAll', 'chat.showLess', 'chat.from', 'chat.inFolder', 'chat.showReactions', 'chat.hideReactions', 'chat.chats', 'chat.chatsTitle', 'chat.unreadChats', 'chat.allChats', 'chat.noChats', 'chat.lastFrom', 'chat.picture'];
 export const NOT_YET = {
   da: CHAT,
   de: CHAT,

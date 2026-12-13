@@ -434,6 +434,21 @@ const SCENES = [
     },
   },
   {
+    // A chat's picture, clicked: over the window.
+    name: 'chat-picture',
+    query: '&chat',
+    async run({ page, shot }) {
+      await page.click('.row:has-text("Hike on Sunday?")');
+      await page.locator('.chat-switch').click();
+      await page.locator('.chat-row .chat-pic').first().waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      await page.locator('.chat-row .chat-pic').first().click();
+      await page.locator('.pic-view img').waitFor();
+      await page.waitForTimeout(500);
+      await shot(page);
+    },
+  },
+  {
     // Its Notifications tab, muted: the other choices kept, but off meanwhile.
     name: 'mute-settings',
     query: '&shared',

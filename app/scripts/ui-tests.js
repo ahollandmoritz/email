@@ -9362,6 +9362,46 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('a picture in a chat, clicked, shows over the window, never larger than it is; Esc, a click or × closes it', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Hike on Sunday?');
+      const pic = page.locator('.chat-row .chat-pic').first();
+      await pic.waitFor();
+      const src = await pic.getAttribute('src');
+      const scroll = page.locator('.chat-scroll');
+      const before = await scroll.evaluate((e) => e.scrollTop);
+      const shown = page.locator('.pic-view img');
+      const opened = async () => {
+        await pic.click();
+        await shown.waitFor();
+        assert.equal(await shown.getAttribute('src'), src);
+      };
+      await opened();
+      // Within the window, and at most its own size.
+      const [w, h, nw, nh] = await shown.evaluate((i) => [i.getBoundingClientRect().width, i.getBoundingClientRect().height, i.naturalWidth, i.naturalHeight]);
+      assert.ok(w <= nw && h <= nh, `${w}×${h} for a ${nw}×${nh} picture`);
+      const vp = page.viewportSize();
+      assert.ok(w <= vp.width && h <= vp.height);
+      await page.keyboard.press('Escape');
+      await shown.waitFor({ state: 'detached' });
+      await opened();
+      await page.locator('.pic-view-back').click({ position: { x: 10, y: 10 } });
+      await shown.waitFor({ state: 'detached' });
+      await opened();
+      await shown.click();
+      await shown.waitFor({ state: 'detached' });
+      await opened();
+      await page.locator('.pic-view-close').click();
+      await shown.waitFor({ state: 'detached' });
+      // The chat where it was.
+      assert.equal(await scroll.evaluate((e) => e.scrollTop), before);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a picture pasted into the box: a thumbnail over it, sent in the reply; Undo brings it back', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {

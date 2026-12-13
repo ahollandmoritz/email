@@ -1970,6 +1970,46 @@ body.resizing iframe {
   max-height: 320px;
   margin: 4px 0;
   border-radius: 6px;
+  cursor: zoom-in;
+}
+/* A chat's picture over the window: as large as fits, never larger than it is (no card around it). */
+.pic-view-back {
+  background: rgba(0, 0, 0, 0.72);
+}
+.modal.pic-view {
+  width: auto;
+  max-width: none;
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  overflow: visible;
+  outline: none;
+}
+.pic-view img {
+  display: block;
+  max-width: calc(100vw - 96px);
+  max-height: calc(100vh - 64px);
+  border-radius: 6px;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.45);
+  cursor: zoom-out;
+}
+.pic-view-close {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  cursor: pointer;
+}
+.pic-view-close:hover {
+  background: rgba(255, 255, 255, 0.28);
 }
 .chat-p + .chat-p {
   margin-top: 0.5em;

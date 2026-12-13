@@ -1131,6 +1131,8 @@ export const en = {
     /** Its button's count, for screen readers. */
     unreadChats: '{n} with unread messages',
     allChats: 'All chats',
+    /** A picture in a chat, shown over the window (for screen readers). */
+    picture: 'Picture',
     /** Before the newest message in a chat's row: who wrote it. */
     lastFrom: '{name}:',
     noChats: 'No chats here. Turn on Chat in a conversation to find it here too: it stays where it is.',
