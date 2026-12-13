@@ -3782,10 +3782,10 @@ body.resizing iframe {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
-  padding: 0 14px;
+  height: 22px;
+  padding: 0 4px;
   border-radius: 9px;
-  border: 1px dashed var(--sep-strong);
+  border: 1px solid transparent;
   font-size: 12px;
   color: var(--text-3);
   white-space: nowrap;
@@ -3811,6 +3811,64 @@ body.resizing iframe {
 
 .cm-folder {
   margin-left: 2px;
+}
+/* The user's replies in Sent to a card: a fold under it, dashed so it isn't a border, and a
+   tab on its right end, in the gap and over the next card's corner, so it takes no room. */
+.card-slot.has-seam {
+  position: relative;
+}
+.card-slot.has-seam::after {
+  content: '';
+  position: absolute;
+  left: 24px;
+  right: 12px;
+  bottom: -4.5px;
+  height: 1px;
+  background: linear-gradient(to right, var(--sep-strong) 0 4px, transparent 4px 8px) 0 0 / 8px 1px repeat-x;
+}
+/* Hangs from the card it belongs to: its top on the card's bottom edge, open to the card. */
+.cm-seam {
+  position: absolute;
+  z-index: 1;
+  right: 12px;
+  top: calc(100% - 1px);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 17px;
+  padding: 0 6px 0 8px;
+  border: 1px solid var(--sep);
+  border-top: 0;
+  border-radius: 0 0 6px 6px;
+  background: var(--bg-elev);
+  color: var(--text-3);
+  font: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+.cm-seam-chev {
+  transform: rotate(90deg);
+  transition: transform 0.15s;
+}
+.cm-seam.on .cm-seam-chev {
+  transform: rotate(-90deg);
+}
+.cm-seam:hover,
+.cm-seam.on {
+  color: var(--accent);
+}
+/* The header's Show/Hide for what's elsewhere: both labels in one place, the longer one's room kept. */
+.conv-all {
+  flex: none;
+  display: inline-grid;
+  font-size: 12px;
+}
+.conv-all > span {
+  grid-area: 1 / 1;
+}
+.conv-all > .gone {
+  visibility: hidden;
 }
 .cm-head-right {
   flex: none;
@@ -4208,11 +4266,24 @@ html.macos .sidebar-title {
 .reader-band .conv-meta {
   gap: 0;
 }
-.band-meta > time,
-.conv-count {
+.band-meta > time {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.conv-count {
+  flex: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+/* The count before the tags: they give way first. */
+.conv-count-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .act-bar {
   flex: none;

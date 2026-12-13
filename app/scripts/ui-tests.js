@@ -1346,30 +1346,95 @@ describe('conversation keyboard', () => {
             .map((c) => (c.classList.contains('reveal-row') ? c.querySelector('.reveal-text')?.textContent?.trim() ?? 'hide' : c.classList.contains('card-slot') ? 'card' : null))
             .filter(Boolean),
         );
-      // a conversation with a reply in Sent between two messages
+      // a conversation with hidden messages between two shown ones (not the user's replies in
+      // Sent: those are behind a tab under their card)
       const rows = page.locator('.folder-layer .row');
       let found = null;
-      for (let i = 0; i < 8 && !found; i++) {
+      let at = -1;
+      for (let i = 0; i < 10 && !found; i++) {
         await rows.nth(i).click();
         await page.waitForSelector('.conv-scroll .card-slot');
         await page.waitForTimeout(250);
         const l = await layout();
-        const at = l.indexOf('1 message in Sent');
-        if (at > 0 && l[at - 1] === 'card' && l[at + 1] === 'card') found = l;
+        at = l.findIndex((x, k) => /^\d+ messages? in /.test(x) && l[k - 1] === 'card' && l[k + 1] === 'card');
+        if (at > 0) found = l;
       }
-      assert.ok(found, 'a reply in Sent between two messages');
-      const before = found.slice(0, found.indexOf('1 message in Sent')).filter((x) => x === 'card').length;
+      assert.ok(found, 'hidden messages between two others');
+      const text = found[at];
+      const where = text.replace(/^\d+ messages? in /, '').split(/, | and /);
+      const before = found.slice(0, at).filter((x) => x === 'card').length;
       const cards = found.filter((x) => x === 'card').length;
-      await page.locator('.reveal-row', { hasText: '1 message in Sent' }).getByRole('button', { name: 'Show' }).click();
+      await page.locator('.reveal-row', { hasText: text }).getByRole('button', { name: 'Show' }).click();
       await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length > c, cards);
       // It comes in where its row was: after the same cards.
       const tags = await page.locator('.conv-scroll .card-slot').evaluateAll((slots) => slots.map((s) => (s.querySelector('.cm-folder')?.textContent ?? '').trim()));
-      assert.equal(tags[before], 'Sent', `the Sent reply is card ${before + 1}: ${tags}`);
+      assert.ok(where.includes(tags[before]), `a message in ${where} is card ${before + 1}: ${tags}`);
       // Hide is where the row was, right above it; and brings the row back.
-      assert.equal((await layout())[found.indexOf('1 message in Sent')], 'hide');
+      assert.equal((await layout())[at], 'hide');
       await page.locator('.reveal-row[data-reveal="hide"] .conv-nav').click();
       await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length === c, cards);
       assert.deepEqual(await layout(), found);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('your replies in Sent are behind a tab under the card they answer, by mouse or keyboard; the header shows them all', async () => {
+    const { page, errors, close } = await open({ threaded: true });
+    try {
+      // a conversation with the user's reply in Sent after one of its messages
+      const rows = page.locator('.folder-layer .row');
+      const tab = page.locator('.conv-scroll .cm-seam').first();
+      for (let i = 0; i < 10 && !(await tab.count()); i++) {
+        await rows.nth(i).click();
+        await page.waitForSelector('.conv-scroll .card-slot');
+        await page.waitForTimeout(250);
+      }
+      assert.ok(await tab.count(), 'a reply in Sent after a message');
+      // No row of their own: just the tab, saying what it does, taking no room.
+      assert.equal(await page.locator('.reveal-row', { hasText: 'in Sent' }).count(), 0);
+      assert.match(await tab.getAttribute('aria-label'), /^Your (reply is|\d+ replies are) in Sent: show/);
+      const slot = tab.locator('xpath=..');
+      assert.equal(await slot.evaluate((s) => s.offsetHeight), await slot.locator('.card-msg').evaluate((c) => c.offsetHeight));
+      const slots = page.locator('.conv-scroll .card-slot');
+      const cards = await slots.count();
+      const card = Number(await tab.evaluate((b) => b.closest('.card-slot').dataset.mid));
+      const top = await tab.evaluate((b) => b.getBoundingClientRect().top);
+      // Clicked: the reply under that card, no Hide row; the tab where it was, pressed.
+      await tab.click();
+      await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length > c, cards);
+      const ids = await slots.evaluateAll((ss) => ss.map((x) => Number(x.dataset.mid)));
+      const next = slots.nth(ids.indexOf(card) + 1);
+      assert.equal((await next.locator('.cm-folder').textContent()).trim(), 'Sent');
+      assert.equal(await next.locator('.card-msg.expanded').count(), 1, 'open, to be read');
+      assert.equal(await page.locator('.reveal-row[data-reveal="hide"]').count(), 0);
+      assert.equal(await tab.getAttribute('aria-pressed'), 'true');
+      assert.equal(await tab.evaluate((b) => b.getBoundingClientRect().top), top, 'it stays where it was');
+      await tab.click();
+      await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length === c, cards);
+      // The keyboard: the tab is on the way down, after its card; Enter shows, and hides.
+      await page.locator('.conv-scroll .conv-nav').first().focus();
+      const onTab = () => page.evaluate(() => document.activeElement?.classList.contains('cm-seam') ?? false);
+      for (let i = 0; i < 20 && !(await onTab()); i++) await page.keyboard.press('ArrowDown');
+      assert.ok(await onTab(), 'reached with the tab keys');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length > c, cards);
+      assert.ok(await onTab(), 'the focus stays on it');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length === c, cards);
+      // The header: everything elsewhere at once, and back; its width doesn't change.
+      const all = page.locator('.conv-head .conv-all');
+      assert.match(await all.innerText(), /^\d+ more/);
+      const width = await all.evaluate((b) => b.getBoundingClientRect().width);
+      await all.click();
+      await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length > c, cards);
+      assert.equal(await page.locator('.reveal-row[data-reveal="show"]').count(), 0, 'nothing hidden');
+      assert.equal(await tab.getAttribute('aria-pressed'), 'true');
+      assert.equal(await all.evaluate((b) => b.getBoundingClientRect().width), width);
+      assert.equal(await all.locator('span:not(.gone)').innerText(), 'Hide');
+      await all.click();
+      await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length === c, cards);
       assert.deepEqual(errors, []);
     } finally {
       await close();
