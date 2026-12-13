@@ -32,6 +32,11 @@ const [chats, setChats] = createSignal<ThreadSummary[]>([]);
 export { chats };
 /** The account a chat is in. */
 export const chatAccount = (t: ThreadSummary) => folderById(t.folderId)?.accountId ?? null;
+/** The accounts that have chats, in the accounts' order. */
+export const accountsWithChats = () => (accounts() ?? []).filter((a) => chats().some((c) => chatAccount(c) === a.id));
+/** Whether there's more than all chats to choose from: chats in more than one account. With
+ *  one, the sidebar holds the chat list itself (`ChatList`'s `aside`), and the rail nothing. */
+export const chatsToChoose = () => accountsWithChats().length > 1;
 /** The chats with a message not read yet (of one account, or all). */
 export const unreadChats = (accountId: number | null = null) =>
   chats().filter((t) => t.unread && (accountId == null || chatAccount(t) === accountId)).length;

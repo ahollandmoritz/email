@@ -32,7 +32,14 @@ function ChatPics(props: { c: ThreadSummary }) {
   );
 }
 
-export function ChatList(props: { onOpen: () => void }) {
+/** What Enter or a double-click on a chat does (the app's: into the chat), set once by `App`,
+ *  so the list works the same in the sidebar. */
+let opener = () => {};
+export const setChatOpener = (f: () => void) => (opener = f);
+
+/** Every chat (or one account's), in the list pane, or (`aside`) in the sidebar's place when
+ *  they're all in one account, so there's no account to choose. */
+export function ChatList(props: { aside?: boolean }) {
   const shown = createMemo(() => {
     const a = chatsAccount();
     return a == null ? chats() : chats().filter((c) => chatAccount(c) === a);
@@ -53,12 +60,13 @@ export function ChatList(props: { onOpen: () => void }) {
       if (next) pick(next);
     } else if (e.key === 'Enter' && at >= 0) {
       e.preventDefault();
-      props.onOpen();
+      opener();
     }
   };
   return (
     <div
       class="chat-list"
+      classList={{ 'chat-list-side': !!props.aside }}
       ref={el}
       tabIndex={0}
       role="listbox"
@@ -79,7 +87,7 @@ export function ChatList(props: { onOpen: () => void }) {
               role="option"
               aria-selected={selectedThreadId() === c.id}
               onClick={() => pick(c)}
-              onDblClick={() => props.onOpen()}
+              onDblClick={() => opener()}
             >
               <ChatPics c={c} />
               <div class="chat-list-text">

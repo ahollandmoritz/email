@@ -5,7 +5,8 @@ import { hint } from '../lib/shortcuts';
 import { createStore } from 'solid-js/store';
 import { api, errorMessage, type Account, type Folder, type FolderRole, type SyncStatus } from '../api';
 import { checkNow, checking, folderById, foldersByAccount, moveAccount, selectedFolderId, selectFolder, syncByAccount, accounts, mainView, setMainView, accountName, accountTitle, mutedAccount, chatsAccount, setChatsAccount } from '../state';
-import { chatAccount, chats, unreadChats } from '../lib/chats';
+import { accountsWithChats, chats, chatsToChoose, unreadChats } from '../lib/chats';
+import { ChatList } from './ChatList';
 import { AccountDot } from './FolderSwitcher';
 import { cancelExport, exportLabel, exportNow } from '../lib/exports';
 import { fmtNum, loadPref, savePref } from '../lib/format';
@@ -13,6 +14,8 @@ import { AlertIcon, BellOffIcon, ChatIcon, CheckIcon, ChevronIcon, FolderIcon, L
 import { tagInfo } from '../lib/tags';
 import { SavedSearchIcon } from './SaveSearch';
 import { ContactSources } from './ContactSources';
+import { ContactList } from './ContactsView';
+import { sourcesToChoose } from '../lib/contactSources';
 import { PasswordDialog } from './PasswordPrompt';
 import { restartToUpdate, updateStatus } from '../lib/updates';
 import { showToast } from './Toast';
@@ -914,6 +917,16 @@ export function Sidebar(props: { flyout?: boolean }) {
           {title()}
         </span>
         <span class="sidebar-top-btns">
+          {/* First, as on the rail (top to bottom there, left to right here): folding the sidebar
+              doesn't reorder the buttons. */}
+          <button
+            class="icon-btn"
+            onClick={() => toggleSidebar()}
+            title={`${props.flyout ? t('sidebar.keepOpen') : t('sidebar.collapse')} (${hint('rail')})`}
+            aria-label={props.flyout ? t('sidebar.keepOpen') : t('sidebar.collapse')}
+          >
+            <SidebarIcon />
+          </button>
           <button
             class="icon-btn"
             classList={{ on: mainView() === 'mail' }}
@@ -935,18 +948,11 @@ export function Sidebar(props: { flyout?: boolean }) {
           >
             <PeopleIcon />
           </button>
-          <button
-            class="icon-btn"
-            onClick={() => toggleSidebar()}
-            title={`${props.flyout ? t('sidebar.keepOpen') : t('sidebar.collapse')} (${hint('rail')})`}
-            aria-label={props.flyout ? t('sidebar.keepOpen') : t('sidebar.collapse')}
-          >
-            <SidebarIcon />
-          </button>
         </span>
       </div>
       <div class="sidebar-scroll">
-        <Show when={!inChats()} fallback={<ChatAccounts />}>
+        {/* Chats: their accounts to choose from, or with one, the chat list itself. */}
+        <Show when={!inChats()} fallback={<Show when={chatsToChoose()} fallback={<ChatList aside />}><ChatAccounts /></Show>}>
         <Show
           when={contacts()}
           fallback={
@@ -963,7 +969,10 @@ export function Sidebar(props: { flyout?: boolean }) {
             </>
           }
         >
-          <ContactSources class="ct-sources-sidebar" />
+          {/* Nothing to choose: the address book's list, not a lone "All contacts". */}
+          <Show when={sourcesToChoose()} fallback={<ContactList aside />}>
+            <ContactSources class="ct-sources-sidebar" />
+          </Show>
         </Show>
         </Show>
       </div>
@@ -1002,7 +1011,7 @@ export function ChatsButton(props: { class: string; size?: number }) {
 /** In Chats, in place of the folders: every account's chats, or one account's (with more than
  *  one account that has some), with how many have unread mail. */
 function ChatAccounts() {
-  const withChats = () => (accounts() ?? []).filter((a) => chats().some((c) => chatAccount(c) === a.id));
+  const withChats = accountsWithChats;
   return (
     <div class="folders chat-accounts" role="list">
       <button class="folder" classList={{ selected: chatsAccount() == null }} onClick={() => setChatsAccount(null)}>

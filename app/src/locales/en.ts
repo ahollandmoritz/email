@@ -1721,6 +1721,10 @@ export const en = {
   frame: {
     resizeSidebar: 'Resize sidebar',
     resizeList: 'Resize message list',
+    /** The same handle in the address book. */
+    resizeContacts: 'Resize contact list',
+    /** And in Chats. */
+    resizeChats: 'Resize chat list',
     /** A toast's link, for a file just saved. */
     showInFolder: 'Show in folder',
     /** Closes a toast. */
@@ -1817,9 +1821,7 @@ export const en = {
   addressBook: {
     title: 'Address book',
     newContact: 'New contact',
-    backToMail: 'Back to mail',
     /** {key} is the shortcut that opens and closes it. */
-    backToMailTitle: 'Back to mail (Esc · {key})',
     search: 'Search names, addresses, companies…',
     searchLabel: 'Search the address book',
     /** The list, for screen readers. */

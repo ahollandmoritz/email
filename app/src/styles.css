@@ -4545,6 +4545,58 @@ body.resizing .app {
   /* the second (folders) button sits in the scroll area's first row on non-mac */
   height: auto;
 }
+/* the switch between Mail and the address book, apart from what the view lists below it */
+.rail-top {
+  padding-bottom: 6px;
+  margin: 0 8px;
+  border-bottom: 1px solid var(--sep);
+}
+.rail-all-folders {
+  margin: 0 auto 2px;
+}
+/* Chats' own on the rail: all of them, then each account's (its marker), a line between. */
+.rail-chats {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 2px 0;
+}
+.rail-chats-acct {
+  margin-top: 9px;
+}
+.rail-chats-acct + .rail-chats-acct {
+  margin-top: 1px;
+}
+.rail-chats > .rail-btn + .rail-chats-acct::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--sep);
+}
+.chat-list.chat-list-side {
+  height: auto;
+  overflow: visible;
+  padding: 0 8px 12px;
+}
+/* Whose contacts, on the rail: an icon each; a Google account and This computer start a group. */
+.ct-sources-rail {
+  align-items: center;
+  padding: 2px 0;
+}
+.ct-sources-rail .rail-btn.heading {
+  margin-top: 9px;
+}
+.ct-sources-rail .rail-btn.heading::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--sep);
+}
 html.macos .rail-top {
   /* first item below the shared title band (see "macOS rail" below) */
   padding-top: calc(var(--search-bar-h) + 6px);
@@ -4780,6 +4832,9 @@ html.macos .app.rail-mode .pane-sidebar::after {
   pointer-events: none;
 }
 html.macos .app.rail-mode .search-bar {
+  padding-left: calc(var(--traffic-lights-end) + 14px - var(--sidebar-w));
+}
+html.macos .app.rail-mode .ct-list > .ct-head {
   padding-left: calc(var(--traffic-lights-end) + 14px - var(--sidebar-w));
 }
 
@@ -7367,23 +7422,65 @@ body.dragging-message * {
   margin-top: 8px;
 }
 
-/* The address book: over the mail, beside the sidebar */
-.contacts-layer {
+/* The address book, a view of its own: its list over the mail's in the list pane (its own search
+   field over the mail's), the contact over the message in the reader pane; the mail stays as it
+   is underneath, out of reach. */
+.app.view-contacts .search-bar {
+  visibility: hidden;
+}
+.contacts-list-layer {
+  z-index: 2;
+  background: var(--bg-list, var(--bg));
+}
+.contacts-list-layer > .ct-list {
+  height: 100%;
+  /* the pane draws the border */
+  border-right: 0;
+}
+.contacts-card-layer {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: var(--sidebar-w);
-  right: 0;
-  z-index: 20;
+  inset: 0;
+  z-index: 5;
   background: var(--bg-reader);
 }
-.contacts {
-  display: grid;
-  grid-template-columns: 320px minmax(0, 1fr);
+.contacts-card-layer > .ct-detail {
   height: 100%;
 }
-.contacts.has-sources {
-  grid-template-columns: 210px 320px minmax(0, 1fr);
+/* No one's contacts to choose between: the list in the sidebar's place, the list pane folded. */
+.app.list-aside .pane-list {
+  visibility: hidden;
+  border-right: 0;
+}
+.ct-list.ct-list-side {
+  background: none;
+  border-right: 0;
+  min-height: 100%;
+}
+.ct-list-side .ct-search-row {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 2px 0 8px;
+  background: var(--bg-sidebar);
+}
+.ct-list-side .ct-rows {
+  overflow: visible;
+  padding: 0 8px 12px;
+}
+.ct-search-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.ct-search-row .ct-search {
+  flex: 1;
+  min-width: 0;
+}
+.ct-list-side .ct-search {
+  margin: 0 0 0 8px;
+}
+.ct-list-side .ct-search-row .icon-btn {
+  margin-right: 6px;
 }
 /* Whose contacts: everyone, a Google account's, one of its groups, this computer's. */
 .ct-sources {
@@ -7394,14 +7491,6 @@ body.dragging-message * {
 /* in the sidebar, in place of the folders, while the address book is open */
 .ct-sources-sidebar {
   padding: 4px 8px 12px;
-}
-/* a column of the address book, when the sidebar is a rail */
-.ct-sources-column {
-  min-height: 0;
-  overflow-y: auto;
-  padding: 14px 8px 12px;
-  border-right: 1px solid var(--sep);
-  background: var(--bg-sidebar);
 }
 .ct-source {
   display: flex;

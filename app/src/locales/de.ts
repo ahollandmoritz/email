@@ -1534,8 +1534,6 @@ export const de = {
   addressBook: {
     title: 'Adressbuch',
     newContact: 'Neuer Kontakt',
-    backToMail: 'Zurück zu den E-Mails',
-    backToMailTitle: 'Zurück zu den E-Mails (Esc · {key})',
     search: 'Namen, Adressen, Firmen suchen…',
     searchLabel: 'Das Adressbuch durchsuchen',
     contacts: 'Kontakte',

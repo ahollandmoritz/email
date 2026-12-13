@@ -6219,7 +6219,7 @@ describe('google contacts', () => {
       await page.keyboard.press('Escape');
       // In the address book: theirs marked; a new one can be saved in Google.
       await page.keyboard.press('ControlOrMeta+Shift+b').catch(() => {});
-      if ((await page.locator('.contacts').count()) === 0) await page.locator('.sidebar [aria-label="Address book"]').click();
+      if ((await page.locator('.ct-list').count()) === 0) await page.locator('.sidebar [aria-label="Address book"]').click();
       await page.locator('.ct-row', { hasText: 'Olivia Hart' }).waitFor();
       await page.locator('.ct-row', { hasText: 'Olivia Hart' }).click();
       assert.match(await page.locator('.ct-where-text').textContent(), /Google Contacts/);
@@ -6301,6 +6301,89 @@ describe('contact groups', () => {
     }
   });
 
+  test('the address book is a view of its own: its list in the list pane, the contact in the reader pane, each with its own list width', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.evaluate(() => {
+        localStorage.setItem('mock.cards', JSON.stringify([{ id: 1, name: 'Jane Doe', emails: ['jane@example.com'], phones: [], company: '', notes: '' }]));
+        localStorage.setItem('mock.google', JSON.stringify({ clientId: 'x.apps.googleusercontent.com', links: [{ accountId: 1, googleEmail: 'john.doe@example.com', synced: 1, error: null, count: 0, groups: [] }] }));
+      });
+      await page.reload();
+      await page.locator('.folder-layer .row').first().waitFor();
+      const box = (sel) => page.locator(sel).boundingBox();
+      const mailList = await box('.pane-list');
+      await page.locator('.sidebar [aria-label="Address book"]').click();
+      await page.locator('.ct-row', { hasText: 'Jane Doe' }).waitFor();
+      await page.waitForTimeout(250); // (the columns slide to its width)
+      // In the panes, not over them; no mail search field or Find bar meanwhile.
+      const list = await box('.pane-list');
+      const ct = await box('.ct-list');
+      assert.equal(Math.round(ct.x), Math.round(list.x));
+      assert.equal(Math.round(ct.width), Math.round(list.width) - 1, 'inside the pane\'s border');
+      assert.ok((await box('.ct-detail')).x >= list.x + list.width - 1, 'the contact in the reader pane');
+      assert.equal(await page.locator('.search-bar').evaluate((e) => getComputedStyle(e).visibility), 'hidden');
+      // Its own width: 320 to start, whatever the mail's; resizing it leaves the mail's alone.
+      assert.equal(Math.round(list.width), 320);
+      const handle = page.locator('[aria-label="Resize contact list"]');
+      const h = await handle.boundingBox();
+      await page.mouse.move(h.x + h.width / 2, h.y + 200);
+      await page.mouse.down();
+      await page.mouse.move(h.x + h.width / 2 + 60, h.y + 200, { steps: 4 });
+      await page.mouse.up();
+      await page.waitForTimeout(250);
+      assert.equal(Math.round((await box('.pane-list')).width), 380);
+      await page.locator('.sidebar [aria-label="Mail"]').click();
+      await page.locator('.ct-list').waitFor({ state: 'detached' });
+      await page.waitForTimeout(250);
+      assert.equal(Math.round((await box('.pane-list')).width), Math.round(mailList.width));
+      // Each kept for next time.
+      await page.reload();
+      await page.locator('.folder-layer .row').first().waitFor();
+      await page.locator('.sidebar [aria-label="Address book"]').click();
+      await page.locator('.ct-list').waitFor();
+      await page.waitForTimeout(250);
+      assert.equal(Math.round((await box('.pane-list')).width), 380);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('with no Google account linked, the address book\'s list is in the sidebar, not a lone "All contacts"', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.evaluate(() => {
+        const card = (id, name) => ({ id, name, emails: [`${name.split(' ')[0].toLowerCase()}@example.com`], phones: [], company: '', notes: '' });
+        localStorage.setItem('mock.cards', JSON.stringify([card(1, 'Jane Doe'), card(2, 'Jim Doe')]));
+        localStorage.removeItem('mock.google');
+      });
+      await page.reload();
+      await page.locator('.sidebar [aria-label="Address book"]').click();
+      // Nothing to choose: the first column holds the list, the contact takes the rest.
+      const side = page.locator('.sidebar .ct-list-side');
+      await side.locator('.ct-row', { hasText: 'Jim Doe' }).waitFor();
+      assert.equal(await page.locator('.ct-sources').count(), 0, 'no lone All contacts');
+      assert.equal(await page.locator('.contacts-list-layer').count(), 0, 'not twice');
+      await page.waitForTimeout(250); // (the columns slide)
+      assert.equal(Math.round((await page.locator('.pane-list').boundingBox()).width), 0, 'the list pane folded away');
+      await side.locator('.ct-row', { hasText: 'Jim Doe' }).click();
+      await page.locator('.ct-detail .ct-big').waitFor();
+      assert.equal(await page.locator('.ct-detail .ct-big').inputValue(), 'Jim Doe');
+      await side.locator('.ct-search').fill('jane');
+      assert.deepEqual(await side.locator('.ct-row .ct-name').allTextContents(), ['Jane Doe']);
+      await side.locator('[aria-label="New contact"]').click();
+      await page.locator('.ct-detail .ct-big').waitFor();
+      assert.equal(await page.locator('.ct-detail .ct-big').inputValue(), '');
+      // With the sidebar as a rail: the list in its own column again, and nothing on the rail.
+      await page.locator('.sidebar [aria-label="Collapse sidebar"]').click();
+      await page.locator('.contacts-list-layer .ct-row').first().waitFor();
+      assert.equal(await page.locator('.rail .ct-sources-rail').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('the address book by Google account and group, with each contact\'s groups on its row', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
@@ -6330,7 +6413,7 @@ describe('contact groups', () => {
       // (One way in: the shortcut and the button both toggle it.)
       const openContacts = async () => {
         await page.locator('.sidebar [aria-label="Address book"]').click();
-        await page.locator('.contacts').waitFor();
+        await page.locator('.ct-list').waitFor();
       };
       await page.reload();
       await openContacts();
@@ -6339,7 +6422,7 @@ describe('contact groups', () => {
       await sources.waitFor();
       assert.equal(await page.locator('.sidebar .acct-section, .sidebar [role="tree"]').count(), 0, 'no folders');
       assert.equal(await page.locator('.sidebar-title').textContent(), 'Contacts');
-      assert.equal(await page.locator('.contacts .ct-sources').count(), 0, 'not twice');
+      assert.equal(await page.locator('.ct-list .ct-sources').count(), 0, 'not twice');
       const rows = async () => (await page.locator('.ct-row .ct-name').allTextContents()).map((t) => t.replace(/G$/, '').trim());
       const source = (name) => sources.locator('.ct-source', { hasText: name });
       // Everyone, each with their groups (Starred first; My Contacts not shown).
@@ -6371,13 +6454,29 @@ describe('contact groups', () => {
       assert.deepEqual(await rows(), ['Olivia Hart']);
       // Back to mail with the Mail button: the folders again.
       await page.locator('.sidebar [aria-label="Mail"]').click();
-      await page.locator('.contacts').waitFor({ state: 'detached' });
+      await page.locator('.ct-list').waitFor({ state: 'detached' });
       assert.equal(await page.locator('.sidebar .ct-sources').count(), 0);
       assert.equal(await page.locator('.sidebar-title').textContent(), 'Mailboxes');
-      // With the sidebar as a rail, the address book has the column itself.
+      // No ×: the Mail button is the way back.
+      await openContacts();
+      assert.equal(await page.locator('.ct-list [aria-label="Back to mail"]').count(), 0);
+      // With the sidebar as a rail: the same switch at its top, and whose contacts as its icons
+      // (no column of the address book's own, no folders button: those are Mail's).
       await page.locator('.sidebar [aria-label="Collapse sidebar"]').click();
-      await page.locator('[aria-label="Address book"]').first().click();
-      await page.locator('.contacts .ct-sources').waitFor();
+      const rail = page.locator('.rail');
+      await rail.locator('.ct-sources-rail').waitFor();
+      assert.equal(await page.locator('.ct-list .ct-sources').count(), 0);
+      assert.equal(await rail.locator('[aria-label="Show all folders"]').count(), 0);
+      assert.equal(await rail.locator('[aria-label="Address book"]').getAttribute('aria-pressed'), 'true');
+      await rail.locator('.ct-source-rail[aria-label^="Familie"]').click();
+      assert.deepEqual(await rows(), ['Noah Becker']);
+      assert.equal(await rail.locator('.ct-source-rail.selected').getAttribute('aria-label'), 'Familie · 1 total');
+      // Mail: its folders on the rail again, and the button for all of them.
+      await rail.locator('[aria-label="Mail"]').click();
+      await page.locator('.ct-list').waitFor({ state: 'detached' });
+      await rail.locator('[aria-label="Show all folders"]').waitFor();
+      assert.equal(await rail.locator('.ct-sources-rail').count(), 0);
+      assert.equal(await rail.locator('[aria-label="Mail"]').getAttribute('aria-pressed'), 'true');
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -6730,11 +6829,12 @@ describe('language', () => {
       await page.waitForSelector('.folder-layer .row');
       // The address book.
       await page.locator('.sidebar [aria-label="Adressebog"]').click();
-      assert.equal((await page.locator('.contacts .ct-title').textContent()).trim(), 'Adressebog');
-      await page.locator('.contacts input[placeholder="Søg i navne, adresser, firmaer…"]').waitFor();
-      await page.locator('.contacts [aria-label="Ny kontakt"]').click();
-      await page.locator('.contacts input[aria-label="Navn"]').waitFor();
-      await page.locator('.contacts .ct-field', { hasText: 'Firma' }).waitFor();
+      // (No Google account linked: its list is in the sidebar, under the sidebar's title.)
+      assert.equal((await page.locator('.sidebar-title').textContent()).trim(), 'Kontakter');
+      await page.locator('.ct-list input[placeholder="Søg i navne, adresser, firmaer…"]').waitFor();
+      await page.locator('.ct-list [aria-label="Ny kontakt"]').click();
+      await page.locator('.ct-detail input[aria-label="Navn"]').waitFor();
+      await page.locator('.ct-detail .ct-field', { hasText: 'Firma' }).waitFor();
       await page.getByRole('button', { name: '+ Tilføj et telefonnummer' }).waitFor();
       assert.equal(await page.getByRole('button', { name: 'Gem', exact: true }).count(), 1);
       await page.keyboard.press('Escape');
@@ -7737,6 +7837,22 @@ describe('favorite folders', () => {
     }
   });
 
+  test('folding the sidebar into the rail keeps its top buttons in the same order', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      // The sidebar button, Mail, the address book: left to right there, top to bottom on the rail.
+      const kinds = (labels) => labels.map((l) => (/sidebar/i.test(l) ? 'sidebar' : l));
+      const sidebar = await page.locator('.sidebar-top-btns button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
+      assert.deepEqual(kinds(sidebar), ['sidebar', 'Mail', 'Address book']);
+      await page.locator('.sidebar [aria-label="Collapse sidebar"]').click();
+      const rail = await page.locator('.rail-top button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
+      assert.deepEqual(kinds(rail), kinds(sidebar));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('the rail shows pinned folders above the account markers', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
@@ -7940,12 +8056,12 @@ describe('address book', () => {
       await page.locator('.folder-layer .row').first().click();
       await page.locator('.pane-reader .reader-subject').waitFor();
       await page.locator('button[aria-label="Address book"]').click();
-      await page.locator('.contacts').waitFor();
+      await page.locator('.ct-list').waitFor();
       await page.locator('button[aria-label="New contact"]').click();
       await page.locator('.ct-big').fill('Nobody Atall');
       await page.locator('input[aria-label="Email 1"]').fill('nobody@nowhere.example');
-      await page.locator('.contacts button', { hasText: 'Show mail' }).click();
-      await page.locator('.contacts').waitFor({ state: 'detached' });
+      await page.locator('.ct-detail button', { hasText: 'Show mail' }).click();
+      await page.locator('.ct-list').waitFor({ state: 'detached' });
       await hasText(page.locator('.search-layer .list-empty-title'), 'No results', 'no results');
       await page.locator('.reader-empty').waitFor();
       assert.equal(await page.locator('.pane-reader .reader-subject, .pane-reader .conv-view').count(), 0, 'nothing from before the search');
@@ -7953,10 +8069,10 @@ describe('address book', () => {
       // From the address book, Mail brings back the folders, and a folder its mail.
       await page.keyboard.press('Escape');
       await page.locator('button[aria-label="Address book"]').click();
-      await page.locator('.contacts').waitFor();
+      await page.locator('.ct-list').waitFor();
       assert.equal(await page.locator('.sidebar button.folder').count(), 0, 'the sidebar lists contacts');
       await page.locator('.sidebar button[aria-label="Mail"]').click();
-      await page.locator('.contacts').waitFor({ state: 'detached' });
+      await page.locator('.ct-list').waitFor({ state: 'detached' });
       await page.locator('.sidebar button.folder').nth(1).click();
       assert.equal(await page.locator('button[aria-label="Address book"]').getAttribute('aria-pressed'), 'false');
       assert.deepEqual(errors, []);
@@ -7972,14 +8088,14 @@ describe('address book', () => {
       const from = (await page.locator('.folder-layer .row.selected .row-from').textContent()).trim();
       await page.keyboard.press('ControlOrMeta+2');
       await page.locator('.sp-card', { hasText: 'Add to contacts' }).click();
-      await page.locator('.contacts').waitFor();
+      await page.locator('.ct-list').waitFor();
       assert.equal(await page.locator('.ct-big').inputValue(), from, 'prefilled with the sender');
       await page.locator('.ct-big').fill(`${from} (work)`);
       await page.locator('.ct-field', { hasText: 'Company' }).locator('input').fill('Acme');
       await page.locator('.ct-actions button', { hasText: 'Save' }).click();
       await hasText(page.locator('.ct-row .ct-name').first(), `${from} (work)`, 'listed');
       await page.keyboard.press('Escape');
-      await page.locator('.contacts').waitFor({ state: 'detached' });
+      await page.locator('.ct-list').waitFor({ state: 'detached' });
       await hasText(page.locator('.sp-card'), 'In contacts', 'the panel knows them now');
 
       const popup = context.waitForEvent('page');
@@ -8589,7 +8705,12 @@ describe('a conversation as a chat', () => {
       assert.deepEqual(people.split(', ').sort(), ['Jane Doe', 'Jim Doe']);
       assert.equal(await hike.locator('.chat-list-pics.group').count(), 1, 'two of the others');
       assert.match(await hike.locator('.chat-list-snippet').innerText(), /^(Jane|Jim): /);
-      assert.equal((await page.locator('.sidebar .chat-accounts .folder.selected .folder-name').innerText()).trim(), 'All chats');
+      // All in one account, so no account to choose: the list is in the sidebar's place, the
+      // list pane folded away, and the rail would show nothing of Chats' own.
+      assert.equal(await page.locator('.sidebar .chat-list-side').count(), 1);
+      assert.equal(await page.locator('.sidebar .chat-accounts').count(), 0);
+      await page.waitForTimeout(250); // (the columns slide)
+      assert.equal(Math.round((await page.locator('.pane-list').boundingBox()).width), 0);
       // Opened: as a chat.
       await rows.filter({ hasText: 'Saturday' }).click();
       await page.locator('.chat .chat-row').first().waitFor();

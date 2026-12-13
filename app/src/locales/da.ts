@@ -1542,8 +1542,6 @@ export const da = {
   addressBook: {
     title: 'Adressebog',
     newContact: 'Ny kontakt',
-    backToMail: 'Tilbage til mail',
-    backToMailTitle: 'Tilbage til mail (Esc · {key})',
     search: 'Søg i navne, adresser, firmaer…',
     searchLabel: 'Søg i adressebogen',
     contacts: 'Kontakter',
