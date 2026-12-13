@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, Match, onCleanup, onMount, Show, Switch } from 'solid-js';
+import { createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js';
 import { startUpdateChecks } from './lib/updates';
 import type { Account, ListSort } from './api';
 import {
@@ -94,11 +94,14 @@ export function App() {
     startUpdateChecks();
   });
 
+  // The folders slid out over the list are Mail's: another view closes them.
+  createEffect(on(mainView, () => setFlyout(false), { defer: true }));
+
   // Ctrl/⌘+1: full ↔ rail · Ctrl/⌘+Shift+1: folder flyout · Ctrl/⌘+G: folder switcher ·
   // Ctrl/⌘+,: settings — plus any single keys given to these in Settings.
   onMount(() => {
     const flyoutKey = () => {
-      if (sidebarMode() === 'rail') setFlyout(flyout() ? false : 'keyboard');
+      if (sidebarMode() === 'rail' && mainView() === 'mail') setFlyout(flyout() ? false : 'keyboard');
     };
     const onKey = (e: KeyboardEvent) => {
       if (document.querySelector('.modal-backdrop')) return;

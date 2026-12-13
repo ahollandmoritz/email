@@ -1774,9 +1774,7 @@ export const en = {
   addressBook: {
     title: 'Address book',
     newContact: 'New contact',
-    backToMail: 'Back to mail',
     /** {key} is the shortcut that opens and closes it. */
-    backToMailTitle: 'Back to mail (Esc · {key})',
     search: 'Search names, addresses, companies…',
     searchLabel: 'Search the address book',
     /** The list, for screen readers. */

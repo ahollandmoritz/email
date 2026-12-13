@@ -6,7 +6,8 @@ import type { Account, Folder } from '../api';
 import { flyout, setFlyout, toggleSidebar } from '../lib/layout';
 import { DRAG } from '../lib/platform';
 import { accountMark, accounts, folderById, foldersByAccount, mainView, selectedFolderId, selectFolder, setMainView, accountName, accountTitle, mutedAccount } from '../state';
-import { BellOffIcon, FoldersIcon, PeopleIcon, RoleIcon, SidebarIcon, TagIcon } from './Icons';
+import { BellOffIcon, FoldersIcon, MailIcon, PeopleIcon, RoleIcon, SidebarIcon, TagIcon } from './Icons';
+import { ContactSources } from './ContactSources';
 import { favorites, openSavedSearch, openSavedSearchId, pinFavorites, savedSearchCount, savedSearchWhere, tagOf, type SavedSearch } from '../lib/favorites';
 import { tagInfo } from '../lib/tags';
 import { SavedSearchIcon } from './SaveSearch';
@@ -137,55 +138,73 @@ function RailAccount(props: { account: Account }) {
 }
 
 /**
- * 48px sidebar: per-account role folders with badges, sync glyph at the bottom. The full tree
- * opens only on request: the folders button or Ctrl/⌘+Shift+1.
+ * 48px sidebar, the full one's narrow form: at the top the same switch between Mail and the
+ * address book as the sidebar's top, then what the view lists there. For Mail, each account's
+ * main folders with badges (the full tree opens only on request: the folders button or
+ * Ctrl/⌘+Shift+1); for the address book, whose contacts. Sync glyph at the bottom.
  */
 export function Rail() {
+  const mail = () => mainView() === 'mail';
+  const contacts = () => mainView() === 'contacts';
   return (
-    <nav class="rail" aria-label={t('sidebar.mailboxes')}>
+    <nav class="rail" aria-label={contacts() ? t('sidebar.contacts') : t('sidebar.mailboxes')}>
       <div class="rail-top" data-tauri-drag-region={DRAG}>
         <button class="rail-btn" title={t('rail.expandKeys', { keys: hint('rail') })} aria-label={t('rail.expand')} onClick={() => toggleSidebar()}>
           <SidebarIcon size={17} />
         </button>
         <button
           class="rail-btn"
-          title={t('rail.allFoldersKeys', { keys: hint('flyout') })}
-          aria-label={t('rail.allFolders')}
-          onClick={(e) => {
-            if (flyout()) {
-              setFlyout(false);
-              return;
-            }
-            setFlyout(e.detail === 0 ? 'keyboard' : 'click');
-          }}
+          classList={{ on: mail() }}
+          title={t('sidebar.mail')}
+          aria-label={t('sidebar.mail')}
+          aria-pressed={mail()}
+          onClick={() => setMainView('mail')}
         >
-          <FoldersIcon size={17} />
+          <MailIcon size={17} />
         </button>
         <button
           class="rail-btn"
-          classList={{ on: mainView() === 'contacts' }}
+          classList={{ on: contacts() }}
           title={t('rail.addressBookKeys', { keys: hint('contacts') })}
           aria-label={t('sidebar.addressBook')}
-          aria-pressed={mainView() === 'contacts'}
-          onClick={() => setMainView(mainView() === 'contacts' ? 'mail' : 'contacts')}
+          aria-pressed={contacts()}
+          onClick={() => setMainView(contacts() ? 'mail' : 'contacts')}
         >
           <PeopleIcon size={17} />
         </button>
       </div>
       <div class="rail-scroll">
-        <Show when={favorites().length > 0}>
-          <div class="rail-favs" classList={{ pinned: pinFavorites() }} aria-label={t('sidebar.favorites')}>
-            <For each={favorites()}>
-              {(x) => {
-                if (x.search) return <RailSearch s={x.search} />;
-                const f = x.folder;
-                const a = (accounts() ?? []).find((y) => y.id === f.accountId);
-                return <RailFolder f={f} acct={a ? accountName(a) : undefined} />;
-              }}
-            </For>
-          </div>
+        <Show when={!contacts()} fallback={<ContactSources rail />}>
+          <button
+            class="rail-btn rail-all-folders"
+            classList={{ on: !!flyout() }}
+            title={t('rail.allFoldersKeys', { keys: hint('flyout') })}
+            aria-label={t('rail.allFolders')}
+            aria-expanded={!!flyout()}
+            onClick={(e) => {
+              if (flyout()) {
+                setFlyout(false);
+                return;
+              }
+              setFlyout(e.detail === 0 ? 'keyboard' : 'click');
+            }}
+          >
+            <FoldersIcon size={17} />
+          </button>
+          <Show when={favorites().length > 0}>
+            <div class="rail-favs" classList={{ pinned: pinFavorites() }} aria-label={t('sidebar.favorites')}>
+              <For each={favorites()}>
+                {(x) => {
+                  if (x.search) return <RailSearch s={x.search} />;
+                  const f = x.folder;
+                  const a = (accounts() ?? []).find((y) => y.id === f.accountId);
+                  return <RailFolder f={f} acct={a ? accountName(a) : undefined} />;
+                }}
+              </For>
+            </div>
+          </Show>
+          <For each={accounts() ?? []}>{(a) => <RailAccount account={a} />}</For>
         </Show>
-        <For each={accounts() ?? []}>{(a) => <RailAccount account={a} />}</For>
       </div>
       <SyncFooter compact />
     </nav>

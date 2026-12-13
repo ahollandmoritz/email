@@ -6374,10 +6374,26 @@ describe('contact groups', () => {
       await page.locator('.contacts').waitFor({ state: 'detached' });
       assert.equal(await page.locator('.sidebar .ct-sources').count(), 0);
       assert.equal(await page.locator('.sidebar-title').textContent(), 'Mailboxes');
-      // With the sidebar as a rail, the address book has the column itself.
+      // No ×: the Mail button is the way back.
+      await openContacts();
+      assert.equal(await page.locator('.contacts [aria-label="Back to mail"]').count(), 0);
+      // With the sidebar as a rail: the same switch at its top, and whose contacts as its icons
+      // (no column of the address book's own, no folders button: those are Mail's).
       await page.locator('.sidebar [aria-label="Collapse sidebar"]').click();
-      await page.locator('[aria-label="Address book"]').first().click();
-      await page.locator('.contacts .ct-sources').waitFor();
+      const rail = page.locator('.rail');
+      await rail.locator('.ct-sources-rail').waitFor();
+      assert.equal(await page.locator('.contacts .ct-sources').count(), 0);
+      assert.equal(await rail.locator('[aria-label="Show all folders"]').count(), 0);
+      assert.equal(await rail.locator('[aria-label="Address book"]').getAttribute('aria-pressed'), 'true');
+      await rail.locator('.ct-source-rail[aria-label^="Familie"]').click();
+      assert.deepEqual(await rows(), ['Noah Becker']);
+      assert.equal(await rail.locator('.ct-source-rail.selected').getAttribute('aria-label'), 'Familie · 1 total');
+      // Mail: its folders on the rail again, and the button for all of them.
+      await rail.locator('[aria-label="Mail"]').click();
+      await page.locator('.contacts').waitFor({ state: 'detached' });
+      await rail.locator('[aria-label="Show all folders"]').waitFor();
+      assert.equal(await rail.locator('.ct-sources-rail').count(), 0);
+      assert.equal(await rail.locator('[aria-label="Mail"]').getAttribute('aria-pressed'), 'true');
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -7731,6 +7747,22 @@ describe('favorite folders', () => {
       await page.reload();
       await page.waitForSelector('.sidebar .favorites .folder');
       assert.deepEqual(await order(), ['Travel', 'Newsletters', 'Receipts'], 'after a reload');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('folding the sidebar into the rail keeps its top buttons in the same order', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      // The sidebar button, Mail, the address book: left to right there, top to bottom on the rail.
+      const kinds = (labels) => labels.map((l) => (/sidebar/i.test(l) ? 'sidebar' : l));
+      const sidebar = await page.locator('.sidebar-top-btns button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
+      assert.deepEqual(kinds(sidebar), ['sidebar', 'Mail', 'Address book']);
+      await page.locator('.sidebar [aria-label="Collapse sidebar"]').click();
+      const rail = await page.locator('.rail-top button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
+      assert.deepEqual(kinds(rail), kinds(sidebar));
       assert.deepEqual(errors, []);
     } finally {
       await close();

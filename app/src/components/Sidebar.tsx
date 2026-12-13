@@ -910,6 +910,16 @@ export function Sidebar(props: { flyout?: boolean }) {
           {contacts() ? t('sidebar.contacts') : t('sidebar.mailboxes')}
         </span>
         <span class="sidebar-top-btns">
+          {/* First, as on the rail (top to bottom there, left to right here): folding the sidebar
+              doesn't reorder the buttons. */}
+          <button
+            class="icon-btn"
+            onClick={() => toggleSidebar()}
+            title={`${props.flyout ? t('sidebar.keepOpen') : t('sidebar.collapse')} (${hint('rail')})`}
+            aria-label={props.flyout ? t('sidebar.keepOpen') : t('sidebar.collapse')}
+          >
+            <SidebarIcon />
+          </button>
           <button
             class="icon-btn"
             classList={{ on: !contacts() }}
@@ -929,14 +939,6 @@ export function Sidebar(props: { flyout?: boolean }) {
             aria-pressed={contacts()}
           >
             <PeopleIcon />
-          </button>
-          <button
-            class="icon-btn"
-            onClick={() => toggleSidebar()}
-            title={`${props.flyout ? t('sidebar.keepOpen') : t('sidebar.collapse')} (${hint('rail')})`}
-            aria-label={props.flyout ? t('sidebar.keepOpen') : t('sidebar.collapse')}
-          >
-            <SidebarIcon />
           </button>
         </span>
       </div>

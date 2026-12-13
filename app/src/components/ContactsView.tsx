@@ -3,8 +3,7 @@ import { batch, createEffect, createMemo, createResource, createSignal, For, Ind
 import { api, errorMessage, type Card, type ContactDay, type Labeled } from '../api';
 import { cards, emptyCard, loadCards, reloadCards } from '../lib/addressBook';
 import { newMessageTo } from '../lib/compose';
-import { chipsOf as chips, contactLinks, inSource, STARRED, where } from '../lib/contactSources';
-import { sidebarMode } from '../lib/layout';
+import { chipsOf as chips, inSource, STARRED, where } from '../lib/contactSources';
 import { hint } from '../lib/shortcuts';
 import { intlLocale, t } from '../locales';
 import { accounts, setMainView, setSearchQuery, setSearchScope } from '../state';
@@ -12,7 +11,6 @@ import { senderPictures } from '../lib/senderIcons';
 import { Avatar } from './Avatar';
 import { googleStatus, reloadGoogleStatus, syncGoogle, syncGoogleSoon } from '../lib/googleContacts';
 import { confirmDialog } from './Actions';
-import { ContactSources } from './ContactSources';
 import { CloseIcon, PeopleIcon, PlusIcon } from './Icons';
 import { focusSearch } from './SearchBar';
 
@@ -63,10 +61,6 @@ export function ContactsView() {
     window.addEventListener('keydown', onKey);
     onCleanup(() => window.removeEventListener('keydown', onKey));
   });
-
-  // Whose contacts (lib/contactSources): chosen in the sidebar, or here when it's a rail.
-  const links = contactLinks;
-  const ownColumn = () => sidebarMode() === 'rail' && links().length > 0;
 
   const shown = createMemo(() => {
     const q = query().trim().toLowerCase();
@@ -216,10 +210,7 @@ export function ContactsView() {
   );
 
   return (
-    <section class="contacts" classList={{ 'has-sources': ownColumn() }} aria-label={t('addressBook.title')}>
-      <Show when={ownColumn()}>
-        <ContactSources class="ct-sources-column" />
-      </Show>
+    <section class="contacts" aria-label={t('addressBook.title')}>
       <div class="ct-list">
         <header class="ct-head">
           <span class="ct-title">
@@ -227,9 +218,6 @@ export function ContactsView() {
           </span>
           <button class="icon-btn" title={t('addressBook.newContact')} aria-label={t('addressBook.newContact')} onClick={() => void newContact()}>
             <PlusIcon />
-          </button>
-          <button class="icon-btn" title={t('addressBook.backToMailTitle', { key: hint('contacts') })} aria-label={t('addressBook.backToMail')} onClick={() => setMainView('mail')}>
-            <CloseIcon />
           </button>
         </header>
         <input

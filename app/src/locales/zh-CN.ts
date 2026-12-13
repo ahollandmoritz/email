@@ -1509,8 +1509,6 @@ export const zhCN = {
   addressBook: {
     title: '通讯录',
     newContact: '新建联系人',
-    backToMail: '返回邮件',
-    backToMailTitle: '返回邮件（Esc · {key}）',
     search: '搜索姓名、地址、公司…',
     searchLabel: '搜索通讯录',
     contacts: '联系人',

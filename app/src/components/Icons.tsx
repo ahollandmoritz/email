@@ -145,6 +145,16 @@ export const PeopleIcon = (p: P) => (
     <path d="M10.5 3.2a2.4 2.4 0 0 1 0 4.6M12 9.8c1.2.5 2 1.7 2.25 3.45" />
   </Svg>
 );
+/** An address book: a card with a person on it, tabs on its edge. All contacts, apart from
+ *  the people icon that switches to the address book. */
+export const ContactsIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="2.25" y="1.75" width="10.5" height="12.5" rx="1.5" />
+    <circle cx="7.5" cy="6.4" r="1.9" />
+    <path d="M4.6 11.6c.4-1.5 1.5-2.35 2.9-2.35s2.5.85 2.9 2.35" />
+    <path d="M14.5 4.25v2M14.5 9.25v2" />
+  </Svg>
+);
 export const HelpIcon = (p: P) => (
   <Svg {...p}>
     <circle cx="8" cy="8" r="6" />

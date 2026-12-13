@@ -3708,6 +3708,31 @@ body.resizing .app {
   /* the second (folders) button sits in the scroll area's first row on non-mac */
   height: auto;
 }
+/* the switch between Mail and the address book, apart from what the view lists below it */
+.rail-top {
+  padding-bottom: 6px;
+  margin: 0 8px;
+  border-bottom: 1px solid var(--sep);
+}
+.rail-all-folders {
+  margin: 0 auto 2px;
+}
+/* Whose contacts, on the rail: an icon each; a Google account and This computer start a group. */
+.ct-sources-rail {
+  align-items: center;
+  padding: 2px 0;
+}
+.ct-sources-rail .rail-btn.heading {
+  margin-top: 9px;
+}
+.ct-sources-rail .rail-btn.heading::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--sep);
+}
 html.macos .rail-top {
   /* first item below the shared title band (see "macOS rail" below) */
   padding-top: calc(var(--search-bar-h) + 6px);
@@ -3943,6 +3968,9 @@ html.macos .app.rail-mode .pane-sidebar::after {
   pointer-events: none;
 }
 html.macos .app.rail-mode .search-bar {
+  padding-left: calc(var(--traffic-lights-end) + 14px - var(--sidebar-w));
+}
+html.macos .app.rail-mode .ct-list > .ct-head {
   padding-left: calc(var(--traffic-lights-end) + 14px - var(--sidebar-w));
 }
 
@@ -6545,9 +6573,6 @@ body.dragging-message * {
   grid-template-columns: 320px minmax(0, 1fr);
   height: 100%;
 }
-.contacts.has-sources {
-  grid-template-columns: 210px 320px minmax(0, 1fr);
-}
 /* Whose contacts: everyone, a Google account's, one of its groups, this computer's. */
 .ct-sources {
   display: flex;
@@ -6557,14 +6582,6 @@ body.dragging-message * {
 /* in the sidebar, in place of the folders, while the address book is open */
 .ct-sources-sidebar {
   padding: 4px 8px 12px;
-}
-/* a column of the address book, when the sidebar is a rail */
-.ct-sources-column {
-  min-height: 0;
-  overflow-y: auto;
-  padding: 14px 8px 12px;
-  border-right: 1px solid var(--sep);
-  background: var(--bg-sidebar);
 }
 .ct-source {
   display: flex;
