@@ -2098,7 +2098,10 @@ impl Store {
         changes: &[FlagChange],
         label_folders: &std::collections::HashMap<String, i64>,
     ) -> Result<Vec<i64>> {
-        let mut changed = std::collections::BTreeSet::from([folder_id]);
+        // Only folders where something changed: without CONDSTORE every message's flags come on
+        // every pass, mostly as they were, and a change reported for each folder each time keeps
+        // every window reloading.
+        let mut changed = std::collections::BTreeSet::new();
         let mut db = self.db_for_sync(epoch)?;
         let tx = db.transaction()?;
         {
@@ -2108,7 +2111,8 @@ impl Store {
             let mut find_remote = tx.prepare_cached(
                 "SELECT e.message_id, e.date FROM entries e WHERE e.folder_id=?1 AND e.remote_id=?2",
             )?;
-            let mut set = tx.prepare_cached("UPDATE messages SET flags=?2, keywords=?3 WHERE id=?1")?;
+            let mut set =
+                tx.prepare_cached("UPDATE messages SET flags=?2, keywords=?3 WHERE id=?1 AND (flags IS NOT ?2 OR keywords IS NOT ?3)")?;
             for c in changes {
                 let found: Option<(i64, i64)> = match &c.remote_id {
                     Some(r) => find_remote.query_row(params![folder_id, r], |r| Ok((r.get(0)?, r.get(1)?))).optional()?,
@@ -2117,7 +2121,9 @@ impl Store {
                 let Some((id, date)) = found else {
                     continue;
                 };
-                set.execute(params![id, c.flags, server_keywords(&tx, id, &c.keywords)?])?;
+                if set.execute(params![id, c.flags, server_keywords(&tx, id, &c.keywords)?])? > 0 {
+                    changed.insert(folder_id);
+                }
                 if let Some(labels) = &c.labels {
                     apply_gmail_labels(&tx, id, folder_id, date, labels, label_folders, &mut changed)?;
                 }
@@ -6644,6 +6650,31 @@ mod tests {
         assert_eq!(now, ["AAMk1", "AAMk2"], "the IMAP folders are gone");
         store.sync_folder_list_from(acct.id, &[lf("AAMk2", "Sent Items", Some(FolderRole::Sent))], true).unwrap();
         assert_eq!(raw().len(), 2, "complete, but without an Inbox: a glitch, nothing removed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flags_that_come_in_unchanged_change_nothing() {
+        // A server without CONDSTORE sends every message's flags on every pass.
+        let dir = std::env::temp_dir().join(format!("mail-core-flags-unchanged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Outlook, "h", 993).unwrap();
+        let lf = |name: &str, role| ListedFolder { raw_name: name.into(), path: vec![name.into()], role, selectable: true };
+        store.sync_folder_list(acct.id, &[lf("INBOX", Some(FolderRole::Inbox))]).unwrap();
+        let inbox = store.folders(acct.id).unwrap()[0].id;
+        let none = HashMap::new();
+        store.upsert_headers(acct.id, inbox, &[rec(1, 101, &[]), rec(2, 102, &[])], &none).unwrap();
+        let all = |f: i64| vec![
+            FlagChange { uid: 1, remote_id: None, flags: f, ..Default::default() },
+            FlagChange { uid: 2, remote_id: None, flags: 0, ..Default::default() },
+        ];
+        store.update_flags(inbox, &all(0), &none).unwrap();
+        let writes = || -> i64 { store.db().query_row("SELECT total_changes()", [], |r| r.get(0)).unwrap() };
+        let before = writes();
+        assert!(store.update_flags(inbox, &all(0), &none).unwrap().is_empty(), "as they were: no folder changed");
+        assert_eq!(writes(), before, "and nothing written");
+        assert_eq!(store.update_flags(inbox, &all(flags::SEEN), &none).unwrap(), [inbox], "one read elsewhere");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
