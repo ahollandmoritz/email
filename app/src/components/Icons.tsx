@@ -299,6 +299,14 @@ export const ChatIcon = (p: P) => (
     <path d="M5 6.25h6M5 8.5h3.5" />
   </Svg>
 );
+/** All chats: two bubbles, one behind the other, apart from the single one that switches to
+ *  Chats. */
+export const ChatsIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M3 6h6.25a1.25 1.25 0 0 1 1.25 1.25v3.5A1.25 1.25 0 0 1 9.25 12H6.25L3.75 14v-2H3a1.25 1.25 0 0 1-1.25-1.25v-3.5A1.25 1.25 0 0 1 3 6Z" />
+    <path d="M5.25 6V3.75A1.25 1.25 0 0 1 6.5 2.5h6.25A1.25 1.25 0 0 1 14 3.75v3.5a1.25 1.25 0 0 1-1.25 1.25h-.5v1.75l-1.75-1.4" />
+  </Svg>
+);
 /** Send, in a chat's box: an arrow up. */
 export const ArrowUpIcon = (p: P) => (
   <Svg {...p}>

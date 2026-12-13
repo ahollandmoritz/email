@@ -7,7 +7,7 @@ import type { Account, Folder } from '../api';
 import { flyout, setFlyout, toggleSidebar } from '../lib/layout';
 import { DRAG } from '../lib/platform';
 import { accountMark, accounts, folderById, foldersByAccount, mainView, selectedFolderId, selectFolder, setMainView, accountName, accountTitle, mutedAccount, chatsAccount, setChatsAccount } from '../state';
-import { BellOffIcon, ChatIcon, FoldersIcon, MailIcon, PeopleIcon, RoleIcon, SidebarIcon, TagIcon } from './Icons';
+import { BellOffIcon, ChatsIcon, FoldersIcon, MailIcon, PeopleIcon, RoleIcon, SidebarIcon, TagIcon } from './Icons';
 import { ContactSources } from './ContactSources';
 import { sourcesToChoose } from '../lib/contactSources';
 import { accountsWithChats, chatsToChoose, unreadChats } from '../lib/chats';
@@ -153,7 +153,7 @@ function RailChats() {
         aria-label={tip(t('chat.allChats'), unreadChats())}
         onClick={() => setChatsAccount(null)}
       >
-        <ChatIcon size={17} />
+        <ChatsIcon size={17} />
         <Show when={unreadChats() > 0}>
           <span class="rail-badge">{compact(unreadChats())}</span>
         </Show>

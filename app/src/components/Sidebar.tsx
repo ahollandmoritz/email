@@ -10,7 +10,7 @@ import { ChatList } from './ChatList';
 import { AccountDot } from './FolderSwitcher';
 import { cancelExport, exportLabel, exportNow } from '../lib/exports';
 import { fmtNum, loadPref, savePref } from '../lib/format';
-import { AlertIcon, BellOffIcon, ChatIcon, CheckIcon, ChevronIcon, FolderIcon, LockIcon, MailIcon, PeopleIcon, RefreshIcon, RoleIcon, SidebarIcon, TagIcon } from './Icons';
+import { AlertIcon, BellOffIcon, ChatIcon, ChatsIcon, CheckIcon, ChevronIcon, FolderIcon, LockIcon, MailIcon, PeopleIcon, RefreshIcon, RoleIcon, SidebarIcon, TagIcon } from './Icons';
 import { tagInfo } from '../lib/tags';
 import { SavedSearchIcon } from './SaveSearch';
 import { ContactSources } from './ContactSources';
@@ -1016,7 +1016,7 @@ function ChatAccounts() {
     <div class="folders chat-accounts" role="list">
       <button class="folder" classList={{ selected: chatsAccount() == null }} onClick={() => setChatsAccount(null)}>
         <span class="folder-icon">
-          <ChatIcon size={16} />
+          <ChatsIcon size={16} />
         </span>
         <span class="folder-name">{t('chat.allChats')}</span>
         <Badge n={unreadChats()} />
