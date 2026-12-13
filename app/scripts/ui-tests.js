@@ -3134,6 +3134,37 @@ describe('settings in every window', () => {
 });
 
 describe('mac title band', () => {
+  test('the sidebar button stays where it is as the sidebar folds and unfolds; on a Mac, under the traffic lights', async () => {
+    for (const query of ['', '&mac']) {
+      const { page, errors, close } = await open({ threaded: false, query });
+      try {
+        const centre = async (sel) => {
+          const b = await page.locator(sel).first().boundingBox();
+          return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
+        };
+        const open_ = await centre('.sidebar-toggle');
+        await page.locator('.sidebar-toggle').click();
+        await page.waitForSelector('.app.rail-mode');
+        await page.waitForTimeout(300);
+        const folded = await centre('.rail-top .rail-btn');
+        assert.deepEqual(open_, folded, `the same place, folded or not${query}`);
+        if (query) {
+          // The band the traffic lights sit in (as far down as the search row beside it) is theirs.
+          const band = await page.locator('.search-bar').first().boundingBox();
+          await page.locator('.rail-top .rail-btn').first().click();
+          await page.waitForSelector('.app:not(.rail-mode)');
+          await page.waitForTimeout(300);
+          for (const b of await page.locator('.sidebar-top button').all()) {
+            assert.ok((await b.boundingBox()).y >= band.y + band.height, 'no button beside the lights');
+          }
+        }
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    }
+  });
+
   test('with the sidebar folded, the rail top is the colour of the search row beside it', async () => {
     const { page, errors, close } = await open({ threaded: false, query: '&mac' });
     try {
