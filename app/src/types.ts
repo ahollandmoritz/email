@@ -466,6 +466,10 @@ export interface ThreadSummary {
   subject: string;
   /** sender display names (or addresses), most recent first, unique, max 4 */
   participants: string[];
+  /** everyone in it but the user, senders and recipients, each address once, newest first, max 8 */
+  members: Addr[];
+  /** who wrote the newest message */
+  latestFrom: Addr;
   /** the newest one from someone else (ours when all are): the conversation's picture */
   fromAddr?: string;
   /** the newest message's recipients (To, then Cc): shown when all of it is ours */

@@ -8512,7 +8512,18 @@ describe('a conversation as a chat', () => {
       await page.waitForFunction(() => document.querySelectorAll('.chat-list-row').length === 2);
       assert.equal(await page.locator('.folder-layer').evaluate((e) => getComputedStyle(e).visibility), 'hidden');
       assert.deepEqual((await rows.locator('.chat-list-subject').allInnerTexts()).sort(), ['Hike on Sunday?', 'Saturday']);
-      assert.match(await rows.filter({ hasText: 'Saturday' }).locator('.chat-list-people').innerText(), /Jane Doe/);
+      // Each: its subject first, then the others in it (never the user, however their name is
+      // written), then the newest message, with who wrote it when there are several others.
+      const saturday = rows.filter({ hasText: 'Saturday' });
+      assert.match(await saturday.locator('.chat-list-text').innerText(), /^Saturday\n/);
+      assert.equal(await saturday.locator('.chat-list-people').innerText(), 'Jane Doe');
+      assert.equal(await saturday.locator('.chat-list-pics .avatar').count(), 1);
+      const hike = rows.filter({ hasText: 'Hike' });
+      const people = await hike.locator('.chat-list-people').innerText();
+      assert.doesNotMatch(people, /John/);
+      assert.deepEqual(people.split(', ').sort(), ['Jane Doe', 'Jim Doe']);
+      assert.equal(await hike.locator('.chat-list-pics.group').count(), 1, 'two of the others');
+      assert.match(await hike.locator('.chat-list-snippet').innerText(), /^(Jane|Jim): /);
       assert.equal((await page.locator('.sidebar .chat-accounts .folder.selected .folder-name').innerText()).trim(), 'All chats');
       // Opened: as a chat.
       await rows.filter({ hasText: 'Saturday' }).click();

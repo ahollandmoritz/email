@@ -2628,12 +2628,13 @@ body.resizing iframe {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.chat-list-people {
+/* What it's about, first; bold while something in it is unread. */
+.chat-list-subject {
   flex: 1;
   font-size: 13.5px;
   font-weight: 500;
 }
-.chat-list-row.unread .chat-list-people {
+.chat-list-row.unread .chat-list-subject {
   font-weight: 700;
 }
 .chat-list-date {
@@ -2642,7 +2643,7 @@ body.resizing iframe {
   color: var(--rs-muted, var(--text-3));
   font-variant-numeric: tabular-nums;
 }
-.chat-list-subject {
+.chat-list-people {
   font-size: 12.5px;
   line-height: 17px;
 }
@@ -2651,6 +2652,31 @@ body.resizing iframe {
   font-size: 12.5px;
   line-height: 17px;
   color: var(--rs-muted, var(--text-3));
+}
+.chat-list-who {
+  color: var(--rs-text, var(--text-2));
+}
+/* Who it's with: one picture, or two of the others', one over the other's corner. */
+.chat-list-pics {
+  flex: none;
+  position: relative;
+  width: 40px;
+  height: 40px;
+}
+.chat-list-pics.group > :first-child {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+.chat-list-pics.group > :last-child {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  box-shadow: 0 0 0 2px var(--row-bg, var(--bg-list));
+  border-radius: 50%;
+}
+.chat-list-row:hover .chat-list-pics.group > :last-child {
+  box-shadow: 0 0 0 2px var(--row-bg, var(--bg-subtle));
 }
 /* Unread: a dot at the end of the last line (its room kept, so the text doesn't move). */
 .chat-list-dot {

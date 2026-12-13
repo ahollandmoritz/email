@@ -1131,6 +1131,8 @@ export const en = {
     /** Its button's count, for screen readers. */
     unreadChats: '{n} with unread messages',
     allChats: 'All chats',
+    /** Before the newest message in a chat's row: who wrote it. */
+    lastFrom: '{name}:',
     noChats: 'No chats here. Turn on Chat in a conversation to find it here too: it stays where it is.',
   },
   /** The strip with the sender at the top of a message, once its header has scrolled away. */

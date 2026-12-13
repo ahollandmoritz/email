@@ -298,6 +298,11 @@ pub struct ThreadSummary {
     pub folder_id: i64,
     pub subject: String,
     pub participants: Vec<String>,
+    /// Everyone in it but the user, senders and recipients, each address once (its name from
+    /// the newest message that has one), the newest first, at most 8: a chat's members.
+    pub members: Vec<Addr>,
+    /// Who wrote the newest message.
+    pub latest_from: Addr,
     /// The address of the newest one from someone else (ours when all are ours): the
     /// conversation's picture.
     pub from_addr: String,

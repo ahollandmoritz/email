@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
-import type { ThreadSummary } from '../api';
+import type { Addr, ThreadSummary } from '../api';
 import { t } from '../locales';
 import { chatAccount, chats } from '../lib/chats';
 import { smartDate } from '../lib/format';
@@ -13,6 +13,24 @@ import { selectedRowVars } from './MessageList';
 
 /** A subject without its "Re:", "Fwd:" (and other languages'), which every reply adds. */
 export const bareSubject = (s: string) => s.replace(/^\s*(?:(?:re|fw|fwd|aw|sv|vs|antw|wg|tr)\s*(?:\[\d+\])?\s*:\s*)+/i, '').trim();
+
+const nameOf = (a: Addr) => a.name || a.addr;
+const firstName = (a: Addr) => (a.name || a.addr).split(/[\s@]/)[0];
+
+/** Who a chat is with: the other person's picture, or two of the others', one over the other.
+ *  Never the user's own (with no one else in it, the newest message's writer). */
+function ChatPics(props: { c: ThreadSummary }) {
+  const who = () => (props.c.members.length ? props.c.members : [props.c.latestFrom]);
+  const vouched = (a: Addr) => a.addr.toLowerCase() === props.c.fromAddr?.toLowerCase() && props.c.fromVouched;
+  return (
+    <div class="chat-list-pics" classList={{ group: who().length > 1 }} aria-hidden="true">
+      <Show when={who().length > 1} fallback={<Avatar name={who()[0]!.name} addr={who()[0]!.addr} size={40} vouched={vouched(who()[0]!)} lazy />}>
+        <Avatar name={who()[0]!.name} addr={who()[0]!.addr} size={27} vouched={vouched(who()[0]!)} lazy />
+        <Avatar name={who()[1]!.name} addr={who()[1]!.addr} size={27} vouched={vouched(who()[1]!)} lazy />
+      </Show>
+    </div>
+  );
+}
 
 export function ChatList(props: { onOpen: () => void }) {
   const shown = createMemo(() => {
@@ -63,15 +81,24 @@ export function ChatList(props: { onOpen: () => void }) {
               onClick={() => pick(c)}
               onDblClick={() => props.onOpen()}
             >
-              <Avatar name={c.participants[0] ?? null} addr={c.fromAddr ?? ''} size={34} vouched={c.fromVouched} lazy />
+              <ChatPics c={c} />
               <div class="chat-list-text">
+                {/* What it's about first, then who it's with, then what was said last (and by
+                    whom: the user, or which of the others when there are several). */}
                 <div class="chat-list-top">
-                  <span class="chat-list-people">{c.participants.join(', ') || (c.fromAddr ?? '')}</span>
+                  <span class="chat-list-subject">{bareSubject(c.subject) || t('common.noSubject')}</span>
                   <span class="chat-list-date">{smartDate(c.date)}</span>
                 </div>
-                <div class="chat-list-subject">{bareSubject(c.subject) || t('common.noSubject')}</div>
+                <div class="chat-list-people">{c.members.map(nameOf).join(', ') || nameOf(c.latestFrom)}</div>
                 <div class="chat-list-bottom">
-                  <span class="chat-list-snippet">{c.snippet ?? ''}</span>
+                  <span class="chat-list-snippet">
+                    {(() => {
+                      const mineLast = !c.members.some((m) => m.addr.toLowerCase() === c.latestFrom.addr.toLowerCase());
+                      const who = mineLast ? t('chat.you') : c.members.length > 1 ? firstName(c.latestFrom) : null;
+                      return who ? <span class="chat-list-who">{t('chat.lastFrom', { name: who })} </span> : null;
+                    })()}
+                    {c.snippet ?? ''}
+                  </span>
                   <span class="chat-list-dot" aria-hidden="true" />
                 </div>
               </div>

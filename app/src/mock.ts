@@ -5,6 +5,7 @@
 // or `?limited` for a connection-limit refusal.
 
 import type {
+  Addr,
   SenderCheck,
   Identity,
   Account,
@@ -1407,11 +1408,27 @@ export function createMockBackend(): Backend {
       seenAddrs.add(m.fromAddr.toLowerCase());
       if (first && !participants.includes(n)) participants.push(n);
     }
+    // Everyone but the user (as the core): senders and recipients, each address once.
+    const me = accounts.find((a) => a.id === folders.get(folderId)?.accountId)?.email.toLowerCase();
+    const members: Addr[] = [];
+    const seenMembers = new Set<string>(me ? [me] : []);
+    for (let i = all.length - 1; i >= 0; i--) {
+      const m = all[i]!;
+      for (const a of [{ name: m.fromName || null, addr: m.fromAddr }, ...(m.to ?? [])]) {
+        const k = a.addr.toLowerCase();
+        if (!k || seenMembers.has(k)) continue;
+        seenMembers.add(k);
+        members.push({ name: a.name, addr: a.addr });
+      }
+    }
+    const latest = all[all.length - 1] ?? newestInFolder;
     return {
       id: tid,
       folderId,
       subject: first?.subject ?? newestInFolder.subject,
       participants,
+      members: members.slice(0, 8),
+      latestFrom: { name: latest.fromName || null, addr: latest.fromAddr },
       fromAddr: all[all.length - 1]?.fromAddr ?? newestInFolder.fromAddr,
       fromVouched: vouchedFor(all[all.length - 1] ?? newestInFolder),
       to: (all[all.length - 1] ?? newestInFolder).to ?? [],

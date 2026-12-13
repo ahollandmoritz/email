@@ -1157,6 +1157,31 @@ fn thread_summary(
         }
     }
     participants.truncate(4);
+    // Everyone but the user, recipients too (one who hasn't written yet is in it all the same).
+    let mut members: Vec<Addr> = Vec::new();
+    let mut at = std::collections::HashMap::new();
+    at.insert(me.to_string(), usize::MAX);
+    for r in rows.iter().rev() {
+        let from = Addr { name: (!r.2.is_empty()).then(|| r.2.clone()), addr: r.3.clone() };
+        for a in std::iter::once(from).chain(crate::contacts::parse_list(&r.10)) {
+            if a.addr.is_empty() {
+                continue;
+            }
+            match at.get(&a.addr.to_lowercase()) {
+                Some(&i) if i != usize::MAX => {
+                    if members[i].name.is_none() {
+                        members[i].name = a.name;
+                    }
+                }
+                Some(_) => {}
+                None => {
+                    at.insert(a.addr.to_lowercase(), members.len());
+                    members.push(a);
+                }
+            }
+        }
+    }
+    members.truncate(8);
     let mut seen_ids = std::collections::HashSet::new();
     let count = rows.iter().filter(|r| r.7.as_ref().is_none_or(|m| seen_ids.insert(m.clone()))).count();
     // Replied/forwarded describe the newest message from someone else.
@@ -1169,6 +1194,8 @@ fn thread_summary(
         folder_id,
         subject: first.1.clone(),
         participants,
+        members,
+        latest_from: Addr { name: (!latest.2.is_empty()).then(|| latest.2.clone()), addr: latest.3.clone() },
         from_addr: incoming.map(|i| rows[i].3.clone()).unwrap_or_else(|| latest.3.clone()),
         from_vouched: incoming.map_or(latest.11, |i| rows[i].11),
         to: crate::contacts::parse_list(&latest.10),
@@ -6585,6 +6612,42 @@ mod tests {
         let t = &store.list_threads(inbox, ThreadScope::default(), 0, 10).unwrap().threads[0];
         assert_eq!(t.message_count, 3);
         assert_eq!(t.participants, vec!["Jane M. Doe", "Jim Doe"], "Jane once, by the name she last wrote under");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_chats_members_are_everyone_in_it_but_the_user() {
+        let dir = std::env::temp_dir().join(format!("mail-core-members-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "h", 993).unwrap();
+        store
+            .sync_folder_list(acct.id, &[ListedFolder { raw_name: "INBOX".into(), path: vec!["INBOX".into()], role: Some(FolderRole::Inbox), selectable: true }])
+            .unwrap();
+        let inbox = store.folders(acct.id).unwrap()[0].id;
+        let mk = |uid: u32, mid: &str, irt: Option<&str>, name: &str, addr: &str, to: &str| HeaderRecord {
+            gm_msgid: None,
+            gm_labels: None,
+            message_id: Some(mid.into()),
+            in_reply_to: irt.map(Into::into),
+            refs: irt.map(Into::into),
+            from_name: name.into(),
+            from_addr: addr.into(),
+            to_addrs: to.into(),
+            ..rec(uid, 0, &[])
+        };
+        store
+            .upsert_headers(acct.id, inbox, &[
+                mk(1, "a@example.com", None, "Jane Doe", "jane@example.org", "John Doe <john.doe@example.com>, Jim Doe <jim@example.org>"),
+                mk(2, "b@example.com", Some("<a@example.com>"), "John Doe", "John.Doe@example.com", "jane@example.org, jim@example.org"),
+            ], &HashMap::new())
+            .unwrap();
+        let t = &store.list_threads(inbox, ThreadScope::default(), 0, 10).unwrap().threads[0];
+        // Not John (whatever the case of his address); Jim, who hasn't written, is; each once,
+        // with the name a message gave them.
+        let names: Vec<_> = t.members.iter().map(|a| (a.name.as_deref(), a.addr.as_str())).collect();
+        assert_eq!(names, vec![(Some("Jane Doe"), "jane@example.org"), (Some("Jim Doe"), "jim@example.org")]);
+        assert_eq!(t.latest_from.addr, "John.Doe@example.com");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
