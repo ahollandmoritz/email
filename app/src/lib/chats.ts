@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createRoot, createSignal, on } from 'solid-js';
 import { api, events, type ThreadSummary } from '../api';
-import { accounts, folderById, foldersByAccount } from '../state';
+import { accounts, chatsAccount, folderById, foldersByAccount, setChatsAccount } from '../state';
 import { localSetting } from './settings';
 
 /** The conversations shown as a chat on this computer only, by thread id (the newest 500):
@@ -80,6 +80,13 @@ export function watchChats(): void {
         .join(','),
     );
     createEffect(on([chatThreads, () => accounts()?.length, folders], reload));
+    // The account chosen in Chats no longer has any (its last turned off, moved, deleted):
+    // back to all of them. Else the list stays filtered to nothing, and with chats left in one
+    // account only there's no account list on screen to undo it.
+    createEffect(() => {
+      const a = chatsAccount();
+      if (a != null && !accountsWithChats().some((x) => x.id === a)) setChatsAccount(null);
+    });
   });
   void events.onMessagesChanged(reload);
 }

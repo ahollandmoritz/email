@@ -8750,6 +8750,35 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('Chats by account: when the account chosen has none left, all chats again', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      // A chat in each of two accounts.
+      await page.locator('.row', { hasText: 'Saturday' }).first().waitFor();
+      await openChat(page, 'Saturday');
+      const second = page.locator('.sidebar .account').nth(1);
+      await second.locator('.folder', { hasText: 'Inbox' }).first().click();
+      await page.locator('.folder-layer .row').first().click();
+      await page.locator('.conv-head .chat-switch').click();
+      await page.locator('.chat-row').first().waitFor();
+      // Chats: both accounts to choose from; the second one's only.
+      await page.locator('.sidebar-top-btns button[aria-label^="Chats"]').click();
+      const accounts = page.locator('.sidebar .chat-accounts .folder');
+      await page.waitForFunction(() => document.querySelectorAll('.sidebar .chat-accounts .folder').length === 3);
+      await accounts.nth(2).click();
+      await page.waitForFunction(() => document.querySelectorAll('.chat-list-row').length === 1);
+      // Its chat turned off: chats are left in one account only, so the list is in the sidebar,
+      // and it's all of them again, not still that account's (none).
+      await page.locator('.chat-list-row').first().click();
+      await page.locator('.conv-head .chat-switch').click();
+      await page.locator('.sidebar .chat-list-side .chat-list-row', { hasText: 'Saturday' }).waitFor();
+      assert.equal(await page.locator('.chat-list-row').count(), 1);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('signatures that aren\'t learned go: one under a sign-off and the sender\'s name, and one in a signature container; a quote header without colons too', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {
