@@ -8857,6 +8857,8 @@ describe('a conversation as a chat', () => {
       await page.keyboard.press('Enter');
       const mine = page.locator('.chat-row.mine').last();
       await mine.locator('.chat-quote').waitFor();
+      // (Its copy in Sent: the bubble shown while it's sent has nothing on it to use yet.)
+      await page.locator('.chat-row.pending').waitFor({ state: 'detached' });
       const before = (await sent()).length;
       // Answering it: over the box, and in the reply, only "Yes, two packets", not Jim's message too.
       await reply(mine.locator('.chat-bubble'));
@@ -9302,6 +9304,47 @@ describe('a conversation as a chat', () => {
       await toast.getByRole('button', { name: 'Undo' }).click();
       await page.locator('.chat-row').nth(7).waitFor({ state: 'detached' });
       assert.equal(await box.inputValue(), 'See you there!\nI’ll bring coffee.\n\nJane, too?');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('what is sent is a bubble at once, greyed while it is being sent; its copy takes its place, nothing moving', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      const rows = page.locator('.chat-row');
+      const before = await rows.count();
+      // Queuing it waits a while (the core can be busy): the bubble doesn't.
+      await page.evaluate(() => window.__replyDelay(1500));
+      await page.evaluate(() => {
+        window.__blanked = false;
+        new MutationObserver(() => {
+          if (document.querySelector('.chat-row.mine .chat-bubble.loading')) window.__blanked = true;
+        }).observe(document.querySelector('.chat-scroll'), { subtree: true, childList: true, attributes: true });
+      });
+      await page.locator('.chat-box textarea').click();
+      await page.keyboard.type('On my way');
+      await page.keyboard.press('Enter');
+      const last = rows.last();
+      assert.equal(await rows.count(), before + 1, 'there at once');
+      assert.deepEqual(await last.evaluate((r) => [...r.classList].filter((c) => ['mine', 'sending', 'pending'].includes(c))), ['mine', 'sending', 'pending']);
+      assert.equal(await last.locator('.chat-bubble').innerText(), 'On my way');
+      assert.equal(await last.locator('.chat-bubble').evaluate((b) => getComputedStyle(b).opacity), '0.6');
+      assert.match(await last.locator('.chat-meta').innerText(), /Sending/);
+      await page.waitForTimeout(300); // (slid in)
+      const top = await last.locator('.chat-bubble').evaluate((b) => b.getBoundingClientRect().top);
+      // Its copy in Sent in its place: one bubble, never blank, where it was; still greyed until it's gone.
+      await page.locator('.toast', { hasText: 'Sending…' }).waitFor();
+      await page.locator('.chat-row.pending').waitFor({ state: 'detached' });
+      assert.equal(await rows.count(), before + 1);
+      assert.ok(Number(await last.getAttribute('data-mid')) > 0, 'the copy');
+      assert.equal(await last.locator('.chat-bubble').innerText(), 'On my way');
+      assert.equal(await last.evaluate((r) => r.classList.contains('sending')), true);
+      assert.equal(await last.evaluate((r) => r.classList.contains('came-in')), false, 'not sliding in again');
+      assert.ok(Math.abs((await last.locator('.chat-bubble').evaluate((b) => b.getBoundingClientRect().top)) - top) < 1, 'not moved');
+      assert.equal(await page.evaluate(() => window.__blanked), false, 'never blank');
       assert.deepEqual(errors, []);
     } finally {
       await close();

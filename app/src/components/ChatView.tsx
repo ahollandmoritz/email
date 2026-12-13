@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { createStore } from 'solid-js/store';
-import { api, errorMessage, type FileInfo, type FolderRole, type MessageDetail, type MessageSummary } from '../api';
+import { api, errorMessage, type Attachment, type FileInfo, type FolderRole, type MessageDetail, type MessageSummary } from '../api';
 import { createMessageBody } from '../lib/body';
 import { PICTURE, commonTail, mayBeReaction, newText, pictureLine, reactionEmoji, withoutSignOff, withoutTail } from '../lib/chat';
 import { GMAIL_LIMIT, QUOTE_STYLE, sendingToast, sendReplyNow } from '../lib/compose';
@@ -219,6 +219,9 @@ export function ChatView(props: {
 }) {
   /** Each message's whole text, once its body is in. */
   const [texts, setTexts] = createStore<Record<number, string>>({});
+  /** What's being sent, before its copy is in (see addPending). */
+  type Pending = { m: MessageSummary; text: string; files: Attachment[]; known: Set<number>; real: number | null };
+  const [pending, setPending] = createSignal<Pending[]>([]);
   const mine = (m: MessageSummary) =>
     folderById(m.folderId)?.role === 'sent' || (!!props.me && m.fromAddr.toLowerCase() === props.me.email.toLowerCase());
   /** Where a message is, when not in the folder the chat was opened from (a single one archived
@@ -324,6 +327,7 @@ export function ChatView(props: {
       const text = withoutSignOff(s.text, m.fromName);
       if (text !== s.text) out.set(m.id, { ...s, text, cut: true });
     }
+    for (const p of pending()) out.set(p.m.id, { text: p.text, full: p.text, cut: false });
     return out;
   });
 
@@ -375,17 +379,76 @@ export function ChatView(props: {
       ),
     );
   }
+  // ---- what's being sent: a bubble at once, as it will be (greyed, "Sending…"), while the core
+  // queues it (that can wait for it a moment). Its copy in Sent takes its place once that copy's
+  // text is in, so the bubble neither blanks nor moves.
+  let pendingSeq = 0;
+  /** Copies that took a stand-in's place: they don't slide in again. */
+  const replaced = new Set<number>();
+  function addPending(to: MessageSummary, body: string, files: FileInfo[]): number {
+    const id = -++pendingSeq;
+    const minesNow = props.messages.filter(mine);
+    const m: MessageSummary = {
+      ...to,
+      id,
+      // Where the user's own are (Sent), so it's theirs and says nothing about where it is.
+      folderId: minesNow[minesNow.length - 1]?.folderId ?? props.here,
+      fromName: props.me?.name ?? '',
+      fromAddr: props.me?.email ?? '',
+      date: Math.floor(Date.now() / 1000),
+      unread: false,
+      sending: true,
+      sendFailed: false,
+      repliesTo: to.id,
+      hasBody: true,
+    };
+    const image = (n: string) => /\.(png|jpe?g|gif|webp)$/i.exec(n)?.[1]?.toLowerCase().replace('jpg', 'jpeg');
+    const atts = files.map((f, index) => ({ index, name: f.name, mime: image(f.name) ? `image/${image(f.name)}` : 'application/octet-stream', size: f.size, downloaded: true }) as Attachment);
+    cameIn.add(id);
+    setPending([...pending(), { m, text: newText(htmlText(body), []).text, files: atts, known: new Set(minesNow.map((x) => x.id)), real: null }]);
+    return id;
+  }
+  const dropPending = (id: number) => setPending(pending().filter((p) => p.m.id !== id));
+  // Its copy in Sent: the user's newest not there when it was sent. Hidden (its body read) until
+  // its text is in; then it's shown, where its stand-in was, without sliding in again.
+  createEffect(
+    on(
+      () => props.messages,
+      (msgs) => {
+        const ps = untrack(pending);
+        if (!ps.some((p) => p.real == null)) return;
+        const taken = new Set(ps.map((p) => p.real));
+        let changed = false;
+        const next = ps.map((p) => {
+          if (p.real != null) return p;
+          const real = msgs.find((m) => m.id > 0 && mine(m) && !p.known.has(m.id) && !taken.has(m.id));
+          if (!real) return p;
+          taken.add(real.id);
+          replaced.add(real.id);
+          changed = true;
+          return { ...p, real: real.id };
+        });
+        if (changed) setPending(next);
+      },
+    ),
+  );
+  createEffect(() => {
+    const s = shown();
+    const ps = pending();
+    if (ps.some((p) => p.real != null && s.has(p.real))) setPending(ps.filter((p) => p.real == null || !s.has(p.real)));
+  });
   /** Not a bubble: a reaction (unless its bubble's are shown); and, until that's known, a
    *  message just come in without its body, or one whose first words are emoji while its text
    *  is read, so a reaction doesn't show as a bubble and then go. */
   const hidden = (m: MessageSummary) => {
+    if (pending().some((p) => p.real === m.id)) return true;
     const r = reactions().get(m.id);
     if (r) return !revealed().has(r.on);
     if (!m.hasBody && arriving().has(m.id)) return true;
     return !shown().has(m.id) && mayBeReaction(m.snippet);
   };
-  /** The messages shown as bubbles. */
-  const list = createMemo(() => props.messages.slice(bubblesFrom()).filter((m) => !hidden(m)));
+  /** The messages shown as bubbles, and those being sent. */
+  const list = createMemo(() => [...props.messages.slice(bubblesFrom()).filter((m) => !hidden(m)), ...pending().map((p) => p.m)]);
 
   const people = createMemo(() => new Set(props.messages.filter((m) => !mine(m) && !reactions().has(m.id)).map((m) => m.fromAddr.toLowerCase())).size);
   /** A bubble chosen to answer (Reply on its menu), and what of it: the part selected, else
@@ -707,6 +770,7 @@ export function ChatView(props: {
     // for. Else the bubble answered is quoted under it, as replies are.
     const body = chosen ? `<blockquote style="${QUOTE_STYLE}">${quoteOf(chosen.text)}</blockquote>${html(text)}${pictures}` : html(text) + pictures;
     const quote = chosen ? null : quoteOf(ownText(shown().get(to.id)?.text ?? '')) || undefined;
+    const stand = addPending(to, body, sending);
     // The box is empty at once, as in any chat (queuing the reply can wait for the core a moment);
     // what was in it comes back should it not go, or with Undo (unless something else is in it now).
     setDraft('');
@@ -715,6 +779,7 @@ export function ChatView(props: {
     setAnswering(null);
     stick = true;
     const putBack = () => {
+      dropPending(stand);
       if (draft().trim() || files().length || pics().length) return;
       setDraft(text);
       setFiles(sending);
@@ -726,6 +791,8 @@ export function ChatView(props: {
     try {
       const q = await sendReplyNow(to.id, people() > 1, body, sending, quote);
       props.onSent();
+      // Its copy should be in long before this: if not, it shows as it comes, as any message.
+      setTimeout(() => dropPending(stand), 15000);
       sendingToast(q.id, q.sendAt, () => {
         putBack();
         props.onSent();
@@ -787,11 +854,12 @@ export function ChatView(props: {
                         last={at(m.id).last}
                         group={people() > 1}
                         shown={shown().get(m.id)}
+                        pending={pending().find((p) => p.m.id === m.id)?.files}
                         where={whereOf(m)}
                         actions={{ ...props.actions(m), onReply: () => answer(m.id, shown().get(m.id)?.text ?? '') }}
                         onAct={holdPlace}
                         onReply={(text) => answer(m.id, text)}
-                        cameIn={cameIn.has(m.id)}
+                        cameIn={cameIn.has(m.id) && !replaced.has(m.id)}
                         reactions={reactionsOn().get(m.id) ?? []}
                         revealed={revealed().has(m.id)}
                         onReactions={(badge) => {
@@ -1001,6 +1069,8 @@ function Bubble(props: {
   last: boolean;
   group: boolean;
   shown: Shown | undefined;
+  /** Being sent, its copy not in yet: its files (it has no body to read). */
+  pending?: Attachment[];
   where: Where | null;
   actions: ActionTarget;
   /** One of its actions was chosen: its bubble is kept in place. */
@@ -1020,10 +1090,10 @@ function Bubble(props: {
   onText: (full: string) => void;
 }) {
   const id = props.m.id;
-  const body = createMessageBody(id);
+  const body = props.pending ? null : createMessageBody(id);
   const [whole, setWhole] = createSignal(false);
   createEffect(() => {
-    const s = body.shown();
+    const s = body?.shown();
     if (s) props.onText(textOf(s.d));
   });
   // Read once it's shown (unless marked read or unread meanwhile, as a card does).
@@ -1034,7 +1104,7 @@ function Bubble(props: {
     marked = true;
     if (untrack(() => props.m.unread) && readChangeCount() === readAt) api.setRead(id, true).catch(() => {});
   });
-  const attachments = () => body.shown()?.d.attachments ?? [];
+  const attachments = () => props.pending ?? body?.shown()?.d.attachments ?? [];
   /** Its reactions by emoji, in the order they came: who (the user as "You"). */
   const reactionGroups = createMemo(() => {
     const out: { emoji: string; names: string[]; own: boolean }[] = [];
@@ -1051,7 +1121,11 @@ function Bubble(props: {
   });
 
   return (
-    <div class="chat-row" classList={{ mine: props.mine, first: props.first, last: props.last, 'came-in': props.cameIn }} data-mid={id}>
+    <div
+      class="chat-row"
+      classList={{ mine: props.mine, first: props.first, last: props.last, 'came-in': props.cameIn, sending: !!props.m.sending, pending: !!props.pending }}
+      data-mid={id}
+    >
       <Show when={!props.mine}>
         <div class="chat-avatar" />
       </Show>

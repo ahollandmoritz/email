@@ -1987,6 +1987,15 @@ body.resizing iframe {
   font-size: 13px;
   white-space: pre-wrap;
 }
+/* Being sent (until it has gone, Undo still possible): greyed. Just sent, before its copy is in:
+   nothing on it to use yet. */
+.chat-row.sending .chat-bubble,
+.chat-row.sending .chat-att {
+  opacity: 0.6;
+}
+.chat-row.pending {
+  pointer-events: none;
+}
 /* A quote's quote (mail from elsewhere): inside it, with its own bar, a little fainter. */
 .chat-quote .chat-quote {
   margin: 4px 0;
