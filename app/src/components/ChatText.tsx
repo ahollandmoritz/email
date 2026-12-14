@@ -1,0 +1,175 @@
+import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
+import type { MessageDetail } from '../api';
+import { PICTURE, pictureLine } from '../lib/chat';
+import { t } from '../locales';
+import { CloseIcon } from './Icons';
+import { Modal } from './Modal';
+import { LinkifiedText } from './Reader';
+
+// A chat message's text (#131): read from its HTML, and drawn in its bubble with its quotes
+// and pictures.
+
+const BLOCK = new Set(['p', 'div', 'li', 'tr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'table', 'ul', 'ol', 'section', 'article', 'header', 'footer', 'dl', 'dt', 'dd', 'hr']);
+
+/** The containers mail programs put a signature in: Gmail's, Outlook's, Thunderbird's, and this
+ *  app's own (`lib/signatures.ts`). */
+const SIGNATURE = '.gmail_signature, [data-smartmail="gmail_signature"], #Signature, .moz-signature, [id^="ms-outlook-mobile-signature"], div.signature';
+
+/** The pictures the chat has read, by their lines' names (see `pictureLine`). */
+const pictures = new Map<string, string>();
+
+/** An HTML message's text: paragraphs apart (a blank line), line breaks and other blocks as
+ *  lines, quotes (<blockquote>) as "> " lines, an inline picture (one the message carries, as a
+ *  data: URL) as a line naming it, a signature's container under a "-- " line (where `newText`
+ *  cuts, the whole message keeping it), styles left out. Outlook writes each
+ *  line as a paragraph of its own (`MsoNormal`, no margin), with an empty one between
+ *  paragraphs: those are lines. */
+export function htmlText(html: string): string {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('style, script, title, head').forEach((e) => e.remove());
+  const walk = (node: Node): string => {
+    let s = '';
+    node.childNodes.forEach((c) => {
+      if (c.nodeType === Node.TEXT_NODE) s += (c.textContent ?? '').replace(/\s+/g, ' ');
+      else if (c.nodeType === Node.ELEMENT_NODE) {
+        const tag = (c as Element).tagName.toLowerCase();
+        if (tag === 'br') s += '\n';
+        else if (tag === 'img') {
+          // Its own, not one from the web (those aren't loaded), and not a 1×1 tracking pixel.
+          const img = c as HTMLImageElement;
+          const src = img.getAttribute('src') ?? '';
+          const tiny = ['width', 'height'].some((a) => Number(img.getAttribute(a) || 99) <= 2);
+          if (/^data:image\//i.test(src) && !tiny) {
+            const line = pictureLine(src);
+            pictures.set(line.match(PICTURE)![1]!, src);
+            s += `\n${line}\n`;
+          }
+        } else if ((c as Element).matches(SIGNATURE)) {
+          s += `\n-- \n${walk(c)}\n`;
+        } else if (tag === 'blockquote') {
+          const inner = walk(c).replace(/\n{3,}/g, '\n\n').trim();
+          s += `\n${inner.split('\n').map((l) => `> ${l.trim()}`).join('\n')}\n`;
+        } else if (tag === 'p' && !(c as Element).classList.contains('MsoNormal')) s += `\n${walk(c)}\n\n`;
+        else if (BLOCK.has(tag)) s += `\n${walk(c)}\n`;
+        else s += walk(c);
+      }
+    });
+    return s;
+  };
+  return walk(doc.body)
+    .split('\n')
+    .map((l) => l.replace(/^ +| +$/g, ''))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/** The picture shown over the window (a bubble's, clicked), if one is. */
+const [viewing, setViewing] = createSignal<string | null>(null);
+
+/** A paragraph: its text, and its pictures where they are (clicked, one shows over the window). */
+function Para(props: { text: string }) {
+  const runs = createMemo(() => {
+    const out: { pic?: string; text?: string }[] = [];
+    for (const line of props.text.split('\n')) {
+      const m = line.trim().match(PICTURE);
+      const last = out[out.length - 1];
+      if (m) out.push({ pic: pictures.get(m[1]!) });
+      else if (last && last.text != null) last.text += `\n${line}`;
+      else out.push({ text: line });
+    }
+    return out.filter((r) => r.pic || r.text?.trim());
+  });
+  return (
+    <p class="chat-p">
+      <For each={runs()}>
+        {(r) => (r.pic ? <img class="chat-pic" src={r.pic} alt="" draggable={false} onClick={() => setViewing(r.pic!)} /> : <LinkifiedText text={r.text!.replace(/^\n+|\n+$/g, '')} />)}
+      </For>
+    </p>
+  );
+}
+
+/** What a reply quotes of a bubble: what its writer wrote, not what they quoted (a reply to a
+ *  reply quotes one level, as the bubble shows). Only a quote: that, so there's something. */
+export function ownText(text: string): string {
+  const lines = text.split('\n');
+  const own = (l: string) => l.trim() && !/^\s*>/.test(l) && !PICTURE.test(l.trim());
+  if (!lines.some(own)) return text;
+  return lines.filter((l) => !/^\s*>/.test(l)).join('\n').replace(/\n\s*\n(\s*\n)+/g, '\n\n');
+}
+
+/** Text as shown in a bubble: its paragraphs (a little apart; a line break within one stays a
+ *  line break), and lines marked with ">" (a reply written between the lines it answers) as a
+ *  quote, each level of ">" inside the one before (a quote of a quote, as mail from elsewhere can
+ *  have: the chat's own replies quote one level, `ownText`). */
+type Block = { quote: false; paras: string[] } | { quote: true; blocks: Block[] };
+function quoteBlocks(lines: { depth: number; text: string }[], depth: number): Block[] {
+  const out: Block[] = [];
+  for (let i = 0; i < lines.length; ) {
+    let j = i;
+    if (lines[i]!.depth > depth) {
+      while (j < lines.length && lines[j]!.depth > depth) j++;
+      const blocks = quoteBlocks(lines.slice(i, j), depth + 1);
+      if (blocks.length) out.push({ quote: true, blocks });
+    } else {
+      while (j < lines.length && lines[j]!.depth === depth) j++;
+      const text = lines.slice(i, j).map((l) => l.text).join('\n');
+      const paras = text.split(/\n\s*\n/).map((x) => x.replace(/^\n+|\n+$/g, '')).filter((x) => x.trim());
+      if (paras.length) out.push({ quote: false, paras });
+    }
+    i = j;
+  }
+  return out;
+}
+export function BubbleText(props: { text: string }) {
+  const blocks = createMemo(() =>
+    quoteBlocks(
+      props.text.split('\n').map((line) => {
+        const marks = line.match(/^(\s*>\s?)+/)?.[0] ?? '';
+        return { depth: (marks.match(/>/g) ?? []).length, text: line.slice(marks.length) };
+      }),
+      0,
+    ),
+  );
+  const Blocks = (p: { blocks: Block[]; top: boolean }) => (
+    <For each={p.blocks}>
+      {(b) =>
+        b.quote ? (
+          <div class="chat-quote">
+            <Blocks blocks={b.blocks} top={false} />
+          </div>
+        ) : p.top ? (
+          <div class="chat-text">
+            <For each={b.paras}>{(para) => <Para text={para} />}</For>
+          </div>
+        ) : (
+          <For each={b.paras}>{(para) => <Para text={para} />}</For>
+        )
+      }
+    </For>
+  );
+  return <Blocks blocks={blocks()} top={true} />;
+}
+
+/** A message's whole text: from its HTML, as the writer saw it, when there is one (a plain-text
+ *  part may have lost its paragraphs: one made from HTML often has a line break where a
+ *  paragraph ended). */
+export const textOf = (d: MessageDetail) => (d.html ? htmlText(d.html) : (d.text ?? ''));
+
+/** A picture clicked: over the window, as large as fits but never larger than it is; Esc, a
+ *  click (on it or beside it) or × closes it. */
+export function PictureView() {
+  onCleanup(() => setViewing(null));
+  return (
+    <Show when={viewing()}>
+      {(src) => (
+        <Modal label={t('chat.picture')} class="pic-view" backdropClass="pic-view-back" onClose={() => setViewing(null)} focusCard>
+          <img src={src()} alt="" draggable={false} onClick={() => setViewing(null)} />
+          <button type="button" class="pic-view-close" aria-label={t('common.close')} title={t('common.close')} onClick={() => setViewing(null)}>
+            <CloseIcon size={14} />
+          </button>
+        </Modal>
+      )}
+    </Show>
+  );
+}
