@@ -142,7 +142,13 @@ export function selectMessage(m: MessageSummary | null): void {
 
 /** What fills the window beside the sidebar: mail, or the address book. */
 export type MainView = 'mail' | 'contacts';
-const [mainView, setMainView] = createSignal<MainView>('mail');
+/** The view on screen, remembered so the app opens on it again. */
+const VIEW_KEY = 'ui.view';
+const [mainView, setMainViewSig] = createSignal<MainView>(loadPref<string>(VIEW_KEY, 'mail') === 'contacts' ? 'contacts' : 'mail');
+function setMainView(v: MainView): void {
+  setMainViewSig(v);
+  savePref(VIEW_KEY, v);
+}
 export { mainView, setMainView };
 
 // ------------------------------------------------------------- sender pane

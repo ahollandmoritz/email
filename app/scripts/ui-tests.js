@@ -6394,6 +6394,15 @@ describe('contact groups', () => {
       await page.locator('.ct-list').waitFor();
       await page.waitForTimeout(250);
       assert.equal(Math.round((await box('.pane-list')).width), 380);
+      // The view too: the app opens on the one it was left on.
+      await page.reload();
+      await page.locator('.ct-row', { hasText: 'Jane Doe' }).waitFor();
+      assert.equal(await page.locator('.sidebar [aria-label="Address book"]').getAttribute('aria-pressed'), 'true');
+      await page.locator('.sidebar [aria-label="Mail"]').click();
+      await page.locator('.ct-list').waitFor({ state: 'detached' });
+      await page.reload();
+      await page.locator('.folder-layer .row').first().waitFor();
+      assert.equal(await page.locator('.ct-list').count(), 0);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -8197,8 +8206,7 @@ describe('contact pictures', () => {
       // Pictures off: the rows go back to text only, like the mail list.
       await page.evaluate(() => localStorage.setItem('ui.senderPictures', 'false'));
       await page.reload();
-      await page.waitForSelector('.folder-layer .row');
-      await page.locator('button[aria-label="Address book"]').click();
+      // (The app opens on the address book again: it was left on it.)
       await page.locator('.ct-row', { hasText: 'Olivia Hart' }).waitFor();
       assert.equal(await page.locator('.ct-row .avatar').count(), 0, 'no avatars with pictures off');
       assert.deepEqual(errors, []);
