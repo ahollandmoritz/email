@@ -67,7 +67,14 @@ export interface Group {
   count: number;
   /** Index of its first row. */
   start: number;
+  /** In the first row's group's place until the groups come (`STAND_IN`): it holds their
+   *  header's room, so the rows don't move down when they do, and does nothing. */
+  standIn?: true;
 }
+
+/** The header over the first row while the groups are being counted: every list with rows
+ *  starts with a group. Named after the first row's group when shown (`MessageList`). */
+export const STAND_IN: Group[] = [{ label: '', count: 0, start: 0, standIn: true }];
 
 /** Groups from the core's counts, with where each starts; empty ones are left out. */
 export function layoutGroups(groups: { label: string; count: number }[]): Group[] {
@@ -110,7 +117,7 @@ export function startsGroup(groups: Group[], i: number): Group | undefined {
  * indexes before. Each group shrinks by the rows it lost; groups left empty go.
  */
 export function removeRows(groups: Group[], removed: number[]): Group[] {
-  if (removed.length === 0) return groups;
+  if (removed.length === 0 || groups[0]?.standIn) return groups;
   const lost = new Map<number, number>();
   for (const i of removed) {
     const k = startsThrough(groups, i) - 1;
@@ -121,7 +128,7 @@ export function removeRows(groups: Group[], removed: number[]): Group[] {
 
 /** The groups after a row is put back at `index` (undo), into the group holding that place. */
 export function insertRow(groups: Group[], index: number, label?: string): Group[] {
-  if (groups.length === 0) return groups;
+  if (groups.length === 0 || groups[0]?.standIn) return groups;
   // At a boundary the row may belong to either side: the one it's named after, else the later.
   let k = Math.max(0, startsThrough(groups, index) - 1);
   const prev = groups[k - 1];

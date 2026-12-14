@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createRoot, createSignal, on, untrack } from 'solid-js';
 import { api, events, type ThreadSummary } from '../api';
-import { accounts, chatsAccount, folderById, foldersByAccount, mainView, selectedThreadId, setChatsAccount } from '../state';
+import { accounts, chatsAccount, folderById, foldersByAccount, mainView, selectedThreadId, selectThread, setChatsAccount } from '../state';
 import { loadPref, savePref } from './format';
 import { localSetting } from './settings';
 
@@ -72,6 +72,8 @@ function keepOpen(next: ThreadSummary[]): ThreadSummary[] {
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 let started = false;
+// The app opened on Chats (it was left on it): its last chat, once the list is first read.
+let opening = untrack(mainView) === 'chats';
 // One at a time: a reload asked for while one runs waits for it, then runs once.
 let loading = false;
 let again = false;
@@ -83,7 +85,14 @@ const load = () => {
   loading = true;
   api
     .listChats(null, chatThreads(), 0, CHATS_MAX)
-    .then((r) => setChats(keepOpen(r.threads)), () => {})
+    .then((r) => {
+      setChats(keepOpen(r.threads));
+      if (opening) {
+        opening = false;
+        const c = lastOpenChat();
+        if (c && mainView() === 'chats' && selectedThreadId() == null) selectThread(c);
+      }
+    }, () => {})
     .finally(() => {
       loading = false;
       if (again) {
@@ -127,7 +136,7 @@ export function watchChats(): void {
         if (id == null) delete lastOpen[k];
         else lastOpen[k] = id;
         savePref(OPEN_KEY, lastOpen);
-      }),
+      }, { defer: true }),
     );
     // The account chosen in Chats no longer has any (its last turned off, moved, deleted):
     // back to all of them. Else the list stays filtered to nothing, and with chats left in one

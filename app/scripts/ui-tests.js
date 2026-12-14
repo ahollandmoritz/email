@@ -5035,6 +5035,14 @@ describe('making and deleting folders', () => {
       await prompt(page).locator('input').fill('receipts');
       await prompt(page).getByRole('button', { name: 'Create' }).click();
       await hasText(prompt(page).locator('.form-error'), 'There\'s already a folder called “Receipts” there.', 'a name taken');
+      // A name Gmail keeps for itself: said why, before anything reaches the server.
+      await prompt(page).locator('input').fill('Chats');
+      await prompt(page).getByRole('button', { name: 'Create' }).click();
+      await hasText(
+        prompt(page).locator('.form-error'),
+        'Gmail keeps the name “Chats” for its own use, so a label can\'t have it (Gmail would show it as “[Imap]/Chats”). Choose another name, such as “My Chats”.',
+        'a name of Gmail\'s',
+      );
       await prompt(page).locator('input').fill('Tax 2026');
       await prompt(page).locator('input').press('Enter');
       await prompt(page).waitFor({ state: 'detached' });
@@ -6344,6 +6352,29 @@ describe('contact groups', () => {
     }
   });
 
+  test('a list\'s first group header is there before the groups are counted, so the rows don\'t move down when they are', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.evaluate(() => localStorage.setItem('mock.groupsDelay', '1500'));
+      await page.reload();
+      const first = page.locator('.folder-layer .row[data-id]').first();
+      await first.waitFor();
+      const head = page.locator('.folder-layer .group-head').first();
+      // Before the counts: a header in the first group's place, named after it, doing nothing.
+      assert.match(await head.getAttribute('class'), /\bstand-in\b/);
+      assert.equal(await head.locator('.group-label').innerText(), 'TODAY');
+      const top = (await first.boundingBox()).y;
+      await page.waitForFunction(() => !document.querySelector('.folder-layer .group-head.stand-in'));
+      // Counted: the same header and the rows where they were.
+      assert.equal(await head.locator('.group-label').innerText(), 'TODAY');
+      assert.equal((await first.boundingBox()).y, top);
+      await page.evaluate(() => localStorage.removeItem('mock.groupsDelay'));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('the address book is a view of its own: its list in the list pane, the contact in the reader pane, each with its own list width', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
@@ -6386,6 +6417,15 @@ describe('contact groups', () => {
       await page.locator('.ct-list').waitFor();
       await page.waitForTimeout(250);
       assert.equal(Math.round((await box('.pane-list')).width), 380);
+      // The view too: the app opens on the one it was left on.
+      await page.reload();
+      await page.locator('.ct-row', { hasText: 'Jane Doe' }).waitFor();
+      assert.equal(await page.locator('.sidebar [aria-label="Address book"]').getAttribute('aria-pressed'), 'true');
+      await page.locator('.sidebar [aria-label="Mail"]').click();
+      await page.locator('.ct-list').waitFor({ state: 'detached' });
+      await page.reload();
+      await page.locator('.folder-layer .row').first().waitFor();
+      assert.equal(await page.locator('.ct-list').count(), 0);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -8189,8 +8229,7 @@ describe('contact pictures', () => {
       // Pictures off: the rows go back to text only, like the mail list.
       await page.evaluate(() => localStorage.setItem('ui.senderPictures', 'false'));
       await page.reload();
-      await page.waitForSelector('.folder-layer .row');
-      await page.locator('button[aria-label="Address book"]').click();
+      // (The app opens on the address book again: it was left on it.)
       await page.locator('.ct-row', { hasText: 'Olivia Hart' }).waitFor();
       assert.equal(await page.locator('.ct-row .avatar').count(), 0, 'no avatars with pictures off');
       assert.deepEqual(errors, []);
@@ -8793,6 +8832,15 @@ describe('a conversation as a chat', () => {
       // The chat last open in Chats opens again on coming back, after a restart too.
       await page.locator('.chat-list-row.selected', { hasText: 'Saturday' }).waitFor();
       await page.locator('.chat .chat-row').first().waitFor();
+      // Left on Chats, the app opens on it again, with that chat; Mail still has its own.
+      await page.reload();
+      await page.locator('.chat-list-row.selected', { hasText: 'Saturday' }).waitFor();
+      assert.equal(await button.getAttribute('aria-pressed'), 'true');
+      await page.locator('.conv-head', { hasText: 'Saturday' }).waitFor();
+      await page.locator('.sidebar-top-btns button[aria-label="Mail"]').click();
+      await page.locator('.folder-layer .row.selected', { hasText: 'Hike on Sunday?' }).waitFor();
+      await button.click();
+      await page.locator('.chat-list-row.selected', { hasText: 'Saturday' }).waitFor();
       // Off: no longer in Chats, still in its folder.
       await page.locator('.chat-list-row', { hasText: 'Hike' }).click();
       const sw = page.locator('.conv-head .chat-switch');

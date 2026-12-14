@@ -143,7 +143,22 @@ export function selectMessage(m: MessageSummary | null): void {
 /** What fills the window beside the sidebar: mail, the conversations shown as chats (#131,
  *  every account's, as a list over the folder's), or the address book. */
 export type MainView = 'mail' | 'chats' | 'contacts';
-const [mainView, setMainView] = createSignal<MainView>('mail');
+/** The view on screen, remembered so the app opens on it again. */
+const VIEW_KEY = 'ui.view';
+const [mainView, setMainViewSig] = createSignal<MainView>(
+  ((v) => (v === 'contacts' || v === 'chats' ? v : 'mail'))(loadPref<string>(VIEW_KEY, 'mail')),
+);
+function setMainView(v: MainView): void {
+  setMainViewSig(v);
+  savePref(VIEW_KEY, v);
+}
+/** Mail's conversation while Chats is open (Chats has a selection of its own), for going back:
+ *  the one selected on going there, or the folder's remembered one when the app opens on Chats. */
+let mailThread: ThreadSummary | null = null;
+export const keptForMail = () => mailThread;
+export function keepForMail(t: ThreadSummary | null): void {
+  mailThread = t;
+}
 export { mainView, setMainView };
 /** In Chats: one account's (its id), or every account's (null). */
 const [chatsAccount, setChatsAccount] = createSignal<number | null>(null);
@@ -606,7 +621,9 @@ function showFolder(id: number): void {
     setSelectedFolderId(id);
     preSearchSelection = null;
     selectMessage(null);
-    selectThread(null);
+    // (With Chats open, the conversation selected is its chat: the folder's kept for Mail goes.)
+    if (untrack(mainView) === 'chats') keepForMail(null);
+    else selectThread(null);
   });
   savePref('ui.folder', id);
   api.openFolder(id).catch((e) => console.warn('open_folder failed', e));

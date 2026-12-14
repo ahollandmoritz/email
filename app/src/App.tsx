@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, Show, Switch, untrack } from 'solid-js';
 import { startUpdateChecks } from './lib/updates';
-import type { Account, ListSort, ThreadSummary } from './api';
+import type { Account, ListSort } from './api';
 import {
   accounts,
   flushReader,
@@ -24,6 +24,8 @@ import {
   selectedMessageId,
   selectedSummary,
   selectedThread,
+  keepForMail,
+  keptForMail,
   addingAccount,
   setAddingAccount,
   senderPane,
@@ -122,15 +124,14 @@ export function App() {
   });
   // Chats is a list of its own over the folder's: what's selected in one isn't in the other.
   // Coming to Chats opens the chat last open there; back in Mail, what was selected there is.
-  let mailThread: ThreadSummary | null = null;
   createEffect(
     on(
       () => mainView() === 'chats',
       (inChats) => {
         if (inChats) {
-          mailThread = untrack(selectedThread);
+          keepForMail(untrack(selectedThread));
           selectThread(untrack(lastOpenChat));
-        } else selectThread(mailThread);
+        } else selectThread(keptForMail());
       },
       { defer: true },
     ),

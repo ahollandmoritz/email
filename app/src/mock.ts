@@ -974,6 +974,15 @@ export function createMockBackend(): Backend {
     return m;
   }
 
+  /** Gmail keeps these names for itself at the top of an account, as the core says (`folder_rules::gmail_reserved`). */
+  function gmailReserved(accountId: number, name: string) {
+    const n = name.trim();
+    const reserved = ['inbox', 'sent', 'sent mail', 'drafts', 'draft', 'spam', 'trash', 'bin', 'starred', 'important', 'chats', 'chat', 'all mail', 'snoozed', 'scheduled', 'outbox'];
+    if (accounts.find((a) => a.id === accountId)?.provider === 'gmail' && reserved.includes(n.toLowerCase())) {
+      throw new Error(`Gmail keeps the name “${n}” for its own use, so a label can't have it (Gmail would show it as “[Imap]/${n}”). Choose another name, such as “My ${n}”.`);
+    }
+  }
+
   function createAccount(email: string, displayName: string, provider: Provider, specs: FolderSpec[]): Account {
     const acc: Account = {
       id: nextAccountId++,
@@ -2639,6 +2648,7 @@ export function createMockBackend(): Backend {
       };
     },
     async create_folder({ accountId, parentId, name }) {
+      if (parentId == null) gmailReserved(accountId, name);
       await sleep(250);
       const parent = parentId == null ? null : folders.get(parentId);
       if (parentId != null && !parent) throw new Error('no such folder');
@@ -2709,6 +2719,7 @@ export function createMockBackend(): Backend {
       const f = folders.get(folderId);
       if (!f) throw new Error('no such folder');
       if (f.role || f.path[0] === '[Gmail]') throw new Error(`${f.displayName} can't be renamed.`);
+      if (f.path.length === 1) gmailReserved(f.accountId, name);
       const n = name.trim();
       if (!n) throw new Error('Give the folder a name.');
       if (n.includes('/')) throw new Error('A folder\'s name can\'t have "/" in it (it separates folders on this server).');
@@ -3593,7 +3604,8 @@ export function createMockBackend(): Backend {
       return out;
     },
     async list_groups({ folderId, threaded, sort, bounds, filter }) {
-      await sleep(3);
+      // `mock.groupsDelay` (ms): the counts come after the rows, as they can from the core.
+      await sleep(Number(localStorage.getItem('mock.groupsDelay')) || 3);
       if (threaded || sort === 'received') {
         const counts = new Array<number>(bounds.length + 1).fill(0);
         const seen = new Set<number>();
