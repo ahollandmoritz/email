@@ -786,7 +786,7 @@ impl Connection {
     }
 
     async fn run_addressed(&mut self, op: &crate::actions::ServerOp) -> Result<()> {
-        use crate::actions::{ServerOp, quote};
+        use crate::actions::ServerOp;
         async fn store(c: &mut Connection, uid: u32, query: String) -> Result<()> {
             let r: Vec<Fetch> = c.session.uid_store(uid.to_string(), query).await?.try_collect().await?;
             drop(r);
@@ -796,12 +796,11 @@ impl Connection {
             ServerOp::Labels { folder, at, add, remove } => {
                 let uid = &imap_uid(at)?;
                 self.ensure_selected(folder).await?;
-                let list = |l: &[String]| l.iter().map(|x| quote(x)).collect::<Vec<_>>().join(" ");
-                if !add.is_empty() {
-                    store(self, *uid, format!("+X-GM-LABELS.SILENT ({})", list(add))).await?;
-                }
-                if !remove.is_empty() {
-                    store(self, *uid, format!("-X-GM-LABELS.SILENT ({})", list(remove))).await?;
+                for step in label_steps(add, remove) {
+                    match step {
+                        LabelStep::Copy(mailbox) => self.session.uid_copy(uid.to_string(), mailbox).await?,
+                        LabelStep::Store(query) => store(self, *uid, query).await?,
+                    }
                 }
             }
             ServerOp::Move { folder, at, target } => {
@@ -1320,6 +1319,33 @@ pub fn server_for(email: &str) -> Option<(&'static str, u16, crate::model::Provi
     })
 }
 
+/// One IMAP command of a Gmail label change (`ServerOp::Labels`).
+#[derive(Debug, PartialEq)]
+enum LabelStep<'a> {
+    /// A user label added by copying the message to its mailbox, by the name the folder list
+    /// has. Gmail answers OK to `+X-GM-LABELS` with a name it keeps for itself ("Chats") and
+    /// adds nothing; a copy goes to the very mailbox, or is refused (NO) when it's missing.
+    Copy(&'a str),
+    Store(String),
+}
+
+/// The commands of a label change, the additions first: a label is taken off only once the
+/// others are on, so a refused one leaves the message where it was rather than in none.
+/// System labels (`\Inbox`) are set with X-GM-LABELS, which has no mailbox for some of them.
+fn label_steps<'a>(add: &'a [String], remove: &[String]) -> Vec<LabelStep<'a>> {
+    use crate::actions::quote;
+    let list = |l: &[&String]| l.iter().map(|x| quote(x)).collect::<Vec<_>>().join(" ");
+    let (system, user): (Vec<&String>, Vec<&String>) = add.iter().partition(|l| l.starts_with('\\'));
+    let mut steps: Vec<LabelStep> = user.into_iter().map(|l| LabelStep::Copy(l)).collect();
+    if !system.is_empty() {
+        steps.push(LabelStep::Store(format!("+X-GM-LABELS.SILENT ({})", list(&system))));
+    }
+    if !remove.is_empty() {
+        steps.push(LabelStep::Store(format!("-X-GM-LABELS.SILENT ({})", list(&remove.iter().collect::<Vec<_>>()))));
+    }
+    steps
+}
+
 /// The UID an action is addressed to over IMAP. A service's id (Microsoft Graph's) can't be used
 /// here: refused, so it's dropped rather than tried again.
 fn imap_uid(at: &crate::actions::Remote) -> Result<u32> {
@@ -1336,6 +1362,27 @@ fn imap_uid(at: &crate::actions::Remote) -> Result<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gmail_label_is_added_by_a_copy_to_its_mailbox_before_the_old_one_comes_off() {
+        let s = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // A move to a label: copied there (refused if Gmail has no such mailbox), then out of Inbox.
+        let (add, remove) = (s(&["Chats"]), s(&["\\Inbox"]));
+        assert_eq!(
+            label_steps(&add, &remove),
+            vec![LabelStep::Copy("Chats"), LabelStep::Store("-X-GM-LABELS.SILENT (\\Inbox)".into())]
+        );
+        // Back to the Inbox from a label: the system label set by name, then the label off.
+        let (add, remove) = (s(&["\\Inbox"]), s(&["Work/2026"]));
+        assert_eq!(
+            label_steps(&add, &remove),
+            vec![
+                LabelStep::Store("+X-GM-LABELS.SILENT (\\Inbox)".into()),
+                LabelStep::Store("-X-GM-LABELS.SILENT (\"Work/2026\")".into()),
+            ]
+        );
+        assert_eq!(label_steps(&[], &s(&["Work"])), vec![LabelStep::Store("-X-GM-LABELS.SILENT (\"Work\")".into())]);
+    }
 
     #[test]
     fn an_action_addressed_by_a_service_id_is_refused_over_imap() {
