@@ -7682,7 +7682,7 @@ describe("a row's menu", () => {
       await forwarded(() => page.keyboard.press('ControlOrMeta+Shift+L'));
       // ⇧-click on the bar's Forward, as its tooltip says.
       const fwd = page.locator('.reader-band [aria-label="Forward"]');
-      assert.match(await fwd.getAttribute('title'), /\n(⇧|Shift)-click: as an attachment$/);
+      assert.match(await fwd.getAttribute('title'), /\n(⇧|Shift)-click: as an attachment \((⌘⇧L|Ctrl\+Shift\+L)\)$/);
       await forwarded(() => fwd.click({ modifiers: ['Shift'] }));
       assert.deepEqual(errors, []);
     } finally {

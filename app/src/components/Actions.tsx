@@ -631,7 +631,11 @@ export function HeaderActions(props: { target: ActionTarget | null }) {
       <Btn
         label={x()?.forwardAll ? t('actions.forwardAttachments') : latest(t('actions.forward'), (name) => t('actions.forwardLatest', { name }))}
         key={hint('forward')}
-        tip={x()?.forwardAll ? undefined : t('actions.shiftForAttachment', { shift: label('Shift').join('') })}
+        tip={
+          x()?.forwardAll
+            ? undefined
+            : t('actions.shiftForAttachment', { shift: label('Shift').join('') }) + (hint('forward-attachment') ? ` (${hint('forward-attachment')})` : '')
+        }
         onClick={(_, e) => void a.command(e.shiftKey ? 'forwardAttachment' : 'forward')}
       >
         <ForwardIcon />
