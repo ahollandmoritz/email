@@ -6,6 +6,7 @@
 import { createEffect, createMemo, createRoot, createSignal, on, untrack } from 'solid-js';
 import { api, events, type ThreadSummary } from '../api';
 import { accounts, chatsAccount, folderById, foldersByAccount, mainView, selectedThreadId, setChatsAccount } from '../state';
+import { loadPref, savePref } from './format';
 import { localSetting } from './settings';
 
 /** The conversations shown as a chat on this computer only, by thread id (the newest 500):
@@ -37,6 +38,17 @@ export const accountsWithChats = () => (accounts() ?? []).filter((a) => chats().
 /** Whether there's more than all chats to choose from: chats in more than one account. With
  *  one, the sidebar holds the chat list itself (`ChatList`'s `aside`), and the rail nothing. */
 export const chatsToChoose = () => accountsWithChats().length > 1;
+/** The chat last open in Chats, for each account chosen there ('all': none), by thread id, so
+ *  coming back to Chats opens it again (as a folder keeps its selection). Kept on this computer. */
+const OPEN_KEY = 'chat.lastOpen';
+const lastOpen: Record<string, number> = (() => {
+  const v = loadPref<unknown>(OPEN_KEY, {});
+  return v && typeof v === 'object' ? (v as Record<string, number>) : {};
+})();
+const openKey = () => String(chatsAccount() ?? 'all');
+/** The chat to open on coming to Chats: the one last open there, if it's still a chat. */
+export const lastOpenChat = (): ThreadSummary | null => chats().find((c) => c.id === lastOpen[openKey()]) ?? null;
+
 /** The chats with a message not read yet (of one account, or all). */
 export const unreadChats = (accountId: number | null = null) =>
   chats().filter((t) => t.unread && (accountId == null || chatAccount(t) === accountId)).length;
@@ -106,6 +118,17 @@ export function watchChats(): void {
         setChats(untrack(chats).filter((c) => c.id !== k.id));
       }
     });
+    // The chat opened in Chats, remembered for coming back (see `lastOpenChat`). Only as it
+    // changes there: not the selection cleared on leaving, or an account chosen meanwhile.
+    createEffect(
+      on(selectedThreadId, (id) => {
+        if (untrack(mainView) !== 'chats') return;
+        const k = untrack(openKey);
+        if (id == null) delete lastOpen[k];
+        else lastOpen[k] = id;
+        savePref(OPEN_KEY, lastOpen);
+      }),
+    );
     // The account chosen in Chats no longer has any (its last turned off, moved, deleted):
     // back to all of them. Else the list stays filtered to nothing, and with chats left in one
     // account only there's no account list on screen to undo it.

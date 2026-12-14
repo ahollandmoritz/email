@@ -8743,11 +8743,15 @@ describe('a conversation as a chat', () => {
       await button.waitFor();
       await button.click();
       await page.waitForFunction(() => document.querySelectorAll('.chat-list-row').length === 2);
+      // The chat last open in Chats opens again on coming back, after a restart too.
+      await page.locator('.chat-list-row.selected', { hasText: 'Saturday' }).waitFor();
+      await page.locator('.chat .chat-row').first().waitFor();
       // Off: no longer in Chats, still in its folder.
       await page.locator('.chat-list-row', { hasText: 'Hike' }).click();
       const sw = page.locator('.conv-head .chat-switch');
+      await page.locator('.conv-head', { hasText: 'Hike' }).waitFor();
       await page.locator('.chat .chat-row').first().waitFor();
-      assert.equal(await sw.getAttribute('aria-checked'), 'true');
+      await page.waitForFunction(() => document.querySelector('.conv-head .chat-switch')?.getAttribute('aria-checked') === 'true');
       await sw.click();
       // Still listed while it's open (the switch can turn it back on); gone once another is chosen.
       await page.locator('.conv-view .card-slot').first().waitFor();

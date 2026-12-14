@@ -63,7 +63,7 @@ import { MessageList, type SearchSpec } from './components/MessageList';
 import { Reader } from './components/Reader';
 import { ConversationReader } from './components/Conversation';
 import { ChatList, setChatOpener } from './components/ChatList';
-import { chatsToChoose, watchChats } from './lib/chats';
+import { chatsToChoose, lastOpenChat, watchChats } from './lib/chats';
 import { Resizer } from './components/Resizer';
 import { SenderPane } from './components/SenderPane';
 import { ContactCard, ContactList, ContactsSession } from './components/ContactsView';
@@ -121,10 +121,11 @@ export function App() {
     setChatOpener(openReader);
   });
   // Chats is a list of its own over the folder's: what's selected in one isn't in the other.
+  // Coming to Chats opens the chat last open there.
   createEffect(
     on(
       () => mainView() === 'chats',
-      () => selectThread(null),
+      (inChats) => selectThread(inChats ? untrack(lastOpenChat) : null),
       { defer: true },
     ),
   );
