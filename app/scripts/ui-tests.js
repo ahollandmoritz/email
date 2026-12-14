@@ -7409,7 +7409,7 @@ describe('ai apps', () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {
       await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
-      const labels = async () => (await page.locator('.ctx-menu .vm-item').allTextContents()).map((t) => t.trim());
+      const labels = async () => (await page.locator('.ctx-menu .vm-item .vm-label').allTextContents()).map((t) => t.trim());
       /** A row's own items: after the action bar's, which end with Tag…. */
       const rowLabels = async () => {
         await page.locator('.ctx-menu').waitFor();
@@ -7659,8 +7659,9 @@ describe('several messages', () => {
 
 describe("a row's menu", () => {
   const rows = (page) => page.locator('.folder-layer .row');
-  const menuItems = async (page) => (await page.locator('.ctx-menu .vm-item').allTextContents()).map((t) => t.trim());
-  const item = (page, name) => page.locator('.ctx-menu .vm-item', { hasText: new RegExp(`^${name}$`) });
+  // (By their labels: an item's key is beside it.)
+  const menuItems = async (page) => (await page.locator('.ctx-menu .vm-item .vm-label').allTextContents()).map((t) => t.trim());
+  const item = (page, name) => page.locator('.ctx-menu .vm-item', { has: page.locator('.vm-label', { hasText: new RegExp(`^${name}$`) }) });
   const openId = (page) => page.locator('.folder-layer .row.selected').getAttribute('data-id');
 
   test('the menu opens at once, the core asked meanwhile; what is chosen waits for its answer', async () => {
@@ -7704,6 +7705,10 @@ describe("a row's menu", () => {
       assert.deepEqual(items.slice(10, 12), ['Snooze…', 'Tag…']);
       assert.equal(items.at(-1), 'Show source…', "the row's own items after them");
       assert.equal(await page.locator('.ctx-menu .vm-sep').count(), 3, 'a line between the groups');
+      // Each with its key at the right, as the shortcut sheet has it.
+      assert.equal(await item(page, 'Forward as attachment').locator('kbd').innerText(), 'Ctrl+Shift+L');
+      assert.ok((await item(page, 'Archive').locator('kbd').innerText()).length > 0, 'Archive has its key');
+      assert.equal(await page.locator('.ctx-menu .vm-item', { hasText: 'Show source' }).locator('kbd').count(), 0, "the row's own items have none");
       const ring = (row) => row.locator('.row-inner').evaluate((e) => getComputedStyle(e).boxShadow);
       assert.notEqual(await ring(b), 'none', 'the row it is for is ringed');
       assert.equal(await openId(page), a, 'nothing else opens');

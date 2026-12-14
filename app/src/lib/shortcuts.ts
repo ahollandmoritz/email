@@ -356,6 +356,12 @@ export function allKeys(id: string): Key[] {
 }
 
 /** Short text for tooltips, e.g. hint('archive') → "E", hint('delete') → "# / Delete". */
+/** A command's first key, as a menu shows it beside its item ('' when it has none). */
+export function menuKey(id: string): string {
+  const k = allKeys(id)[0];
+  return k ? label(k).join(platform === 'macos' ? '' : '+') : '';
+}
+
 export function hint(id: string): string {
   return allKeys(id)
     .map((k) => label(k).join(platform === 'macos' ? '' : '+'))

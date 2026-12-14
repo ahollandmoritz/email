@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { Modal } from './Modal';
-import { hint, label } from '../lib/shortcuts';
+import { hint, label, menuKey } from '../lib/shortcuts';
 import { Portal } from 'solid-js/web';
 import { api, errorMessage, type Folder, type FolderRole } from '../api';
 import { fmtNum } from '../lib/format';
@@ -857,24 +857,27 @@ export function useRowMenu() {
     };
     const several = !!x.forwardAll;
     const noReply = x.replyId == null;
+    // Each with its key at the right, as the bar's tooltips have them (the keys act on the open one).
+    const KEY: Partial<Record<BarCommand, string>> = { replyAll: 'reply-all', forwardAttachment: 'forward-attachment' };
+    const it = (label: string, c: BarCommand, more: Partial<MenuItem> = {}): MenuItem => ({ label, key: menuKey(KEY[c] ?? c), run: run(c), ...more });
     const items: MenuItem[] = [
       ...(several
         ? []
         : [
-            { label: t('actions.reply'), disabled: noReply, run: run('reply') },
-            { label: t('actions.replyAll'), disabled: noReply, run: run('replyAll') },
-            { label: t('actions.forward'), disabled: noReply, run: run('forward') },
+            it(t('actions.reply'), 'reply', { disabled: noReply }),
+            it(t('actions.replyAll'), 'replyAll', { disabled: noReply }),
+            it(t('actions.forward'), 'forward', { disabled: noReply }),
           ]),
-      { label: several ? t('actions.forwardAttachments') : t('actions.forwardAttachment'), disabled: !several && noReply, run: run('forwardAttachment') },
-      { label: t('actions.archive'), separatorBefore: true, run: run('archive') },
-      a.inTrash() ? { label: t('actions.deleteForever'), run: run('delete') } : { label: t('actions.delete'), run: run('delete') },
-      { label: t('actions.move'), run: run('move') },
-      { label: a.inSpam() ? t('actions.notSpam') : t('actions.spam'), run: run('spam') },
-      { label: x.anyUnread ? t('actions.markRead') : t('actions.markUnread'), separatorBefore: true, run: run('unread') },
-      { label: x.starred ? t('actions.unstar') : t('actions.star'), run: run('star') },
+      it(several ? t('actions.forwardAttachments') : t('actions.forwardAttachment'), 'forwardAttachment', { disabled: !several && noReply }),
+      it(t('actions.archive'), 'archive', { separatorBefore: true }),
+      it(a.inTrash() ? t('actions.deleteForever') : t('actions.delete'), 'delete'),
+      it(t('actions.move'), 'move'),
+      it(a.inSpam() ? t('actions.notSpam') : t('actions.spam'), 'spam'),
+      it(x.anyUnread ? t('actions.markRead') : t('actions.markUnread'), 'unread', { separatorBefore: true }),
+      it(x.starred ? t('actions.unstar') : t('actions.star'), 'star'),
       // Off where the bar's are (tags and snooze times kept on the server, no snoozing deleted mail).
-      { label: t('actions.snoozeMenu'), disabled: !a.canSnooze(), run: run('snooze') },
-      { label: t('actions.tagMenu'), disabled: !a.keywordsReachable(), run: run('tag-menu') },
+      it(t('actions.snoozeMenu'), 'snooze', { disabled: !a.canSnooze() }),
+      it(t('actions.tagMenu'), 'tag-menu', { disabled: !a.keywordsReachable() }),
     ];
     if (more.length) items.push({ ...more[0]!, separatorBefore: true }, ...more.slice(1));
     openContextMenu(e, items);
