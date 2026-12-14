@@ -82,6 +82,8 @@ mail in the background; you can read and write while it runs.
   Email on.
 - **Writing** in its own window: formatting or Markdown, signatures for each address, sending as
   other addresses, and time to undo a send (10 seconds, or your choice).
+- **Chats:** a conversation shown as a chat, with bubbles, reactions and a reply box. It's still
+  ordinary mail, so the others can answer from any mail program.
 - **Everything from a sender** in a panel, to clear out at once, and **Unsubscribe** from a
   newsletter with one button.
 - **An address book**, synced both ways with Google Contacts if you like.
