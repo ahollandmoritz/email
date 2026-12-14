@@ -1,6 +1,6 @@
 import { type JSX, batch, on, createEffect, createMemo, createSelector, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { createVirtualizer } from '@tanstack/solid-virtual';
-import { api, type Account, type Addr, type Folder, type ListSort, type MessageSummary, type SearchField, type ThreadSummary } from '../api';
+import { api, errorMessage, type Account, type Addr, type Folder, type ListSort, type MessageSummary, type SearchField, type ThreadSummary } from '../api';
 import { createPagedList } from '../lib/messageList';
 import { senderPictures } from '../lib/senderIcons';
 import { Avatar } from './Avatar';
@@ -65,8 +65,9 @@ import {
 } from '../state';
 import { platform } from '../lib/platform';
 import { ChevronIcon, ClockIcon, ForwardIcon, PaperclipIcon, ReplyIcon, ShieldAlertIcon, StarFilledIcon, TrashIcon } from './Icons';
-import { confirmDialog } from './Actions';
-import { openContextMenu } from './ContextMenu';
+import { confirmDialog, useRowMenu, type ActionTarget } from './Actions';
+import { pickedInfo, pickedTarget, type PickedRows } from './MultiPane';
+import { contextMenuOpen } from './ContextMenu';
 import { messageItems } from './BodyMenu';
 import { fieldsLabel, scopeLabel } from './SearchOptions';
 import { inSentence, intlLocale, t, parts } from '../locales';
@@ -799,6 +800,53 @@ export function MessageList(props: {
   });
 
   const isSelected = createSelector(selectedId);
+  const rowMenu = useRowMenu();
+  let menuAsked = 0;
+  /** The row a right-click menu is up for: ringed (inline, as `rowHead`), as it needn't be the open one. */
+  const [menuRow, setMenuRow] = createSignal<number | null>(null);
+  createEffect(() => {
+    if (!contextMenuOpen()) setMenuRow(null);
+  });
+  /** Right-click on a row: the action bar's for it (or for all those picked with it, if it's one
+   *  of them), and its own items. Nothing else opens. */
+  async function openRowMenu(e: MouseEvent, el: HTMLElement, it: MessageSummary | ThreadSummary) {
+    e.preventDefault();
+    e.stopPropagation();
+    const several = multiPicked() && picked().has(it.id);
+    const items = several ? [...picked()] : [it.id];
+    const k: PickedRows = props.search
+      ? { search: true, scope: props.search.folderId, items, threaded: false }
+      : { search: false, folderId, items, threaded };
+    const asked = ++menuAsked;
+    let i;
+    try {
+      i = await pickedInfo(k);
+    } catch (err) {
+      showToast({ kind: 'error', text: errorMessage(err) });
+      return;
+    }
+    if (asked !== menuAsked || !i || !i.ids.length) return;
+    const id = threaded ? (it as ThreadSummary).latestMessageId : it.id;
+    const n = i.ids.indexOf(id);
+    const x: ActionTarget = several
+      ? pickedTarget(i, items)
+      : {
+          ids: i.ids,
+          folderId: i.folderId,
+          spread: i.spread,
+          anyUnread: i.anyUnread,
+          starId: id,
+          starred: it.flagged,
+          replyId: id,
+          replyMessage: { subject: i.subjects[n] ?? it.subject, size: i.sizes[n] ?? 0 },
+          // The open one: the next opens in its place, as from the bar; another leaves it open.
+          advance: !multiPicked() && isSelected(it.id),
+          tagSets: i.tagSets,
+          snoozedUntil: i.snoozedUntil,
+        };
+    rowMenu.open(e, el, x, messageItems(id));
+    setMenuRow(it.id);
+  }
   /** Shown as selected: the rows picked together, or else the open one. */
   const shownSelected = (id: number) => (multiPicked() ? picked().has(id) : isSelected(id));
   const shownAt = (i: number) => {
@@ -817,7 +865,11 @@ export function MessageList(props: {
   /** Of several picked, the end ⇧-arrows and ⇧-click move (the other stays where it was
    *  clicked): ringed, while the keys come here. */
   const rowHead = (i: number): Record<string, string> =>
-    multiPicked() && i === selIndex() && listFocused() && windowActive() && shownAt(i) ? { '--row-head': 'inset 0 0 0 2px var(--sel-head)' } : {};
+    menuRow() != null && model.row(i)?.id === menuRow()
+      ? { '--row-head': 'inset 0 0 0 2px var(--accent)' }
+      : multiPicked() && i === selIndex() && listFocused() && windowActive() && shownAt(i)
+        ? { '--row-head': 'inset 0 0 0 2px var(--sel-head)' }
+        : {};
 
   // ---- picking several rows: ⌘/Ctrl-click one more, ⇧-click a range, ⇧-arrows extend it,
   // Select All takes every row (most not loaded: their ids come from the core). Search results
@@ -1609,9 +1661,7 @@ export function MessageList(props: {
                   onDblClick={() => props.onOpen()}
                   onContextMenu={(e) => {
                     const it = m();
-                    if (!it) return;
-                    const id = threaded ? (it as ThreadSummary).latestMessageId : it.id;
-                    openContextMenu(e, messageItems(id));
+                    if (it) void openRowMenu(e, e.currentTarget, it);
                   }}
                 >
                   <Show when={m()} fallback={<SkeletonRow />}>
@@ -1648,6 +1698,7 @@ export function MessageList(props: {
           </For>
         </div>
       </div>
+      {rowMenu.pickers()}
     </section>
   );
 }

@@ -584,6 +584,7 @@ export const en = {
     replyAll: 'Reply all',
     forward: 'Forward',
     forwardAttachments: 'Forward as attachments',
+    forwardAttachment: 'Forward as attachment',
     /** Over a conversation: what Reply, Reply all and Forward answer. */
     replyLatest: 'Reply to the latest message (from {name})',
     replyAllLatest: 'Reply all to the latest message (from {name})',
@@ -860,6 +861,7 @@ export const en = {
     reply: 'Reply',
     replyAll: 'Reply all',
     forward: 'Forward',
+    forwardAttachment: 'Forward as attachment',
     archive: 'Archive',
     delete: 'Delete',
     move: 'Move to…',

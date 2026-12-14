@@ -44,6 +44,9 @@ export function openContextMenu(e: MouseEvent, items: MenuItem[], about?: Elemen
   setMenu({ x: e.clientX, y: e.clientY, items });
 }
 
+/** A menu is open. */
+export const contextMenuOpen = () => menu() != null;
+
 export function closeContextMenu(): void {
   setMenu(null);
 }

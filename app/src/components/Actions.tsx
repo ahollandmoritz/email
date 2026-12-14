@@ -11,7 +11,8 @@ import { clearHeaderHandler, runAction, setHeaderHandler, type BarCommand } from
 import { foldersByAccount, folderById, keywordsOk } from '../state';
 import { graphMissing, offerGraph } from './GraphOffer';
 import { ArchiveIcon, ClockIcon, DeleteForeverIcon, ForwardIcon, InboxIcon, JunkIcon, MoreIcon, MoveIcon, ReadIcon, ReplyAllIcon, ReplyIcon, RoleIcon, StarFilledIcon, StarIcon, TagIcon, TrashIcon, UnreadIcon } from './Icons';
-import { startReply } from '../lib/compose';
+import { forwardAsAttachments, startReply } from '../lib/compose';
+import { openContextMenu, type MenuItem } from './ContextMenu';
 import { t } from '../locales';
 
 // ------------------------------------------------------------- popover placement
@@ -355,6 +356,8 @@ export interface ActionTarget {
   starIds?: number[];
   /** several: Forward sends them along as attachments */
   forwardAll?: () => void;
+  /** `replyId`'s subject and size, for Forward as attachment */
+  replyMessage?: { subject: string; size: number };
   /** what Archive, Delete, Move and Spam take out of the folder, when not all of `ids`: a
    *  conversation's messages in the folder being viewed, not those only revealed there */
   removeIds?: number[];
@@ -463,6 +466,13 @@ function useActions(target: () => ActionTarget | null) {
         if (c === 'forward' && x.forwardAll) return x.forwardAll();
         if (x.replyId != null) return startReply(x.replyId, c);
         return;
+      case 'forwardAttachment': {
+        // The message whole (an .eml), with all its headers, as several are.
+        if (x.forwardAll) return x.forwardAll();
+        const accountId = folderById(x.folderId)?.accountId;
+        if (x.replyId == null || accountId == null) return;
+        return forwardAsAttachments(accountId, [{ id: x.replyId, subject: x.replyMessage?.subject ?? '', size: x.replyMessage?.size ?? 0 }]);
+      }
       default: {
         // tag-N: toggle the Nth defined tag
         if (!canKeywords()) return noKeywords();
@@ -762,6 +772,7 @@ function CardMenu(props: {
   const all: [BarCommand, () => string][] = [
     ['replyAll', () => t('actions.replyAll')],
     ['forward', () => t('actions.forward')],
+    ['forwardAttachment', () => t('actions.forwardAttachment')],
     ['move', () => t('actions.move')],
     ['tag-menu', () => t('actions.tagMenu')],
     ['snooze', () => t('actions.snoozeMenu')],
@@ -801,4 +812,53 @@ function CardMenu(props: {
       </div>
     </Portal>
   );
+}
+
+// ------------------------------------------------------------- a list row's menu
+
+/** Right-click on a list row: the action bar's buttons as a menu, for that row, or
+ *  for all the rows picked with it. The row needn't be the one open, and nothing else opens:
+ *  what's chosen goes to the row, and Move to…, Tag… and Snooze… open by it. `pickers()` goes
+ *  in the list, for those three. */
+export function useRowMenu() {
+  const [target, setTarget] = createSignal<ActionTarget | null>(null);
+  let row!: HTMLElement;
+  const a = useActions(target);
+  /** `more`: the row's own items (Copy message ID, Show source), after a line. */
+  function open(e: MouseEvent, el: HTMLElement, x: ActionTarget, more: MenuItem[]) {
+    setTarget(x);
+    row = el;
+    const run = (c: BarCommand) => () => void a.command(c, row);
+    const several = !!x.forwardAll;
+    const noReply = x.replyId == null;
+    const items: MenuItem[] = [
+      ...(several
+        ? []
+        : [
+            { label: t('actions.reply'), disabled: noReply, run: run('reply') },
+            { label: t('actions.replyAll'), disabled: noReply, run: run('replyAll') },
+            { label: t('actions.forward'), disabled: noReply, run: run('forward') },
+          ]),
+      { label: several ? t('actions.forwardAttachments') : t('actions.forwardAttachment'), disabled: !several && noReply, run: run('forwardAttachment') },
+      { label: t('actions.archive'), separatorBefore: true, run: run('archive') },
+      a.inTrash() ? { label: t('actions.deleteForever'), run: run('delete') } : { label: t('actions.delete'), run: run('delete') },
+      { label: t('actions.move'), run: run('move') },
+      { label: a.inSpam() ? t('actions.notSpam') : t('actions.spam'), run: run('spam') },
+      { label: x.anyUnread ? t('actions.markRead') : t('actions.markUnread'), separatorBefore: true, run: run('unread') },
+      { label: x.starred ? t('actions.unstar') : t('actions.star'), run: run('star') },
+      // Off where the bar's are (tags and snooze times kept on the server, no snoozing deleted mail).
+      { label: t('actions.snoozeMenu'), disabled: !a.canSnooze(), run: run('snooze') },
+      { label: t('actions.tagMenu'), disabled: !a.keywordsReachable(), run: run('tag-menu') },
+    ];
+    if (more.length) items.push({ ...more[0]!, separatorBefore: true }, ...more.slice(1));
+    openContextMenu(e, items);
+  }
+  const pickers = () => (
+    <>
+      {a.pickerEl()}
+      {a.tagMenuEl()}
+      {a.snoozeMenuEl()}
+    </>
+  );
+  return { open, pickers };
 }

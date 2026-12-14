@@ -298,7 +298,7 @@ const actionTarget = (): ActionTarget | null => {
   if (!s || s.id !== id) return null;
   // Search results span folders: act in the message's own folder there.
   const folderId = searchActive() ? s.folderId : selectedFolderId() ?? s.folderId;
-  return { ids: [s.id], folderId, anyUnread: s.unread, starId: s.id, replyId: s.id, starred: s.flagged, advance: true, tagSets: [s.tags ?? []], snoozedUntil: pendingSnooze([s]) };
+  return { ids: [s.id], folderId, anyUnread: s.unread, starId: s.id, replyId: s.id, starred: s.flagged, advance: true, tagSets: [s.tags ?? []], snoozedUntil: pendingSnooze([s]), replyMessage: { subject: s.subject, size: s.size ?? 0 } };
 };
 
 /** The reader's page scrolls, not the message's own frame: it grows to its content. */

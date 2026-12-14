@@ -71,6 +71,7 @@ export const COMMANDS: CommandSection[] = [
       c('reply', t('shortcuts.reply')),
       c('reply-all', t('shortcuts.replyAll')),
       c('forward', t('shortcuts.forward')),
+      c('forward-attachment', t('shortcuts.forwardAttachment')),
       c('archive', t('shortcuts.archive')),
       c('delete', t('shortcuts.delete')),
       c('move', t('shortcuts.move')),
@@ -151,6 +152,8 @@ const PRESET_KEYS: Record<PresetId, Record<string, Key[]>> = {
     reply: ['r'],
     'reply-all': ['a'],
     forward: ['f'],
+    // Neither client has a key for it: Thunderbird's Forward with Shift, in both
+    'forward-attachment': ['Mod+Shift+L'],
     archive: ['e'],
     delete: ['#'],
     move: ['v'],
@@ -179,6 +182,7 @@ const PRESET_KEYS: Record<PresetId, Record<string, Key[]>> = {
     reply: ['Mod+R'],
     'reply-all': ['Mod+Shift+R'],
     forward: ['Mod+L'],
+    'forward-attachment': ['Mod+Shift+L'],
     archive: ['a'],
     // Thunderbird's two: Backspace is the Mac keyboard's ⌫, which deletes in the sender panel too
     delete: ['Delete', 'Backspace'],
