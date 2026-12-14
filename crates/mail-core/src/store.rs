@@ -1186,6 +1186,34 @@ pub struct Store {
     /// Bumped by every local change (an action applied or undone). A sync step that read the
     /// server before the change must not write its results over it: see [`SyncSuperseded`].
     local_epoch: AtomicU64,
+    /// Folders this app renamed or moved lately, until the server lists them by their new names
+    /// (see [`Self::behind_renames`]).
+    renamed: Mutex<Vec<Renamed>>,
+}
+
+/// A folder renamed here: `from` became `to` (raw names, `sep` the server's separator), `at`.
+struct Renamed {
+    account_id: i64,
+    from: String,
+    to: String,
+    sep: String,
+    at: std::time::Instant,
+}
+
+/// How long after a rename a listing by the old name is taken as the server not caught up yet:
+/// Gmail lists a renamed label by its old name for a moment, on another connection too.
+const RENAME_LAG: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// `raw`'s path from its raw name: decoded, split at `sep`.
+fn path_of(raw: &str, sep: &str) -> Vec<String> {
+    let decoded = crate::imap::decode_mutf7(raw);
+    if sep.is_empty() { vec![decoded] } else { decoded.split(sep).map(str::to_string).collect() }
+}
+
+/// `raw` is `from` or a folder under it: its name with `to` in place of `from`.
+fn renamed_under(raw: &str, from: &str, to: &str, sep: &str) -> Option<String> {
+    let under = !sep.is_empty() && raw.strip_prefix(from).is_some_and(|rest| rest.starts_with(sep));
+    (raw == from || under).then(|| format!("{to}{}", &raw[from.len()..]))
 }
 
 /// A sync step's server data predates a local change (the user acted while it ran), so writing
@@ -1357,6 +1385,7 @@ impl Store {
             bodies_read: Mutex::new(open(&dir.join("bodies.db"))?),
             dir: dir.to_path_buf(),
             local_epoch: AtomicU64::new(0),
+            renamed: Mutex::new(Vec::new()),
         };
         store.mark_stored_attachments()?;
         store.strip_unwanted_attachments()?;
@@ -1573,6 +1602,7 @@ impl Store {
     /// ids): a listing without it is a server glitch, not a mass deletion, so what's listed is
     /// updated but nothing is removed.
     pub fn sync_folder_list_from(&self, account_id: i64, listed: &[ListedFolder], complete: bool) -> Result<()> {
+        let listed = &self.behind_renames(account_id, listed)[..];
         let trustworthy = if complete {
             listed.iter().any(|f| f.role == Some(crate::model::FolderRole::Inbox))
         } else {
@@ -1655,6 +1685,35 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// A listing taken just after a rename of ours, by a server that still lists the folder by
+    /// its old name and not the new one (Gmail, for a moment): read with the new names, or the
+    /// folder would be dropped and made again, its mail downloaded again. Once the server lists
+    /// the new name (or `RENAME_LAG` has passed) the rename is forgotten, so a later listing by
+    /// the old name is another client's rename back.
+    fn behind_renames(&self, account_id: i64, listed: &[ListedFolder]) -> Vec<ListedFolder> {
+        let mut listed = listed.to_vec();
+        let mut renamed = self.renamed.lock().unwrap();
+        renamed.retain(|r| {
+            if r.account_id != account_id {
+                return r.at.elapsed() < RENAME_LAG;
+            }
+            if r.at.elapsed() >= RENAME_LAG || listed.iter().any(|f| f.raw_name == r.to) {
+                return false;
+            }
+            if listed.iter().any(|f| f.raw_name == r.from) {
+                tracing::info!(from = r.from, to = r.to, "the server still lists a renamed folder by its old name");
+                for f in &mut listed {
+                    if let Some(raw) = renamed_under(&f.raw_name, &r.from, &r.to, &r.sep) {
+                        f.path = path_of(&raw, &r.sep);
+                        f.raw_name = raw;
+                    }
+                }
+            }
+            true
+        });
+        listed
+    }
+
     /// A folder renamed on the server from `from` to `to` (raw names; `sep` the server's
     /// separator), its subfolders with it: their rows take the new names and paths, keeping their
     /// ids, messages and sync state.
@@ -1666,16 +1725,14 @@ impl Store {
             stmt.query_map([account_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
         };
         for (id, raw) in rows {
-            let under = !sep.is_empty() && raw.strip_prefix(from).is_some_and(|rest| rest.starts_with(sep));
-            if raw != from && !under {
-                continue;
-            }
-            let new_raw = format!("{to}{}", &raw[from.len()..]);
-            let decoded = crate::imap::decode_mutf7(&new_raw);
-            let path: Vec<String> = if sep.is_empty() { vec![decoded] } else { decoded.split(sep).map(str::to_string).collect() };
+            let Some(new_raw) = renamed_under(&raw, from, to, sep) else { continue };
+            let path = path_of(&new_raw, sep);
             tx.execute("UPDATE folders SET raw_name=?2, path=?3 WHERE id=?1", params![id, new_raw, serde_json::to_string(&path)?])?;
         }
         tx.commit()?;
+        let mut renamed = self.renamed.lock().unwrap();
+        renamed.retain(|r| r.account_id != account_id || r.to != from);
+        renamed.push(Renamed { account_id, from: from.into(), to: to.into(), sep: sep.into(), at: std::time::Instant::now() });
         Ok(())
     }
 
@@ -6129,6 +6186,36 @@ mod tests {
         let s = store.account_storage().unwrap();
         assert_eq!((s.len(), s[0].messages, s[0].server_bytes), (1, 3, 30));
         assert_eq!(s[0].local_bytes, (whole.len() + b"Subject: m3\r\n\r\nwhole".len()) as u64);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_renamed_folder_listed_by_its_old_name_for_a_moment_keeps_its_id_and_mail() {
+        let dir = std::env::temp_dir().join(format!("mail-core-rename-lag-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Gmail, "imap.gmail.com", 993).unwrap();
+        let lf = |raw: &str, role| ListedFolder { raw_name: raw.into(), path: raw.split('/').map(str::to_string).collect(), role, selectable: true };
+        let listing = |names: &[&str]| {
+            let mut l = vec![lf("INBOX", Some(FolderRole::Inbox))];
+            l.extend(names.iter().map(|n| lf(n, None)));
+            l
+        };
+        store.sync_folder_list(acct.id, &listing(&["Chats", "Chats/Old"])).unwrap();
+        let id_of = |raw: &str| store.folders(acct.id).unwrap().into_iter().find(|f| f.raw_name == raw).map(|f| f.id);
+        let (chats, old) = (id_of("Chats").unwrap(), id_of("Chats/Old").unwrap());
+        store.upsert_headers(acct.id, chats, &[rec(1, 101, &[])], &HashMap::new()).unwrap();
+        store.rename_folder_rows(acct.id, "Chats", "My Chats", "/").unwrap();
+        // Gmail still lists the old names: read as the new ones, nothing dropped or made again.
+        store.sync_folder_list(acct.id, &listing(&["Chats", "Chats/Old"])).unwrap();
+        assert_eq!((id_of("My Chats"), id_of("My Chats/Old"), id_of("Chats")), (Some(chats), Some(old), None));
+        assert_eq!(store.folders(acct.id).unwrap().iter().find(|f| f.id == chats).unwrap().synced_count, 1, "its mail kept");
+        // Caught up: the new names, the same folders.
+        store.sync_folder_list(acct.id, &listing(&["My Chats", "My Chats/Old"])).unwrap();
+        assert_eq!((id_of("My Chats"), id_of("My Chats/Old")), (Some(chats), Some(old)));
+        // After that, the old name again is another client's rename back: taken as it is.
+        store.sync_folder_list(acct.id, &listing(&["Chats"])).unwrap();
+        assert!(id_of("Chats").is_some() && id_of("My Chats").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
