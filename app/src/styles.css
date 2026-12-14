@@ -2889,6 +2889,10 @@ body.resizing iframe {
 .group-head:hover {
   color: var(--text-2);
 }
+/* in the first group's place until the groups come: its room held, nothing to do on it */
+.group-head.stand-in {
+  pointer-events: none;
+}
 /* the group's trash: on hover */
 .group-del {
   flex: none;

@@ -3260,7 +3260,8 @@ export function createMockBackend(): Backend {
       return out;
     },
     async list_groups({ folderId, threaded, sort, bounds, filter }) {
-      await sleep(3);
+      // `mock.groupsDelay` (ms): the counts come after the rows, as they can from the core.
+      await sleep(Number(localStorage.getItem('mock.groupsDelay')) || 3);
       if (threaded || sort === 'received') {
         const counts = new Array<number>(bounds.length + 1).fill(0);
         const seen = new Set<number>();

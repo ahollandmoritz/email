@@ -6352,6 +6352,29 @@ describe('contact groups', () => {
     }
   });
 
+  test('a list\'s first group header is there before the groups are counted, so the rows don\'t move down when they are', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.evaluate(() => localStorage.setItem('mock.groupsDelay', '1500'));
+      await page.reload();
+      const first = page.locator('.folder-layer .row[data-id]').first();
+      await first.waitFor();
+      const head = page.locator('.folder-layer .group-head').first();
+      // Before the counts: a header in the first group's place, named after it, doing nothing.
+      assert.match(await head.getAttribute('class'), /\bstand-in\b/);
+      assert.equal(await head.locator('.group-label').innerText(), 'TODAY');
+      const top = (await first.boundingBox()).y;
+      await page.waitForFunction(() => !document.querySelector('.folder-layer .group-head.stand-in'));
+      // Counted: the same header and the rows where they were.
+      assert.equal(await head.locator('.group-label').innerText(), 'TODAY');
+      assert.equal((await first.boundingBox()).y, top);
+      await page.evaluate(() => localStorage.removeItem('mock.groupsDelay'));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('the address book is a view of its own: its list in the list pane, the contact in the reader pane, each with its own list width', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {

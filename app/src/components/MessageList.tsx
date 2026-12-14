@@ -14,6 +14,7 @@ import {
   removeRows,
   startsGroup,
   startsThrough,
+  STAND_IN,
   type Group,
   type Period,
 } from '../lib/listGroups';
@@ -481,7 +482,8 @@ export function MessageList(props: {
 
   // ---- groups: headers above the first row of each (search results have none)
 
-  const [groups, setGroups] = createSignal<Group[]>([]);
+  // A stand-in header until the groups are counted (see `STAND_IN`).
+  const [groups, setGroups] = createSignal<Group[]>(STAND_IN);
   let periods: Period[] = [];
   let groupsGen = 0;
   // Collapsible groups. A collapsed group keeps one slot in the list, its header alone; its
@@ -500,8 +502,9 @@ export function MessageList(props: {
   };
   // Search results sorted another way: that order's.
   createEffect(on(foldKey, (k) => setCollapsedSig(new Set(foldedGroups.get(k) ?? [])), { defer: true }));
-  const isCollapsed = (g: Group | undefined) => !!g && collapsed().has(g.label);
+  const isCollapsed = (g: Group | undefined) => !!g && !g.standIn && collapsed().has(g.label);
   function toggleGroup(g: Group, all = false) {
+    if (g.standIn) return;
     const next = new Set(collapsed());
     const close = !next.has(g.label);
     for (const x of all ? groups() : [g]) {
@@ -621,9 +624,9 @@ export function MessageList(props: {
       if (pendingSpec) setApplied(pendingSpec);
       pendingSelect = false;
       scrollEl.scrollTop = 0;
-      // New results: their groups (none until they come).
+      // New results: their groups (a stand-in header until they come).
       if (search) {
-        setGroups([]);
+        setGroups(STAND_IN);
         refreshGroups();
       }
       const id = untrack(selectedId);
@@ -873,6 +876,7 @@ export function MessageList(props: {
   }
   /** A click on a group's header: all its rows, picked together. */
   async function pickGroup(g: Group) {
+    if (g.standIn) return;
     scrollEl.focus({ preventScroll: true });
     const ids = await idsBetween(g.start, g.start + g.count - 1);
     anchorIdx = g.start;
@@ -883,6 +887,7 @@ export function MessageList(props: {
   }
   /** Its header's trash: every message in the group, after saying how many. */
   async function deleteGroup(g: Group) {
+    if (g.standIn) return;
     const items = await idsBetween(g.start, g.start + g.count - 1);
     const info = await api.selectionInfo(folderId, items, threaded);
     const n = info.ids.length;
@@ -1492,15 +1497,17 @@ export function MessageList(props: {
               const m = () => model.row(mi());
               const head = () => startsGroup(groups(), mi());
               const folded = () => isCollapsed(head());
+              // The stand-in's name: the first row's group, once that row is in.
+              const headLabel = (g: Group) => (g.standIn ? ((m() && groupLabel(m()!)) ?? '') : g.label);
               return (
                 <>
                 <Show when={head()}>
                   {(g) => (
                     <div
                       class="group-head"
-                      classList={{ folded: folded() }}
+                      classList={{ folded: folded(), 'stand-in': !!g().standIn }}
                       role="button"
-                      title={t('messageList.selectGroup', { count: g().count, name: g().label })}
+                      title={g().standIn ? undefined : t('messageList.selectGroup', { count: g().count, name: g().label })}
                       style={{ transform: `translateY(${item.start}px)` }}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => void pickGroup(g())}
@@ -1518,8 +1525,8 @@ export function MessageList(props: {
                       >
                         <ChevronIcon size={12} />
                       </button>
-                      <span class="group-label">{g().label}</span>
-                      <Show when={sortNow() !== 'received' || folded()}>
+                      <span class="group-label">{headLabel(g())}</span>
+                      <Show when={!g().standIn && (sortNow() !== 'received' || folded())}>
                         <span class="group-count">{fmtNum(g().count)}</span>
                       </Show>
                       {/* (Not on search results: they're in several folders; pick the group
