@@ -7659,7 +7659,7 @@ describe("a row's menu", () => {
     }
   });
 
-  test('Forward as attachment: from a row\'s menu, and ⇧⌘/Ctrl+L on the open message', async () => {
+  test('Forward as attachment: from a row\'s menu, ⇧⌘/Ctrl+L on the open message, and ⇧-click on Forward', async () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {
       const forwarded = async (start) => {
@@ -7680,6 +7680,10 @@ describe("a row's menu", () => {
       await rows(page).nth(0).click();
       await page.locator('.reader .reader-subject').waitFor();
       await forwarded(() => page.keyboard.press('ControlOrMeta+Shift+L'));
+      // ⇧-click on the bar's Forward, as its tooltip says.
+      const fwd = page.locator('.reader-band [aria-label="Forward"]');
+      assert.match(await fwd.getAttribute('title'), /\n(⇧|Shift)-click: as an attachment$/);
+      await forwarded(() => fwd.click({ modifiers: ['Shift'] }));
       assert.deepEqual(errors, []);
     } finally {
       await close();

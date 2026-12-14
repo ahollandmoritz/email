@@ -589,6 +589,8 @@ export const en = {
     replyLatest: 'Reply to the latest message (from {name})',
     replyAllLatest: 'Reply all to the latest message (from {name})',
     forwardLatest: 'Forward the latest message (from {name})',
+    /** The Forward button's tooltip, under its name: {shift} is ⇧ or Shift. */
+    shiftForAttachment: '{shift}-click: as an attachment',
     /** {action} is `reply`, `replyAll` or `forward`. */
     noMessage: '{action}: no message to answer here',
     archive: 'Archive',

@@ -531,6 +531,8 @@ export const de = {
     replyLatest: 'Auf die neueste Nachricht antworten (von {name})',
     replyAllLatest: 'Allen auf die neueste Nachricht antworten (von {name})',
     forwardLatest: 'Die neueste Nachricht weiterleiten (von {name})',
+    /** The Forward button's tooltip, under its name: {shift} is ⇧ or Shift. */
+    shiftForAttachment: '{shift}-Klick: als Anhang',
     noMessage: '{action}: hier keine Nachricht zum Beantworten',
     archive: 'Archivieren',
     archiveConversation: 'Die Unterhaltung archivieren',

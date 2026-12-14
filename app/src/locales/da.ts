@@ -531,6 +531,8 @@ export const da = {
     replyLatest: 'Svar på den seneste besked (fra {name})',
     replyAllLatest: 'Svar alle på den seneste besked (fra {name})',
     forwardLatest: 'Videresend den seneste besked (fra {name})',
+    /** The Forward button's tooltip, under its name: {shift} is ⇧ or Shift. */
+    shiftForAttachment: '{shift}-klik: som vedhæftet fil',
     noMessage: '{action}: ingen besked at svare på her',
     archive: 'Arkivér',
     archiveConversation: 'Arkivér samtalen',

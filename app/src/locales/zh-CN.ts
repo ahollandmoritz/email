@@ -528,6 +528,8 @@ export const zhCN = {
     replyLatest: '回复最新的邮件（来自 {name}）',
     replyAllLatest: '全部回复最新的邮件（来自 {name}）',
     forwardLatest: '转发最新的邮件（来自 {name}）',
+    /** The Forward button's tooltip, under its name: {shift} is ⇧ or Shift. */
+    shiftForAttachment: '{shift}+点击：作为附件',
     noMessage: '{action}：这里没有可回复的邮件',
     archive: '归档',
     archiveConversation: '归档此会话',

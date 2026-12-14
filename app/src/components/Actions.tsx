@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { Modal } from './Modal';
-import { hint } from '../lib/shortcuts';
+import { hint, label } from '../lib/shortcuts';
 import { Portal } from 'solid-js/web';
 import { api, type Folder, type FolderRole } from '../api';
 import { fmtNum } from '../lib/format';
@@ -569,7 +569,9 @@ function useActions(target: () => ActionTarget | null) {
 function Btn(props: {
   label: string;
   key?: string;
-  onClick: (el: HTMLButtonElement) => void;
+  /** more for the tooltip, on a line of its own */
+  tip?: string;
+  onClick: (el: HTMLButtonElement, e: MouseEvent) => void;
   children: any;
   ref?: (el: HTMLButtonElement) => void;
   danger?: boolean;
@@ -586,10 +588,10 @@ function Btn(props: {
       classList={{ danger: !!props.danger }}
       disabled={props.disabled}
       aria-label={props.label}
-      title={props.key ? `${props.label} (${props.key})` : props.label}
+      title={(props.key ? `${props.label} (${props.key})` : props.label) + (props.tip ? `\n${props.tip}` : '')}
       onClick={(e) => {
         e.stopPropagation();
-        props.onClick(el);
+        props.onClick(el, e);
       }}
     >
       {props.children}
@@ -625,7 +627,13 @@ export function HeaderActions(props: { target: ActionTarget | null }) {
           <ReplyAllIcon />
         </Btn>
       </Show>
-      <Btn label={x()?.forwardAll ? t('actions.forwardAttachments') : latest(t('actions.forward'), (name) => t('actions.forwardLatest', { name }))} key={hint('forward')} onClick={() => void a.command('forward')}>
+      {/* ⇧-click: Forward as attachment (on several, Forward is that already). */}
+      <Btn
+        label={x()?.forwardAll ? t('actions.forwardAttachments') : latest(t('actions.forward'), (name) => t('actions.forwardLatest', { name }))}
+        key={hint('forward')}
+        tip={x()?.forwardAll ? undefined : t('actions.shiftForAttachment', { shift: label('Shift').join('') })}
+        onClick={(_, e) => void a.command(e.shiftKey ? 'forwardAttachment' : 'forward')}
+      >
         <ForwardIcon />
       </Btn>
       <span class="act-sep" />
