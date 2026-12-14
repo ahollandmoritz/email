@@ -390,7 +390,9 @@ const SCENES = [
       await page.locator('.chat-switch').click();
       await page.locator('.chat-row.last.mine').last().waitFor();
       await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
-      await page.locator('.chat-row:not(.mine) .chat-bubble').first().click({ button: 'right' });
+      // The chat settles at its end first (a scroll closes the menu), then a bubble well in view.
+      await page.waitForTimeout(1000);
+      await page.locator('.chat-row:not(.mine) .chat-bubble', { hasText: 'How about 9' }).click({ button: 'right' });
       // (By where it is: the menu's opening animation is held still here, so it never "settles".)
       const item = await page.locator('.ctx-menu .vm-item', { hasText: 'Reply' }).boundingBox();
       await page.mouse.click(item.x + item.width / 2, item.y + item.height / 2);
