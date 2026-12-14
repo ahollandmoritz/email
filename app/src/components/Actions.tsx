@@ -2,7 +2,7 @@ import { createEffect, createMemo, createResource, createSignal, For, onCleanup,
 import { Modal } from './Modal';
 import { hint, label } from '../lib/shortcuts';
 import { Portal } from 'solid-js/web';
-import { api, type Folder, type FolderRole } from '../api';
+import { api, errorMessage, type Folder, type FolderRole } from '../api';
 import { fmtNum } from '../lib/format';
 import { definedTags, TagMenu } from './Tags';
 import { SnoozeMenu } from './Snooze';
@@ -836,11 +836,25 @@ export function useRowMenu() {
   const [target, setTarget] = createSignal<ActionTarget | null>(null);
   let row!: HTMLElement;
   const a = useActions(target);
-  /** `more`: the row's own items (Copy message ID, Show source), after a line. */
-  function open(e: MouseEvent, el: HTMLElement, x: ActionTarget, more: MenuItem[]) {
+  /** `more`: the row's own items (Copy message ID, Show source), after a line. `x` is what the
+   *  menu shows; `ready`, when given, what's chosen acts on, once it's in (null: nothing). */
+  function open(e: MouseEvent, el: HTMLElement, x: ActionTarget, more: MenuItem[], ready?: Promise<ActionTarget | null>) {
     setTarget(x);
     row = el;
-    const run = (c: BarCommand) => () => void a.command(c, row);
+    // Settled at once, so a failure is said only if something is chosen.
+    const acting = ready?.then(
+      (t) => ({ t }),
+      (err: unknown) => ({ err }),
+    );
+    const run = (c: BarCommand) => async () => {
+      if (acting) {
+        const r = await acting;
+        if ('err' in r) return showToast({ kind: 'error', text: errorMessage(r.err) });
+        if (!r.t) return;
+        setTarget(r.t);
+      }
+      await a.command(c, row);
+    };
     const several = !!x.forwardAll;
     const noReply = x.replyId == null;
     const items: MenuItem[] = [

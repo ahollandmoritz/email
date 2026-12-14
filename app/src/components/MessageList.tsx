@@ -1,6 +1,6 @@
 import { type JSX, batch, on, createEffect, createMemo, createSelector, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { createVirtualizer } from '@tanstack/solid-virtual';
-import { api, errorMessage, type Account, type Addr, type Folder, type ListSort, type MessageSummary, type SearchField, type ThreadSummary } from '../api';
+import { api, type Account, type Addr, type Folder, type ListSort, type MessageSummary, type SearchField, type ThreadSummary } from '../api';
 import { createPagedList } from '../lib/messageList';
 import { senderPictures } from '../lib/senderIcons';
 import { Avatar } from './Avatar';
@@ -66,7 +66,7 @@ import {
 import { platform } from '../lib/platform';
 import { ChevronIcon, ClockIcon, ForwardIcon, PaperclipIcon, ReplyIcon, ShieldAlertIcon, StarFilledIcon, TrashIcon } from './Icons';
 import { confirmDialog, useRowMenu, type ActionTarget } from './Actions';
-import { pickedInfo, pickedTarget, type PickedRows } from './MultiPane';
+import { pickedInfo, pickedTarget, pickedTargetShown, type Picked, type PickedRows } from './MultiPane';
 import { contextMenuOpen } from './ContextMenu';
 import { messageItems } from './BodyMenu';
 import { fieldsLabel, scopeLabel } from './SearchOptions';
@@ -801,7 +801,6 @@ export function MessageList(props: {
 
   const isSelected = createSelector(selectedId);
   const rowMenu = useRowMenu();
-  let menuAsked = 0;
   /** The row a right-click menu is up for: ringed (inline, as `rowHead`), as it needn't be the open one. */
   const [menuRow, setMenuRow] = createSignal<number | null>(null);
   createEffect(() => {
@@ -809,42 +808,52 @@ export function MessageList(props: {
   });
   /** Right-click on a row: the action bar's for it (or for all those picked with it, if it's one
    *  of them), and its own items. Nothing else opens. */
-  async function openRowMenu(e: MouseEvent, el: HTMLElement, it: MessageSummary | ThreadSummary) {
+  function openRowMenu(e: MouseEvent, el: HTMLElement, it: MessageSummary | ThreadSummary) {
     e.preventDefault();
     e.stopPropagation();
     const several = multiPicked() && picked().has(it.id);
     const items = several ? [...picked()] : [it.id];
+    const id = threaded ? (it as ThreadSummary).latestMessageId : it.id;
+    const toTarget = (i: Picked): ActionTarget => {
+      if (several) return pickedTarget(i, items);
+      const n = i.ids.indexOf(id);
+      return {
+        ids: i.ids,
+        folderId: i.folderId,
+        spread: i.spread,
+        anyUnread: i.anyUnread,
+        starId: id,
+        starred: it.flagged,
+        replyId: id,
+        replyMessage: { subject: i.subjects[n] ?? it.subject, size: i.sizes[n] ?? 0 },
+        // The open one: the next opens in its place, as from the bar; another leaves it open.
+        advance: !multiPicked() && isSelected(it.id),
+        tagSets: i.tagSets,
+        snoozedUntil: i.snoozedUntil,
+      };
+    };
+    // Several picked: the pane beside has them loaded already. Else they're asked for now, as
+    // the menu opens, and what's chosen waits for them (they're nearly always in by then).
+    const loaded = several ? pickedTargetShown(!!props.search) : null;
     const k: PickedRows = props.search
       ? { search: true, scope: props.search.folderId, items, threaded: false }
       : { search: false, folderId, items, threaded };
-    const asked = ++menuAsked;
-    let i;
-    try {
-      i = await pickedInfo(k);
-    } catch (err) {
-      showToast({ kind: 'error', text: errorMessage(err) });
-      return;
-    }
-    if (asked !== menuAsked || !i || !i.ids.length) return;
-    const id = threaded ? (it as ThreadSummary).latestMessageId : it.id;
-    const n = i.ids.indexOf(id);
-    const x: ActionTarget = several
-      ? pickedTarget(i, items)
-      : {
-          ids: i.ids,
-          folderId: i.folderId,
-          spread: i.spread,
-          anyUnread: i.anyUnread,
-          starId: id,
-          starred: it.flagged,
-          replyId: id,
-          replyMessage: { subject: i.subjects[n] ?? it.subject, size: i.sizes[n] ?? 0 },
-          // The open one: the next opens in its place, as from the bar; another leaves it open.
-          advance: !multiPicked() && isSelected(it.id),
-          tagSets: i.tagSets,
-          snoozedUntil: i.snoozedUntil,
-        };
-    rowMenu.open(e, el, x, messageItems(id));
+    const ready = loaded ? undefined : pickedInfo(k).then((i) => (i && i.ids.length ? toTarget(i) : null));
+    // What the menu shows the row has: its folder (Delete forever, Not spam, tags and snooze),
+    // whether it's unread and starred, and whether there's one to answer.
+    const shown: ActionTarget = loaded ?? {
+      ids: [],
+      folderId: props.search ? (it as MessageSummary).folderId : folderId,
+      anyUnread: !!it.unread,
+      starId: id,
+      starred: it.flagged,
+      replyId: several ? null : id,
+      advance: false,
+      tagSets: [],
+      snoozedUntil: null,
+      ...(several ? { forwardAll: () => {} } : {}),
+    };
+    rowMenu.open(e, el, shown, messageItems(id), ready);
     setMenuRow(it.id);
   }
   /** Shown as selected: the rows picked together, or else the open one. */

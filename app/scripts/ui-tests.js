@@ -7663,6 +7663,30 @@ describe("a row's menu", () => {
   const item = (page, name) => page.locator('.ctx-menu .vm-item', { hasText: new RegExp(`^${name}$`) });
   const openId = (page) => page.locator('.folder-layer .row.selected').getAttribute('data-id');
 
+  test('the menu opens at once, the core asked meanwhile; what is chosen waits for its answer', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.evaluate(() => localStorage.setItem('mock.selectionDelay', '1200'));
+      await page.reload();
+      await rows(page).nth(0).click();
+      const b = rows(page).nth(2);
+      const bId = await b.getAttribute('data-id');
+      const t0 = Date.now();
+      await b.click({ button: 'right' });
+      await page.locator('.ctx-menu').waitFor();
+      assert.ok(Date.now() - t0 < 600, `the menu, before the core's answer: ${Date.now() - t0} ms`);
+      assert.match((await menuItems(page))[8], /^Mark as (un)?read$/, 'its items from the row');
+      // Chosen at once: done when the answer comes, on that row.
+      await item(page, 'Archive').click();
+      await page.locator(`.folder-layer .row[data-id="${bId}"]`).waitFor({ state: 'detached' });
+      await page.locator('.toast', { hasText: 'Archived' }).waitFor();
+      await page.evaluate(() => localStorage.removeItem('mock.selectionDelay'));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test("right-click a row that isn't open: the action bar's buttons, for that row; the open one stays open", async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {

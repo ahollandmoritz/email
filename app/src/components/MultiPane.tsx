@@ -74,6 +74,11 @@ export function pickedTarget(i: Picked, items: number[]): ActionTarget {
   };
 }
 
+/** The picked rows' target as each pane has it loaded, for the rows picked now (null while it
+ *  loads): the row menu takes it rather than asking again. */
+const shown: Record<'folder' | 'search', () => ActionTarget | null> = { folder: () => null, search: () => null };
+export const pickedTargetShown = (search: boolean) => shown[search ? 'search' : 'folder']();
+
 /** `search`: the rows picked are search results (messages), each acted on in the folder it
  *  shows in (`folderId`: the search's folder, null for all of them). */
 export function MultiPane(props: { search?: { folderId: number | null } }) {
@@ -94,6 +99,9 @@ export function MultiPane(props: { search?: { folderId: number | null } }) {
     if (!i || !k || i.ids.length === 0) return null;
     return pickedTarget(i, k.items);
   };
+  const kind = props.search ? 'search' : 'folder';
+  shown[kind] = () => (info.loading ? null : target());
+  onCleanup(() => (shown[kind] = () => null));
   const rows = () => picked().size;
   const conversations = () => conversationMode() && !props.search;
 
