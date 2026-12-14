@@ -4708,6 +4708,44 @@ describe('unsubscribe', () => {
       return [...window.__headerSeen].filter((s) => !s.startsWith('-'));
     });
 
+  /** Where the shown label's text ends (not its box: the labels share the room of the longest). */
+  const textEnd = (within) =>
+    within.evaluate((c) => {
+      const r = document.createRange();
+      r.selectNodeContents(c.querySelector('.unsub-labels > .on'));
+      const b = r.getBoundingClientRect();
+      return { right: Math.round(b.right), top: Math.round(b.top) };
+    });
+  const rightOf = (loc) => loc.evaluate((e) => Math.round(e.getBoundingClientRect().right));
+
+  test('it ends the line: the sender\'s in the reader, under the card\'s buttons in a conversation', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&newsletters' });
+    try {
+      await row(page, 'Example Weekly').click();
+      await hasTextWithin(button(page).locator('.on'), 'Unsubscribe', 4000, 'the button');
+      const line = await rightOf(page.locator('.reader-head .reader-from-line'));
+      const text = await textEnd(page.locator('.reader-head'));
+      assert.ok(line - text.right >= 0 && line - text.right <= 4, `in the reader, at the line's end: ${line} ${JSON.stringify(text)}`);
+    } finally {
+      await close();
+    }
+    const conv = await open({ threaded: true, query: '&newsletters' });
+    try {
+      await row(conv.page, 'Example Weekly').click();
+      const card = conv.page.locator('.card-msg.expanded').last();
+      await hasTextWithin(card.locator('.unsub-btn .on'), 'Unsubscribe', 4000, 'the button');
+      const more = await rightOf(card.locator('.card-acts .act-btn').last());
+      const text = await textEnd(card);
+      assert.ok(Math.abs(more - text.right) <= 6, `in a card, under its last button: ${more} ${JSON.stringify(text)}`);
+      const date = await card.locator('.cm-head-date').evaluate((e) => Math.round(e.getBoundingClientRect().bottom));
+      assert.ok(text.top >= date, `under the date and the buttons: ${date} ${JSON.stringify(text)}`);
+      assert.equal(await card.locator('.reader-from-line .unsub-slot').count(), 0, 'not on the sender\'s line');
+      assert.deepEqual([...errors, ...conv.errors], []);
+    } finally {
+      await conv.close();
+    }
+  });
+
   test('a newsletter has it beside its sender; a personal message and one in Spam have none; nothing in the header moves', async () => {
     const { page, errors, close } = await open({ threaded: false, query: '&newsletters' });
     try {
@@ -7371,17 +7409,23 @@ describe('ai apps', () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {
       await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
-      const labels = async () => (await page.locator('.ctx-menu .vm-item').allTextContents()).map((t) => t.trim());
+      const labels = async () => (await page.locator('.ctx-menu .vm-item .vm-label').allTextContents()).map((t) => t.trim());
+      /** A row's own items: after the action bar's, which end with Tag…. */
+      const rowLabels = async () => {
+        await page.locator('.ctx-menu').waitFor();
+        const all = await labels();
+        return all.slice(all.indexOf('Tag…') + 1);
+      };
       const row = page.locator('.folder-layer .row').first();
       await row.click({ button: 'right' });
-      assert.deepEqual(await labels(), ['Show source…'], 'MCP off: nothing to paste it into');
+      assert.deepEqual(await rowLabels(), ['Show source…'], 'MCP off: nothing to paste it into');
       await page.keyboard.press('Escape');
       await page.keyboard.press('ControlOrMeta+,');
       await page.locator('.st-nav-item', { hasText: 'AI apps' }).click();
       await page.locator('.mcp-master input').check();
       await page.keyboard.press('Escape');
       await row.click({ button: 'right' });
-      assert.deepEqual(await labels(), ['Copy message ID', 'Show source…']);
+      assert.deepEqual(await rowLabels(), ['Copy message ID', 'Show source…']);
       await page.locator('.ctx-menu .vm-item', { hasText: 'Copy message ID' }).click();
       await page.locator('.toast', { hasText: 'Message ID copied' }).waitFor();
       const copied = await page.evaluate(() => navigator.clipboard.readText());
@@ -7402,7 +7446,7 @@ describe('ai apps', () => {
       await page.locator('.mcp-master input').uncheck();
       await page.keyboard.press('Escape');
       await row.click({ button: 'right' });
-      assert.deepEqual(await labels(), ['Show source…']);
+      assert.deepEqual(await rowLabels(), ['Show source…']);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -7606,6 +7650,148 @@ describe('several messages', () => {
       assert.equal(await w.locator('.cmp-att-msg').count(), 2);
       assert.match(await w.locator('.cmp-att-msg .cmp-att-name').first().textContent(), /\.eml$/);
       assert.equal(await w.locator('#cmp-subject').inputValue(), 'Fwd: 2 messages');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("a row's menu", () => {
+  const rows = (page) => page.locator('.folder-layer .row');
+  // (By their labels: an item's key is beside it.)
+  const menuItems = async (page) => (await page.locator('.ctx-menu .vm-item .vm-label').allTextContents()).map((t) => t.trim());
+  const item = (page, name) => page.locator('.ctx-menu .vm-item', { has: page.locator('.vm-label', { hasText: new RegExp(`^${name}$`) }) });
+  const openId = (page) => page.locator('.folder-layer .row.selected').getAttribute('data-id');
+
+  test('the menu opens at once, the core asked meanwhile; what is chosen waits for its answer', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.evaluate(() => localStorage.setItem('mock.selectionDelay', '1200'));
+      await page.reload();
+      await rows(page).nth(0).click();
+      const b = rows(page).nth(2);
+      const bId = await b.getAttribute('data-id');
+      const t0 = Date.now();
+      await b.click({ button: 'right' });
+      await page.locator('.ctx-menu').waitFor();
+      assert.ok(Date.now() - t0 < 600, `the menu, before the core's answer: ${Date.now() - t0} ms`);
+      assert.match((await menuItems(page))[8], /^Mark as (un)?read$/, 'its items from the row');
+      // Chosen at once: done when the answer comes, on that row.
+      await item(page, 'Archive').click();
+      await page.locator(`.folder-layer .row[data-id="${bId}"]`).waitFor({ state: 'detached' });
+      await page.locator('.toast', { hasText: 'Archived' }).waitFor();
+      await page.evaluate(() => localStorage.removeItem('mock.selectionDelay'));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test("right-click a row that isn't open: the action bar's buttons, for that row; the open one stays open", async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await rows(page).nth(0).click();
+      const a = await openId(page);
+      const subject = (await page.locator('.reader .reader-subject').textContent()).trim();
+      const b = rows(page).nth(2);
+      const bId = await b.getAttribute('data-id');
+      await b.click({ button: 'right' });
+      await page.locator('.ctx-menu').waitFor();
+      const items = await menuItems(page);
+      assert.deepEqual(items.slice(0, 8), ['Reply', 'Reply all', 'Forward', 'Forward as attachment', 'Archive', 'Delete', 'Move to…', 'Spam']);
+      assert.match(items[8], /^Mark as (un)?read$/);
+      assert.match(items[9], /^(Un)?[Ss]tar$/);
+      assert.deepEqual(items.slice(10, 12), ['Snooze…', 'Tag…']);
+      assert.equal(items.at(-1), 'Show source…', "the row's own items after them");
+      assert.equal(await page.locator('.ctx-menu .vm-sep').count(), 3, 'a line between the groups');
+      // Each with its key at the right, as the shortcut sheet has it.
+      assert.equal(await item(page, 'Forward as attachment').locator('kbd').innerText(), 'Ctrl+Shift+L');
+      assert.ok((await item(page, 'Archive').locator('kbd').innerText()).length > 0, 'Archive has its key');
+      assert.equal(await page.locator('.ctx-menu .vm-item', { hasText: 'Show source' }).locator('kbd').count(), 0, "the row's own items have none");
+      const ring = (row) => row.locator('.row-inner').evaluate((e) => getComputedStyle(e).boxShadow);
+      assert.notEqual(await ring(b), 'none', 'the row it is for is ringed');
+      assert.equal(await openId(page), a, 'nothing else opens');
+      await page.keyboard.press('Escape');
+      await page.waitForFunction((id) => getComputedStyle(document.querySelector(`.folder-layer .row[data-id="${id}"] .row-inner`)).boxShadow === 'none', bId);
+      await b.click({ button: 'right' });
+      await item(page, 'Archive').click();
+      await page.locator(`.folder-layer .row[data-id="${bId}"]`).waitFor({ state: 'detached' });
+      await page.locator('.toast', { hasText: 'Archived' }).waitFor();
+      assert.equal(await openId(page), a, 'the open one is still open');
+      assert.equal((await page.locator('.reader .reader-subject').textContent()).trim(), subject);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Forward as attachment: from a row\'s menu, ⇧⌘/Ctrl+L on the open message, and ⇧-click on Forward', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      const forwarded = async (start) => {
+        const popup = context.waitForEvent('page');
+        await start();
+        const w = await popup;
+        w.on('pageerror', (e) => errors.push(e.message));
+        await w.locator('.cmp-att-msg').first().waitFor();
+        assert.equal(await w.locator('.cmp-att-msg').count(), 1, 'one message attached');
+        const subject = await w.locator('#cmp-subject').inputValue();
+        assert.match(subject, /^Fwd: /);
+        assert.equal((await w.locator('.cmp-att-msg .cmp-att-name').textContent()).trim(), `${subject.slice(5)}.eml`);
+        assert.equal(await w.locator('.cmp-quote').count(), 0, 'not quoted below as well');
+        await w.close();
+      };
+      await rows(page).nth(1).click({ button: 'right' });
+      await forwarded(() => item(page, 'Forward as attachment').click());
+      await rows(page).nth(0).click();
+      await page.locator('.reader .reader-subject').waitFor();
+      await forwarded(() => page.keyboard.press('ControlOrMeta+Shift+L'));
+      // ⇧-click on the bar's Forward, as its tooltip says.
+      const fwd = page.locator('.reader-band [aria-label="Forward"]');
+      assert.match(await fwd.getAttribute('title'), /\n(⇧|Shift)-click: as an attachment \((⌘⇧L|Ctrl\+Shift\+L)\)$/);
+      await forwarded(() => fwd.click({ modifiers: ['Shift'] }));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test("conversations: right-click one that isn't open, Archive: it goes, the open one stays", async () => {
+    const { page, errors, close } = await open({ threaded: true });
+    try {
+      await rows(page).nth(0).click();
+      const a = await openId(page);
+      await page.locator('.reader .reader-subject').waitFor();
+      const b = rows(page).nth(2);
+      const bId = await b.getAttribute('data-id');
+      await b.click({ button: 'right' });
+      await page.locator('.ctx-menu').waitFor();
+      assert.deepEqual((await menuItems(page)).slice(0, 4), ['Reply', 'Reply all', 'Forward', 'Forward as attachment']);
+      await item(page, 'Archive').click();
+      await page.locator(`.folder-layer .row[data-id="${bId}"]`).waitFor({ state: 'detached' });
+      await page.locator('.toast', { hasText: /^Archived/ }).waitFor();
+      assert.equal(await openId(page), a, 'the open one is still open');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('right-click one of several picked: the menu is for all of them', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const ids = [await rows(page).nth(0).getAttribute('data-id'), await rows(page).nth(1).getAttribute('data-id')];
+      await rows(page).nth(0).click();
+      await rows(page).nth(1).click({ modifiers: ['ControlOrMeta'] });
+      await hasText(page.locator('.multi-pane .reader-subject'), '2 messages selected', 'two picked');
+      await rows(page).nth(1).click({ button: 'right' });
+      await page.locator('.ctx-menu').waitFor();
+      const items = await menuItems(page);
+      assert.deepEqual(items.slice(0, 2), ['Forward as attachments', 'Archive'], 'no Reply for several');
+      await item(page, 'Archive').click();
+      for (const id of ids) await page.locator(`.folder-layer .row[data-id="${id}"]`).waitFor({ state: 'detached' });
+      await page.locator('.toast', { hasText: 'Archived 2 messages' }).waitFor();
       assert.deepEqual(errors, []);
     } finally {
       await close();

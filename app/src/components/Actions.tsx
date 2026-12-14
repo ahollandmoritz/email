@@ -1,8 +1,8 @@
 import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { Modal } from './Modal';
-import { hint } from '../lib/shortcuts';
+import { hint, label, menuKey } from '../lib/shortcuts';
 import { Portal } from 'solid-js/web';
-import { api, type Folder, type FolderRole } from '../api';
+import { api, errorMessage, type Folder, type FolderRole } from '../api';
 import { fmtNum } from '../lib/format';
 import { definedTags, TagMenu } from './Tags';
 import { SnoozeMenu } from './Snooze';
@@ -11,7 +11,8 @@ import { clearHeaderHandler, runAction, setHeaderHandler, type BarCommand } from
 import { foldersByAccount, folderById, keywordsOk } from '../state';
 import { graphMissing, offerGraph } from './GraphOffer';
 import { ArchiveIcon, ClockIcon, DeleteForeverIcon, ForwardIcon, InboxIcon, JunkIcon, MoreIcon, MoveIcon, ReadIcon, ReplyAllIcon, ReplyIcon, RoleIcon, StarFilledIcon, StarIcon, TagIcon, TrashIcon, UnreadIcon } from './Icons';
-import { startReply } from '../lib/compose';
+import { forwardAsAttachments, startReply } from '../lib/compose';
+import { openContextMenu, type MenuItem } from './ContextMenu';
 import { t } from '../locales';
 
 // ------------------------------------------------------------- popover placement
@@ -355,6 +356,8 @@ export interface ActionTarget {
   starIds?: number[];
   /** several: Forward sends them along as attachments */
   forwardAll?: () => void;
+  /** `replyId`'s subject and size, for Forward as attachment */
+  replyMessage?: { subject: string; size: number };
   /** what Archive, Delete, Move and Spam take out of the folder, when not all of `ids`: a
    *  conversation's messages in the folder being viewed, not those only revealed there */
   removeIds?: number[];
@@ -466,6 +469,13 @@ function useActions(target: () => ActionTarget | null) {
         if (c === 'reply' && x.onReply) return x.onReply();
         if (x.replyId != null) return startReply(x.replyId, c);
         return;
+      case 'forwardAttachment': {
+        // The message whole (an .eml), with all its headers, as several are.
+        if (x.forwardAll) return x.forwardAll();
+        const accountId = folderById(x.folderId)?.accountId;
+        if (x.replyId == null || accountId == null) return;
+        return forwardAsAttachments(accountId, [{ id: x.replyId, subject: x.replyMessage?.subject ?? '', size: x.replyMessage?.size ?? 0 }]);
+      }
       default: {
         // tag-N: toggle the Nth defined tag
         if (!canKeywords()) return noKeywords();
@@ -562,7 +572,9 @@ function useActions(target: () => ActionTarget | null) {
 function Btn(props: {
   label: string;
   key?: string;
-  onClick: (el: HTMLButtonElement) => void;
+  /** more for the tooltip, on a line of its own */
+  tip?: string;
+  onClick: (el: HTMLButtonElement, e: MouseEvent) => void;
   children: any;
   ref?: (el: HTMLButtonElement) => void;
   danger?: boolean;
@@ -579,10 +591,10 @@ function Btn(props: {
       classList={{ danger: !!props.danger }}
       disabled={props.disabled}
       aria-label={props.label}
-      title={props.key ? `${props.label} (${props.key})` : props.label}
+      title={(props.key ? `${props.label} (${props.key})` : props.label) + (props.tip ? `\n${props.tip}` : '')}
       onClick={(e) => {
         e.stopPropagation();
-        props.onClick(el);
+        props.onClick(el, e);
       }}
     >
       {props.children}
@@ -618,7 +630,17 @@ export function HeaderActions(props: { target: ActionTarget | null }) {
           <ReplyAllIcon />
         </Btn>
       </Show>
-      <Btn label={x()?.forwardAll ? t('actions.forwardAttachments') : latest(t('actions.forward'), (name) => t('actions.forwardLatest', { name }))} key={hint('forward')} onClick={() => void a.command('forward')}>
+      {/* ⇧-click: Forward as attachment (on several, Forward is that already). */}
+      <Btn
+        label={x()?.forwardAll ? t('actions.forwardAttachments') : latest(t('actions.forward'), (name) => t('actions.forwardLatest', { name }))}
+        key={hint('forward')}
+        tip={
+          x()?.forwardAll
+            ? undefined
+            : t('actions.shiftForAttachment', { shift: label('Shift').join('') }) + (hint('forward-attachment') ? ` (${hint('forward-attachment')})` : '')
+        }
+        onClick={(_, e) => void a.command(e.shiftKey ? 'forwardAttachment' : 'forward')}
+      >
         <ForwardIcon />
       </Btn>
       <span class="act-sep" />
@@ -765,6 +787,7 @@ function CardMenu(props: {
   const all: [BarCommand, () => string][] = [
     ['replyAll', () => t('actions.replyAll')],
     ['forward', () => t('actions.forward')],
+    ['forwardAttachment', () => t('actions.forwardAttachment')],
     ['move', () => t('actions.move')],
     ['tag-menu', () => t('actions.tagMenu')],
     ['snooze', () => t('actions.snoozeMenu')],
@@ -804,4 +827,70 @@ function CardMenu(props: {
       </div>
     </Portal>
   );
+}
+
+// ------------------------------------------------------------- a list row's menu
+
+/** Right-click on a list row: the action bar's buttons as a menu, for that row, or
+ *  for all the rows picked with it. The row needn't be the one open, and nothing else opens:
+ *  what's chosen goes to the row, and Move to…, Tag… and Snooze… open by it. `pickers()` goes
+ *  in the list, for those three. */
+export function useRowMenu() {
+  const [target, setTarget] = createSignal<ActionTarget | null>(null);
+  let row!: HTMLElement;
+  const a = useActions(target);
+  /** `more`: the row's own items (Copy message ID, Show source), after a line. `x` is what the
+   *  menu shows; `ready`, when given, what's chosen acts on, once it's in (null: nothing). */
+  function open(e: MouseEvent, el: HTMLElement, x: ActionTarget, more: MenuItem[], ready?: Promise<ActionTarget | null>) {
+    setTarget(x);
+    row = el;
+    // Settled at once, so a failure is said only if something is chosen.
+    const acting = ready?.then(
+      (t) => ({ t }),
+      (err: unknown) => ({ err }),
+    );
+    const run = (c: BarCommand) => async () => {
+      if (acting) {
+        const r = await acting;
+        if ('err' in r) return showToast({ kind: 'error', text: errorMessage(r.err) });
+        if (!r.t) return;
+        setTarget(r.t);
+      }
+      await a.command(c, row);
+    };
+    const several = !!x.forwardAll;
+    const noReply = x.replyId == null;
+    // Each with its key at the right, as the bar's tooltips have them (the keys act on the open one).
+    const KEY: Partial<Record<BarCommand, string>> = { replyAll: 'reply-all', forwardAttachment: 'forward-attachment' };
+    const it = (label: string, c: BarCommand, more: Partial<MenuItem> = {}): MenuItem => ({ label, key: menuKey(KEY[c] ?? c), run: run(c), ...more });
+    const items: MenuItem[] = [
+      ...(several
+        ? []
+        : [
+            it(t('actions.reply'), 'reply', { disabled: noReply }),
+            it(t('actions.replyAll'), 'replyAll', { disabled: noReply }),
+            it(t('actions.forward'), 'forward', { disabled: noReply }),
+          ]),
+      it(several ? t('actions.forwardAttachments') : t('actions.forwardAttachment'), 'forwardAttachment', { disabled: !several && noReply }),
+      it(t('actions.archive'), 'archive', { separatorBefore: true }),
+      it(a.inTrash() ? t('actions.deleteForever') : t('actions.delete'), 'delete'),
+      it(t('actions.move'), 'move'),
+      it(a.inSpam() ? t('actions.notSpam') : t('actions.spam'), 'spam'),
+      it(x.anyUnread ? t('actions.markRead') : t('actions.markUnread'), 'unread', { separatorBefore: true }),
+      it(x.starred ? t('actions.unstar') : t('actions.star'), 'star'),
+      // Off where the bar's are (tags and snooze times kept on the server, no snoozing deleted mail).
+      it(t('actions.snoozeMenu'), 'snooze', { disabled: !a.canSnooze() }),
+      it(t('actions.tagMenu'), 'tag-menu', { disabled: !a.keywordsReachable() }),
+    ];
+    if (more.length) items.push({ ...more[0]!, separatorBefore: true }, ...more.slice(1));
+    openContextMenu(e, items);
+  }
+  const pickers = () => (
+    <>
+      {a.pickerEl()}
+      {a.tagMenuEl()}
+      {a.snoozeMenuEl()}
+    </>
+  );
+  return { open, pickers };
 }

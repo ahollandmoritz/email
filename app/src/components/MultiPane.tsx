@@ -18,7 +18,7 @@ const LISTED = 40;
 
 /** Several picked: what the buttons need to know, and with search results from several
  *  folders, which folder each is in ([folder, ids]). */
-type Picked = SelectionInfo & { folderId: number; spread?: [number, number[]][] };
+export type Picked = SelectionInfo & { folderId: number; spread?: [number, number[]][] };
 
 /** One selection's info from several folders' (in the order given). */
 function merged(parts: SelectionInfo[]): SelectionInfo {
@@ -35,24 +35,60 @@ function merged(parts: SelectionInfo[]): SelectionInfo {
   };
 }
 
+/** List rows (messages, or conversations when `threaded`): in a folder, or search results
+ *  (`scope`: the search's folder, null for all of them), each in the folder it shows in. */
+export type PickedRows =
+  | { search: false; folderId: number; items: number[]; threaded: boolean }
+  | { search: true; scope: number | null; items: number[]; threaded: false };
+
+/** What the action buttons need to know about some rows (here, and the row menu's). */
+export async function pickedInfo(k: PickedRows): Promise<Picked | undefined> {
+  if (!k.search) return { ...(await api.selectionInfo(k.folderId, k.items, k.threaded)), folderId: k.folderId };
+  const byFolder = new Map<number, number[]>();
+  for (const [id, f] of await api.resultFolders(k.items, k.scope)) byFolder.set(f, [...(byFolder.get(f) ?? []), id]);
+  const spread = [...byFolder];
+  if (!spread.length) return undefined;
+  const parts = await Promise.all(spread.map(([f, ids]) => api.selectionInfo(f, ids, false)));
+  return { ...merged(parts), folderId: spread[0]![0], spread };
+}
+
+/** Several rows picked together: the actions go to all of them, Forward sends them along as
+ *  attachments (`items`: the rows). */
+export function pickedTarget(i: Picked, items: number[]): ActionTarget {
+  const accountId = folderById(i.folderId)?.accountId;
+  return {
+    ids: i.ids,
+    folderId: i.folderId,
+    spread: i.spread,
+    anyUnread: i.anyUnread,
+    starId: null,
+    starIds: i.ids,
+    replyId: null,
+    starred: i.allFlagged,
+    advance: false,
+    tagSets: i.tagSets,
+    snoozedUntil: i.snoozedUntil,
+    items,
+    forwardAll: () =>
+      accountId != null && forwardAsAttachments(accountId, i.ids.map((id, n) => ({ id, subject: i.subjects[n] ?? '', size: i.sizes[n] ?? 0 }))),
+  };
+}
+
+/** The picked rows' target as each pane has it loaded, for the rows picked now (null while it
+ *  loads): the row menu takes it rather than asking again. */
+const shown: Record<'folder' | 'search', () => ActionTarget | null> = { folder: () => null, search: () => null };
+export const pickedTargetShown = (search: boolean) => shown[search ? 'search' : 'folder']();
+
 /** `search`: the rows picked are search results (messages), each acted on in the folder it
  *  shows in (`folderId`: the search's folder, null for all of them). */
 export function MultiPane(props: { search?: { folderId: number | null } }) {
-  const key = () => {
+  const key = (): PickedRows | null => {
     const items = [...picked()];
-    if (props.search) return { search: true as const, scope: props.search.folderId, items, threaded: false };
+    if (props.search) return { search: true, scope: props.search.folderId, items, threaded: false };
     const f = selectedFolderId();
-    return f == null ? null : { search: false as const, folderId: f, items, threaded: conversationMode() };
+    return f == null ? null : { search: false, folderId: f, items, threaded: conversationMode() };
   };
-  const [info, { refetch }] = createResource(key, async (k): Promise<Picked | undefined> => {
-    if (!k.search) return { ...(await api.selectionInfo(k.folderId, k.items, k.threaded)), folderId: k.folderId };
-    const byFolder = new Map<number, number[]>();
-    for (const [id, f] of await api.resultFolders(k.items, k.scope)) byFolder.set(f, [...(byFolder.get(f) ?? []), id]);
-    const spread = [...byFolder];
-    if (!spread.length) return undefined;
-    const parts = await Promise.all(spread.map(([f, ids]) => api.selectionInfo(f, ids, false)));
-    return { ...merged(parts), folderId: spread[0]![0], spread };
-  });
+  const [info, { refetch }] = createResource(key, pickedInfo);
   // Read, starred or tagged meanwhile: the bar follows.
   const un = events.onMessagesChanged(() => void refetch());
   onCleanup(() => void un.then((f) => f()));
@@ -61,24 +97,11 @@ export function MultiPane(props: { search?: { folderId: number | null } }) {
     const i = info.latest;
     const k = key();
     if (!i || !k || i.ids.length === 0) return null;
-    const accountId = folderById(i.folderId)?.accountId;
-    return {
-      ids: i.ids,
-      folderId: i.folderId,
-      spread: i.spread,
-      anyUnread: i.anyUnread,
-      starId: null,
-      starIds: i.ids,
-      replyId: null,
-      starred: i.allFlagged,
-      advance: false,
-      tagSets: i.tagSets,
-      snoozedUntil: i.snoozedUntil,
-      items: k.items,
-      forwardAll: () =>
-        accountId != null && forwardAsAttachments(accountId, i.ids.map((id, n) => ({ id, subject: i.subjects[n] ?? '', size: i.sizes[n] ?? 0 }))),
-    };
+    return pickedTarget(i, k.items);
   };
+  const kind = props.search ? 'search' : 'folder';
+  shown[kind] = () => (info.loading ? null : target());
+  onCleanup(() => (shown[kind] = () => null));
   const rows = () => picked().size;
   const conversations = () => conversationMode() && !props.search;
 

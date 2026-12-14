@@ -20,6 +20,8 @@ export interface MenuItem {
   separatorBefore?: boolean;
   /** A choice: ticked when true (the items of a menu with any set leave room for the tick). */
   checked?: boolean;
+  /** Its key, shown at the right (`menuKey`). */
+  key?: string;
   run: () => void;
 }
 
@@ -43,6 +45,9 @@ export function openContextMenu(e: MouseEvent, items: MenuItem[], about?: Elemen
   target?.classList.add('menu-target');
   setMenu({ x: e.clientX, y: e.clientY, items });
 }
+
+/** A menu is open. */
+export const contextMenuOpen = () => menu() != null;
 
 export function closeContextMenu(): void {
   setMenu(null);
@@ -423,6 +428,9 @@ export function ContextMenuHost() {
                       </span>
                     </Show>
                     <span class="vm-label">{it.label}</span>
+                    <Show when={it.key}>
+                      <kbd>{it.key}</kbd>
+                    </Show>
                   </button>
                 </>
               )}

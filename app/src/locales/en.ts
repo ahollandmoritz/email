@@ -584,10 +584,13 @@ export const en = {
     replyAll: 'Reply all',
     forward: 'Forward',
     forwardAttachments: 'Forward as attachments',
+    forwardAttachment: 'Forward as attachment',
     /** Over a conversation: what Reply, Reply all and Forward answer. */
     replyLatest: 'Reply to the latest message (from {name})',
     replyAllLatest: 'Reply all to the latest message (from {name})',
     forwardLatest: 'Forward the latest message (from {name})',
+    /** The Forward button's tooltip, under its name: {shift} is ⇧ or Shift. */
+    shiftForAttachment: '{shift}-click: as an attachment',
     /** {action} is `reply`, `replyAll` or `forward`. */
     noMessage: '{action}: no message to answer here',
     archive: 'Archive',
@@ -860,6 +863,7 @@ export const en = {
     reply: 'Reply',
     replyAll: 'Reply all',
     forward: 'Forward',
+    forwardAttachment: 'Forward as attachment',
     archive: 'Archive',
     delete: 'Delete',
     move: 'Move to…',

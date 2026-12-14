@@ -330,6 +330,7 @@ export type BarCommand =
   | 'reply'
   | 'replyAll'
   | 'forward'
+  | 'forwardAttachment'
   | 'tag-menu'
   | 'tag-clear'
   | 'snooze'
@@ -354,6 +355,7 @@ const BAR_COMMANDS: Record<string, BarCommand> = {
   reply: 'reply',
   'reply-all': 'replyAll',
   forward: 'forward',
+  'forward-attachment': 'forwardAttachment',
   'tag-menu': 'tag-menu',
   snooze: 'snooze',
 };

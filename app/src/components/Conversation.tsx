@@ -184,9 +184,8 @@ function ExpandedCard(props: { m: MessageSummary; me: Me; folderTag?: string; ac
                 &lt;{props.m.fromAddr}&gt;
               </span>
             </Show>
-            {/* A newsletter's (#117), as in the reader: its room kept for every card. */}
-            <UnsubscribeButton messageId={id} detail={detail()} from={{ name: props.m.fromName || null, addr: props.m.fromAddr }} folderId={props.m.folderId} />
-            {/* Who it's from, as checked on arrival (#104), as in the reader: its room kept too. */}
+            {/* Who it's from, as checked on arrival (#104), as in the reader: its room kept for
+                every card. */}
             <SenderCheckMark check={detail()?.id === id ? detail()?.senderCheck : null} spam={detail()?.id === id ? detail()?.spam : null} />
           </div>
           <div class="recips">
@@ -229,6 +228,9 @@ function ExpandedCard(props: { m: MessageSummary; me: Me; folderTag?: string; ac
             {/* Overlays the date on hover/focus: no layout change. */}
             <CardActions target={props.actions} />
           </span>
+          {/* A newsletter's (#117): under the date and the card's buttons, at the header's right
+              end, by the recipients' line; its room kept for every card. */}
+          <UnsubscribeButton messageId={id} detail={detail()} from={{ name: props.m.fromName || null, addr: props.m.fromAddr }} folderId={props.m.folderId} />
         </span>
       </header>
       {/* Under the header; room kept from the summary so nothing shifts when the detail lands. */}
@@ -648,6 +650,7 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
       anyUnread: list().some((m) => m.unread),
       starId: newest.id,
       replyId: replyTo?.id ?? null,
+      replyMessage: replyTo ? { subject: replyTo.subject, size: replyTo.size ?? 0 } : undefined,
       starred: newest.flagged,
       advance: true,
       tagSets: list().map((m) => m.tags ?? []),
@@ -662,6 +665,7 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
     anyUnread: m.unread,
     starId: m.id,
     replyId: m.id,
+    replyMessage: { subject: m.subject, size: m.size ?? 0 },
     starred: m.flagged,
     advance: m.folderId === thread.folderId && !list().some((x) => x.id !== m.id && x.folderId === thread.folderId),
     tagSets: [m.tags ?? []],

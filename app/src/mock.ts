@@ -2631,7 +2631,8 @@ export function createMockBackend(): Backend {
       return out.sort((a, b) => b.count - a.count);
     },
     async selection_info({ folderId, items, threaded }) {
-      await sleep(3);
+      // `mock.selectionDelay` (ms): a slow answer, as from a busy core.
+      await sleep(Number(localStorage.getItem('mock.selectionDelay')) || 3);
       const want = new Set(items);
       const ms = (folderMsgs.get(folderId) ?? []).filter((m) => want.has(threaded ? threadOf(m) : m.id));
       const now = Date.now() / 1000;

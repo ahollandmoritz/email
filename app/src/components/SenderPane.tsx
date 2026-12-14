@@ -199,7 +199,7 @@ export function SenderPane() {
       void act({ kind: chosen.some((m) => m.unread) ? 'read' : 'unread' });
     } else if (cmd === 'star' && some) {
       void act({ kind: chosen.some((m) => !m.flagged) ? 'flag' : 'unflag' });
-    } else if (cmd === 'forward' && chosen.length > 1) {
+    } else if ((cmd === 'forward' || cmd === 'forward-attachment') && chosen.length > 1) {
       forward();
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || cmd === 'next' || cmd === 'prev') {
       stepTo(at + (e.key === 'ArrowDown' || cmd === 'next' ? 1 : -1), e.shiftKey);

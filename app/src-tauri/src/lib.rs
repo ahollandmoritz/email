@@ -1332,29 +1332,27 @@ async fn forward_events(app: tauri::AppHandle, core: Arc<Core>) {
     }
 }
 
+/// Set while `cannot_open`'s message is up: the main window is gone, and with no window left
+/// the app would quit at once (on Linux before the message ever shows), so it waits for it.
+static SAYING_CANNOT_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The mail data can't be opened: say so in a window of its own (a panic would only show in a
 /// terminal, and launched from the desktop nothing at all), then quit when it's closed.
 fn cannot_open(app: &tauri::AppHandle, e: &anyhow::Error) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
     tracing::error!("opening the mail data: {e:#}");
+    SAYING_CANNOT_OPEN.store(true, std::sync::atomic::Ordering::SeqCst);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.destroy();
     }
+    // (GTK shows the title twice, as the window's and over the text: it says what happened,
+    // the text why and what to do.)
     let (title, text) = match e.downcast_ref::<mail_core::store::NewerDatabase>() {
-        Some(newer) if newer.step.is_some() => (
-            "Email needs updating",
-            format!(
-                "The mail on this computer was last opened by a newer version of Email, or by a test build with \
-                 changes this one doesn't have ({} is too old for it).\n\n\
-                 Install the latest version of Email to open it. Nothing has been changed.",
-                version_label()
-            ),
-        ),
         Some(_) => (
-            "Email needs updating",
+            "Email can't open your mail",
             format!(
-                "The mail on this computer was last opened by a newer version of Email ({} is too old for it).\n\n\
-                 Install the latest version of Email to open it. Nothing has been changed.",
+                "The mail database on this computer has changes this version of Email ({}) does not understand.\n\n\
+                 Try installing the newest version of Email.",
                 version_label()
             ),
         ),
@@ -2326,7 +2324,9 @@ pub fn run() {
         .run(|_app, _event| {
             // ⌘Q (or the like) with an export running: ask first.
             if let tauri::RunEvent::ExitRequested { api, code: None, .. } = &_event {
-                if ask_before_closing(_app, true) {
+                // The mail data couldn't be opened: its message is still to be read (closing it
+                // quits).
+                if SAYING_CANNOT_OPEN.load(std::sync::atomic::Ordering::SeqCst) || ask_before_closing(_app, true) {
                     api.prevent_exit();
                 }
             }

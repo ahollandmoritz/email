@@ -308,6 +308,17 @@ const SCENES = [
     },
   },
   {
+    // A row's right-click menu: the action bar's buttons, for a message that isn't the open one.
+    name: 'row-menu',
+    async run({ page, shot }) {
+      await openRow(page, '.row:has-text("Morning Brief")');
+      await page.locator('.folder-layer .row').nth(2).click({ button: 'right' });
+      await page.waitForSelector('.ctx-menu');
+      await page.waitForTimeout(200);
+      await shot(page);
+    },
+  },
+  {
     // A conversation: a reply of yours in Sent, shown under the message it answers by that
     // message's tab.
     name: 'conversation',
