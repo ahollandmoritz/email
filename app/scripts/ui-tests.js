@@ -5035,6 +5035,14 @@ describe('making and deleting folders', () => {
       await prompt(page).locator('input').fill('receipts');
       await prompt(page).getByRole('button', { name: 'Create' }).click();
       await hasText(prompt(page).locator('.form-error'), 'There\'s already a folder called “Receipts” there.', 'a name taken');
+      // A name Gmail keeps for itself: said why, before anything reaches the server.
+      await prompt(page).locator('input').fill('Chats');
+      await prompt(page).getByRole('button', { name: 'Create' }).click();
+      await hasText(
+        prompt(page).locator('.form-error'),
+        'Gmail keeps the name “Chats” for its own use, so a label can\'t have it (Gmail would show it as “[Imap]/Chats”). Choose another name, such as “My Chats”.',
+        'a name of Gmail\'s',
+      );
       await prompt(page).locator('input').fill('Tax 2026');
       await prompt(page).locator('input').press('Enter');
       await prompt(page).waitFor({ state: 'detached' });

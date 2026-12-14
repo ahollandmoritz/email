@@ -1249,6 +1249,9 @@ impl Core {
                 bail!("Gmail can't have labels under {}.", p.display_name);
             }
         }
+        if account.provider == Provider::Gmail && parent.is_none() && let Some(why) = folder_rules::gmail_reserved(name) {
+            bail!(why);
+        }
         if let Some(clash) = folder_rules::sibling_named(&folders, parent, name) {
             bail!("There's already a folder called “{}” there.", clash.path.last().cloned().unwrap_or_default());
         }
@@ -1367,6 +1370,12 @@ impl Core {
         }
         let parent_path = &f.path[..f.path.len().saturating_sub(1)];
         let parent = folders.iter().find(|p| p.path == parent_path);
+        if parent_path.is_empty()
+            && self.store.accounts()?.iter().any(|a| a.id == account_id && a.provider == Provider::Gmail)
+            && let Some(why) = folder_rules::gmail_reserved(name)
+        {
+            bail!(why);
+        }
         if let Some(clash) = folder_rules::sibling_named(&folders, parent, name).filter(|c| c.id != f.id) {
             bail!("There's already a folder called “{}” there.", clash.path.last().cloned().unwrap_or_default());
         }
@@ -3388,6 +3397,20 @@ pub mod folder_rules {
         deletable(f)
     }
 
+    /// Why a label at the top of a Gmail account can't be called `name`: Gmail keeps the name
+    /// for its own folders. A label made over IMAP with one ("Chats") becomes "[Imap]/Chats",
+    /// and labeling mail with it by name does nothing.
+    pub fn gmail_reserved(name: &str) -> Option<String> {
+        const RESERVED: &[&str] = &[
+            "Inbox", "Sent", "Sent Mail", "Drafts", "Draft", "Spam", "Trash", "Bin", "Starred", "Important", "Chats",
+            "Chat", "All Mail", "Snoozed", "Scheduled", "Outbox",
+        ];
+        let name = name.trim();
+        RESERVED.iter().any(|r| r.eq_ignore_ascii_case(name)).then(|| {
+            format!("Gmail keeps the name “{name}” for its own use, so a label can't have it (Gmail would show it as “[Imap]/{name}”). Choose another name, such as “My {name}”.")
+        })
+    }
+
     /// Where a folder "at the top" goes: under INBOX on servers that keep every folder there
     /// (Courier and some Dovecot setups: INBOX.Work), else at the top (None).
     pub fn top_parent(folders: &[Folder]) -> Option<&Folder> {
@@ -3514,6 +3537,14 @@ pub mod folder_rules {
             assert_eq!(sibling_named(&fs, None, " work ").map(|f| f.id), Some(2));
             assert_eq!(sibling_named(&fs, Some(&fs[1]), "CLIENTS").map(|f| f.id), Some(3));
             assert!(sibling_named(&fs, None, "Clients").is_none(), "only beside it");
+        }
+
+        #[test]
+        fn gmail_keeps_some_names_for_itself() {
+            let why = gmail_reserved(" chats ").expect("Chats is Gmail's");
+            assert!(why.contains("“chats”") && why.contains("[Imap]/chats"), "{why}");
+            assert!(gmail_reserved("All Mail").is_some() && gmail_reserved("INBOX").is_some());
+            assert!(gmail_reserved("My Chats").is_none() && gmail_reserved("Chats 2026").is_none());
         }
     }
 }
