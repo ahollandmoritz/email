@@ -1411,8 +1411,18 @@ describe('conversation keyboard', () => {
       assert.equal(await page.locator('.reveal-row[data-reveal="hide"]').count(), 0);
       assert.equal(await tab.getAttribute('aria-pressed'), 'true');
       assert.equal(await tab.evaluate((b) => b.getBoundingClientRect().top), top, 'it stays where it was');
+      // A bar beside it in the right margin, as a change bar (taking no room: the card is as wide
+      // as the slot, the next one 8px under it).
+      const bar = await next.evaluate((x) => {
+        const o = x.getBoundingClientRect();
+        const b = getComputedStyle(x, '::before');
+        const c = x.querySelector('.card-msg').getBoundingClientRect();
+        return { on: b.content !== 'none', width: b.width, pastCard: o.right - parseFloat(b.right) - parseFloat(b.width) > c.right, card: [c.left - o.left, o.right - c.right], gap: x.nextElementSibling ? x.nextElementSibling.getBoundingClientRect().top - o.bottom : 8 };
+      });
+      assert.deepEqual(bar, { on: true, width: '3px', pastCard: true, card: [0, 0], gap: 8 });
       await tab.click();
       await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length === c, cards);
+      assert.equal(await page.locator('.conv-scroll .card-slot.in-fold').count(), 0);
       // The keyboard: the tab is on the way down, after its card; Enter shows, and hides.
       await page.locator('.conv-scroll .conv-nav').first().focus();
       const onTab = () => page.evaluate(() => document.activeElement?.classList.contains('cm-seam') ?? false);
@@ -3134,6 +3144,39 @@ describe('settings in every window', () => {
 });
 
 describe('mac title band', () => {
+  test('the sidebar button stays where it is as the sidebar folds and unfolds; on a Mac, under the traffic lights', async () => {
+    for (const query of ['', '&mac']) {
+      const { page, errors, close } = await open({ threaded: false, query });
+      try {
+        const centre = async (sel) => {
+          const b = await page.locator(sel).first().boundingBox();
+          return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
+        };
+        const open_ = await centre('.sidebar-toggle');
+        await page.locator('.sidebar-toggle').click();
+        await page.waitForSelector('.app.rail-mode');
+        await page.waitForTimeout(300);
+        const folded = await centre('.rail-top .rail-btn');
+        assert.deepEqual(open_, folded, `the same place, folded or not${query}`);
+        if (query) {
+          // The band the traffic lights sit in (as far down as the search row beside it) is theirs.
+          const band = await page.locator('.search-bar').first().boundingBox();
+          await page.locator('.rail-top .rail-btn').first().click();
+          await page.waitForSelector('.app:not(.rail-mode)');
+          await page.waitForTimeout(300);
+          for (const b of await page.locator('.sidebar-top button').all()) {
+            assert.ok((await b.boundingBox()).y >= band.y + band.height, 'no button beside the lights');
+          }
+          // The title has room in the row again, as on Linux.
+          assert.equal(await page.locator('.sidebar-top .sidebar-title').evaluate((e) => getComputedStyle(e).visibility), 'visible');
+        }
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    }
+  });
+
   test('with the sidebar folded, the rail top is the colour of the search row beside it', async () => {
     const { page, errors, close } = await open({ threaded: false, query: '&mac' });
     try {

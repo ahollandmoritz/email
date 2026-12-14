@@ -3861,6 +3861,31 @@ body.resizing iframe {
   height: 1px;
   background: linear-gradient(to right, var(--sep-strong) 0 4px, transparent 4px 8px) 0 0 / 8px 1px repeat-x;
 }
+/* Shown, the replies have a bar in the right margin, the tab's color, from the first one's top
+   to the last one's end and across the gaps between them, as a change bar marks what was added:
+   they read as the fold's, not as cards of their own, and it takes no room. */
+.card-slot.in-fold {
+  position: relative;
+}
+.card-slot.in-fold::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: -8px;
+  right: -11px;
+  width: 3px;
+  background: color-mix(in srgb, var(--accent) 70%, transparent);
+  pointer-events: none;
+}
+.card-slot.in-fold.fold-first::before {
+  border-top-left-radius: 2px;
+  border-top-right-radius: 2px;
+}
+.card-slot.in-fold.fold-last::before {
+  bottom: 0;
+  border-bottom-left-radius: 2px;
+  border-bottom-right-radius: 2px;
+}
 /* Hangs from the card it belongs to: its top on the card's bottom edge, open to the card. */
 .cm-seam {
   position: absolute;
@@ -4275,12 +4300,15 @@ body.resizing iframe {
    ========================================================================== */
 
 html.macos .sidebar-top {
-  /* lights occupy x 18→~72: keep clear, like Apple Mail (no title there); the sidebar button
-     right after them */
-  padding-left: 80px;
-}
-html.macos .sidebar-title {
-  visibility: hidden;
+  /* The lights (x 18→~72) keep the band above to themselves, as the collapsed rail leaves it
+     (see "macOS rail" below); the buttons go in the row under it, as the rail's first, so the
+     sidebar button is where the rail's is (24px in, the same height) and folding or unfolding
+     leaves it under the pointer. The title has room there again, as on Linux. */
+  box-sizing: border-box;
+  /* the row the rail's first button's height (32px), so the centres line up */
+  height: calc(var(--search-bar-h) + 6px + 32px + 6px);
+  padding-top: calc(var(--search-bar-h) + 6px);
+  padding-bottom: 6px;
 }
 
 /* ==========================================================================
