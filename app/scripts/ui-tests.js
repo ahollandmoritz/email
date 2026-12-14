@@ -8768,6 +8768,10 @@ describe('a conversation as a chat', () => {
       // A reply coming in: the button counts the chat (from Mail too), and the Inbox still has it.
       await page.locator('.sidebar-top-btns button[aria-label="Mail"]').click();
       await page.locator('.folder-layer .row', { hasText: 'Saturday' }).first().waitFor();
+      // Back in Mail, what was selected there is again (Hike, opened last before Chats), not
+      // the chat opened in Chats.
+      await page.locator('.folder-layer .row.selected', { hasText: 'Hike on Sunday?' }).waitFor();
+      assert.equal(await page.locator('.folder-layer .row.selected').count(), 1);
       // A sync pass that finds nothing new doesn't read the list again: it says "folders
       // changed" each time, and with many folders that kept the list being read.
       const reads = await page.evaluate(() => window.__chatListReads());

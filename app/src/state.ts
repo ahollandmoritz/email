@@ -849,13 +849,15 @@ createRoot(() => {
     const f = selectedFolderId();
     const th = threaded();
     const s = searchActive();
+    // (Chats has a selection of its own: nothing chosen there is the folder's.)
+    const mail = mainView() !== 'chats';
     const id = th ? selectedThreadId() : selectedMessageId();
-    const key = `${f}|${th}|${s}`;
+    const key = `${f}|${th}|${s}|${mail}`;
     if (key !== prevKey) {
       prevKey = key;
       return;
     }
-    if (f == null || s) return;
+    if (f == null || s || !mail) return;
     rememberSelection(f, th, id);
   });
 });
