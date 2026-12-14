@@ -379,6 +379,92 @@ const SCENES = [
     },
   },
   {
+    // A conversation as a chat (#131): each message's new text in a bubble, the box at the bottom.
+    name: 'chat',
+    query: '&chat',
+    themes: ['light', 'dark'],
+    async run({ page, shot }) {
+      await page.click('.row:has-text("Saturday")');
+      await page.locator('.chat-switch').click();
+      await page.locator('.chat-row.last.mine').last().waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      await page.waitForTimeout(700);
+      await shot(page);
+    },
+  },
+  {
+    // Reply on an earlier bubble in a chat: what it answers over the box, the answer being written.
+    name: 'chat-reply',
+    query: '&chat',
+    async run({ page, shot }) {
+      await page.click('.row:has-text("Saturday")');
+      await page.locator('.chat-switch').click();
+      await page.locator('.chat-row.last.mine').last().waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      // The chat settles at its end first (a scroll closes the menu), then a bubble well in view.
+      await page.waitForTimeout(1000);
+      await page.locator('.chat-row:not(.mine) .chat-bubble', { hasText: 'How about 9' }).click({ button: 'right' });
+      // (By where it is: the menu's opening animation is held still here, so it never "settles".)
+      const item = await page.locator('.ctx-menu .vm-item', { hasText: 'Reply' }).boundingBox();
+      await page.mouse.click(item.x + item.width / 2, item.y + item.height / 2);
+      await page.keyboard.type('Sounds good, count me in');
+      await page.waitForTimeout(700);
+      await shot(page);
+    },
+  },
+  {
+    // Reactions in a chat (#131): Jim's ❤️ under John's reply, and React's row over Jim's first.
+    name: 'chat-reactions',
+    query: '&chat',
+    async run({ page, shot }) {
+      await page.click('.row:has-text("Seed library")');
+      await page.locator('.chat-switch').click();
+      await page.locator('.chat-react').waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      await page.locator('.chat-row:not(.mine) .chat-bubble').first().click({ button: 'right' });
+      // (By where it is: the menu's opening animation is held still here, so it never "settles".)
+      const item = await page.locator('.ctx-menu .vm-item', { hasText: 'React' }).boundingBox();
+      await page.mouse.click(item.x + item.width / 2, item.y + item.height / 2);
+      await page.locator('.chat-react-pop').waitFor();
+      await page.waitForTimeout(500);
+      await shot(page);
+    },
+  },
+  {
+    // Chats (#131): every conversation shown as a chat, beside the sidebar, one open.
+    name: 'chats',
+    query: '&chat',
+    async run({ page, shot }) {
+      for (const subject of ['Hike on Sunday?', 'Seed library', 'Saturday']) {
+        await page.click(`.row:has-text("${subject}")`);
+        await page.locator('.chat-switch').click();
+        await page.locator('.chat-row').first().waitFor();
+      }
+      await page.locator('.sidebar-top-btns button[aria-label^="Chats"]').click();
+      await page.waitForFunction(() => document.querySelectorAll('.chat-list-row').length === 3);
+      await page.click('.chat-list-row:has-text("Saturday")');
+      await page.locator('.chat-row.last.mine').last().waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      await page.waitForTimeout(700);
+      await shot(page);
+    },
+  },
+  {
+    // A chat's picture, clicked: over the window.
+    name: 'chat-picture',
+    query: '&chat',
+    async run({ page, shot }) {
+      await page.click('.row:has-text("Hike on Sunday?")');
+      await page.locator('.chat-switch').click();
+      await page.locator('.chat-row .chat-pic').first().waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      await page.locator('.chat-row .chat-pic').first().click();
+      await page.locator('.pic-view img').waitFor();
+      await page.waitForTimeout(500);
+      await shot(page);
+    },
+  },
+  {
     // Its Notifications tab, muted: the other choices kept, but off meanwhile.
     name: 'mute-settings',
     query: '&shared',

@@ -275,6 +275,19 @@ async fn get_thread(
     timed("get_thread", || core.thread_messages(thread_id, folder_id, thread_scope(scope, include_trash))).map_err(err)
 }
 
+/// The conversations shown as chats (#131), of one account or all; `extra`: those marked on
+/// this computer (their server keeps no keywords).
+#[tauri::command]
+async fn list_chats(core: State<'_, Arc<Core>>, account_id: Option<i64>, extra: Vec<i64>, offset: u32, limit: u32) -> Res<ThreadPage> {
+    timed("list_chats", || core.list_chats(account_id, &extra, offset, limit)).map_err(err)
+}
+
+/// Show a conversation as a chat on every device, or not (`Core::set_chat`).
+#[tauri::command]
+async fn set_chat(core: State<'_, Arc<Core>>, thread_id: i64, on: bool) -> Res<()> {
+    core.set_chat(thread_id, on).map_err(err)
+}
+
 #[tauri::command]
 async fn update_password(core: State<'_, Arc<Core>>, account_id: i64, password: String) -> Res<()> {
     core.update_password(account_id, password).await.map_err(err)
@@ -2239,6 +2252,8 @@ pub fn run() {
             settings_import,
             set_remote_sender,
             get_thread,
+            list_chats,
+            set_chat,
             update_password,
             change_smtp_server,
             set_keep_attachments,

@@ -1,14 +1,16 @@
 import { createMemo, For, Show } from 'solid-js';
+import { ChatsButton } from './Sidebar';
 import { accountLogo } from '../lib/accountLogos';
 import { folderMenu, savedSearchMenu } from './ContextMenu';
 import { hint } from '../lib/shortcuts';
 import type { Account, Folder } from '../api';
 import { flyout, setFlyout, toggleSidebar } from '../lib/layout';
 import { DRAG } from '../lib/platform';
-import { accountMark, accounts, folderById, foldersByAccount, mainView, selectedFolderId, selectFolder, setMainView, accountName, accountTitle, mutedAccount } from '../state';
-import { BellOffIcon, FoldersIcon, MailIcon, PeopleIcon, RoleIcon, SidebarIcon, TagIcon } from './Icons';
+import { accountMark, accounts, folderById, foldersByAccount, mainView, selectedFolderId, selectFolder, setMainView, accountName, accountTitle, mutedAccount, chatsAccount, setChatsAccount } from '../state';
+import { BellOffIcon, ChatsIcon, FoldersIcon, MailIcon, PeopleIcon, RoleIcon, SidebarIcon, TagIcon } from './Icons';
 import { ContactSources } from './ContactSources';
 import { sourcesToChoose } from '../lib/contactSources';
+import { accountsWithChats, chatsToChoose, unreadChats } from '../lib/chats';
 import { favorites, openSavedSearch, openSavedSearchId, pinFavorites, savedSearchCount, savedSearchWhere, tagOf, type SavedSearch } from '../lib/favorites';
 import { tagInfo } from '../lib/tags';
 import { SavedSearchIcon } from './SaveSearch';
@@ -138,6 +140,54 @@ function RailAccount(props: { account: Account }) {
   );
 }
 
+/** Chats' own on the rail, with chats in more than one account: all of them, then each account
+ *  that has some (its marker), with how many have unread mail; as the sidebar lists them. */
+function RailChats() {
+  const tip = (name: string, n: number) => (n > 0 ? `${name} · ${t('rail.unread', { count: n })}` : name);
+  return (
+    <div class="rail-chats" aria-label={t('chat.chats')}>
+      <button
+        class="rail-btn"
+        classList={{ selected: chatsAccount() == null }}
+        title={tip(t('chat.allChats'), unreadChats())}
+        aria-label={tip(t('chat.allChats'), unreadChats())}
+        onClick={() => setChatsAccount(null)}
+      >
+        <ChatsIcon size={17} />
+        <Show when={unreadChats() > 0}>
+          <span class="rail-badge">{compact(unreadChats())}</span>
+        </Show>
+      </button>
+      <For each={accountsWithChats()}>
+        {(a) => (
+          <button
+            class="rail-marker rail-chats-acct"
+            classList={{ selected: chatsAccount() === a.id }}
+            title={tip(accountTitle(a), unreadChats(a.id))}
+            aria-label={tip(accountName(a), unreadChats(a.id))}
+            onClick={() => setChatsAccount(a.id)}
+          >
+            <span
+              class="rail-letter"
+              classList={{ 'has-logo': !!accountLogo(a.id) }}
+              style={{ background: accountLogo(a.id) ? '#fff' : accountMark(a).color }}
+            >
+              <Show when={accountLogo(a.id)} fallback={accountMark(a).letter}>
+                {(src) => <img src={src()} alt="" draggable={false} />}
+              </Show>
+            </span>
+            <Show when={unreadChats(a.id) > 0}>
+              <span class="rail-badge" classList={{ muted: a.muted }}>
+                {compact(unreadChats(a.id))}
+              </span>
+            </Show>
+          </button>
+        )}
+      </For>
+    </div>
+  );
+}
+
 /**
  * 48px sidebar, the full one's narrow form: at the top the same switch between Mail and the
  * address book as the sidebar's top, then what the view lists there. For Mail, each account's
@@ -148,7 +198,7 @@ export function Rail() {
   const mail = () => mainView() === 'mail';
   const contacts = () => mainView() === 'contacts';
   return (
-    <nav class="rail" aria-label={contacts() ? t('sidebar.contacts') : t('sidebar.mailboxes')}>
+    <nav class="rail" aria-label={contacts() ? t('sidebar.contacts') : mainView() === 'chats' ? t('chat.chats') : t('sidebar.mailboxes')}>
       <div class="rail-top" data-tauri-drag-region={DRAG}>
         <button class="rail-btn" title={t('rail.expandKeys', { keys: hint('rail') })} aria-label={t('rail.expand')} onClick={() => toggleSidebar()}>
           <SidebarIcon size={17} />
@@ -163,6 +213,7 @@ export function Rail() {
         >
           <MailIcon size={17} />
         </button>
+        <ChatsButton class="rail-btn" size={17} />
         <button
           class="rail-btn"
           classList={{ on: contacts() }}
@@ -176,10 +227,19 @@ export function Rail() {
       </div>
       <div class="rail-scroll">
         <Show
-          when={!contacts()}
+          when={mail()}
           fallback={
-            <Show when={sourcesToChoose()}>
-              <ContactSources rail />
+            <Show
+              when={contacts()}
+              fallback={
+                <Show when={chatsToChoose()}>
+                  <RailChats />
+                </Show>
+              }
+            >
+              <Show when={sourcesToChoose()}>
+                <ContactSources rail />
+              </Show>
             </Show>
           }
         >

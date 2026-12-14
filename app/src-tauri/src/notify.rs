@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use mail_core::Core;
-use mail_core::model::{AccountNotifications, FolderRole, NewMessage};
+use mail_core::model::{AccountNotifications, ChatNote, FolderRole, NewMessage};
 use serde::Serialize;
 use tauri::{Emitter, Manager};
 
@@ -100,6 +100,20 @@ pub fn new_mail(app: &tauri::AppHandle, core: &Core, account_id: i64, folder_id:
     // Mail you sent yourself (to yourself, or Cc'd) isn't news.
     let messages: Vec<NewMessage> =
         messages.into_iter().filter(|m| !m.from_addr.eq_ignore_ascii_case(&account.email)).collect();
+    // A chat's (#131): one each, told apart from mail (who, in which chat, what they wrote, and
+    // the instant-message sound), as there's often an answer waiting for it. A few at most.
+    let (chats, messages): (Vec<_>, Vec<_>) =
+        messages.into_iter().map(|m| (core.chat_note(m.id).ok().flatten(), m)).partition(|(c, _)| c.is_some());
+    for (c, m) in chats.into_iter().take(3) {
+        let (summary, mut body) = chat_text(sender(&m), &c.unwrap(), details);
+        if accounts.len() > 1 && details {
+            body = format!("{body}\n{}", account.email);
+        }
+        tracing::info!(account = account.email, "new chat message notification");
+        remember_header(core, m.id);
+        show(app, summary, body, folder_id, Some(m.id), CHAT_CATEGORY, sound);
+    }
+    let messages: Vec<NewMessage> = messages.into_iter().map(|(_, m)| m).collect();
     let Some(first) = messages.first() else { return };
 
     let (summary, mut body, target) = match (messages.len(), details) {
@@ -162,6 +176,38 @@ pub fn snooze_due(app: &tauri::AppHandle, core: &Core, account_id: i64, folder_i
     show(app, summary, body, folder_id, target, "email", sound);
 }
 
+/// A chat message's notification (the freedesktop category for instant messages, which some
+/// servers show apart; its sounds are the instant-message ones too).
+const CHAT_CATEGORY: &str = "im.received";
+
+/// The sound a notification asks for: Linux's sound theme's name, Windows' (a chat's are the
+/// instant-message ones, mail's the new-mail ones; macOS has one).
+fn sound_names(category: &str) -> (&'static str, &'static str) {
+    if category == CHAT_CATEGORY { ("message-new-instant", "IM") } else { ("message-new-email", "Mail") }
+}
+
+/// A chat message's notification, title and text: who wrote it and in which chat, and the start
+/// of what they wrote; with the details hidden (Settings › Notifications), only that it's one.
+fn chat_text(sender: &str, note: &ChatNote, details: bool) -> (String, String) {
+    if !details {
+        return ("New chat message".to_string(), String::new());
+    }
+    let mut subject = note.subject.trim();
+    // Without the "Re:"s every reply adds (and other languages').
+    while let Some(p) = ["re:", "fwd:", "fw:", "aw:", "sv:", "vs:", "antw:", "wg:", "tr:"]
+        .iter()
+        .find(|p| subject.get(..p.len()).is_some_and(|h| h.eq_ignore_ascii_case(p)))
+    {
+        subject = subject[p.len()..].trim_start();
+    }
+    let summary = if subject.is_empty() { sender.to_string() } else { format!("{sender} · {subject}") };
+    let text: String = match &note.reaction {
+        Some(emoji) => format!("Reacted {emoji}"),
+        None => note.text.as_deref().unwrap_or("").trim().chars().take(200).collect(),
+    };
+    (summary, text)
+}
+
 /// Show a notification on a thread of its own; a click opens `target` (or the folder). `sound`:
 /// it asks for one (the system's settings decide); false, silent (an account's Notifications tab).
 fn show(app: &tauri::AppHandle, summary: String, body: String, folder_id: i64, target: Option<i64>, category: &'static str, sound: bool) {
@@ -195,7 +241,7 @@ fn show(app: &tauri::AppHandle, summary: String, body: String, folder_id: i64, t
                 .hint(notify_rust::Hint::DesktopEntry("Email".into()))
                 .hint(notify_rust::Hint::Category(category.into()));
             if sound {
-                n.sound_name("message-new-email");
+                n.sound_name(sound_names(category).0);
             } else {
                 n.hint(notify_rust::Hint::SuppressSound(true));
             }
@@ -210,7 +256,7 @@ fn show(app: &tauri::AppHandle, summary: String, body: String, folder_id: i64, t
         {
             n.app_id("dev.mailclient.desktop");
             if sound {
-                n.sound_name("Mail");
+                n.sound_name(sound_names(category).1);
             }
         }
         #[cfg(not(any(target_os = "windows", all(unix, not(target_os = "macos")))))]
@@ -346,7 +392,7 @@ mod activation {
                 ("category", Variant::from(category)),
             ]);
             if sound {
-                hints.insert("sound-name", Variant::from("message-new-email"));
+                hints.insert("sound-name", Variant::from(super::sound_names(category).0));
             } else {
                 hints.insert("suppress-sound", Variant::from(true));
             }
@@ -578,6 +624,18 @@ mod tests {
 
     fn msg(name: &str) -> NewMessage {
         NewMessage { id: 1, from_name: name.into(), from_addr: format!("{name}@example.com"), subject: String::new() }
+    }
+
+    #[test]
+    fn a_chat_message_says_who_in_which_chat_and_what() {
+        let note = ChatNote { subject: "Re: RE: Saturday".into(), text: Some("  Running late, ten minutes\n".into()), reaction: None };
+        assert_eq!(chat_text("Jane Doe", &note, true), ("Jane Doe · Saturday".to_string(), "Running late, ten minutes".to_string()));
+        assert_eq!(chat_text("Jane Doe", &note, false), ("New chat message".to_string(), String::new()));
+        assert_eq!(chat_text("Jane Doe", &ChatNote { subject: "Re:".into(), text: None, reaction: None }, true).0, "Jane Doe");
+        let reacted = ChatNote { reaction: Some("👍".into()), ..note.clone() };
+        assert_eq!(chat_text("Jane Doe", &reacted, true).1, "Reacted 👍");
+        assert_eq!(sound_names(CHAT_CATEGORY), ("message-new-instant", "IM"));
+        assert_eq!(sound_names("email.arrived"), ("message-new-email", "Mail"));
     }
 
     #[test]

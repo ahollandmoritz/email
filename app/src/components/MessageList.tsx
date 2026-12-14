@@ -26,6 +26,8 @@ import {
   listSort,
   mainView,
   rememberedSelection,
+  keepForMail,
+  keptForMail,
   rememberSelection,
   setRestorePending,
   conversationScope,
@@ -123,7 +125,7 @@ const LIST_PAD = 3;
 /** The selected row's colours, set on the row itself (see styles.css, `.row:hover`): the
  *  selected background, and while the list has the focus the colours of its contents; grey
  *  while the window is in the background (keys go elsewhere). */
-function selectedRowVars(selected: boolean, active: boolean, away = false): Record<string, string> {
+export function selectedRowVars(selected: boolean, active: boolean, away = false): Record<string, string> {
   if (!selected) return {};
   if (away) return { '--row-bg': 'var(--sel-bg-away)' };
   if (!active) return { '--row-bg': 'var(--sel-bg-inactive)' };
@@ -1086,7 +1088,7 @@ export function MessageList(props: {
     // Enter/Space on a focused button, link or menu item activates it (popup triggers, toolbar…).
     if ((e.key === 'Enter' || e.key === ' ') && e.target instanceof Element && e.target.closest('button, a[href], summary, [role="button"], [role^="menuitem"], [role="option"]')) return;
     if (document.querySelector('.modal-backdrop')) return;
-    if (mainView() !== 'mail') return; // the address book is over the list
+    if (mainView() !== 'mail') return; // the address book, or Chats' list, is over the list
     // Only one list drives the keyboard: results while searching, the folder otherwise.
     if (!!search !== searchActive()) return;
     // The sender panel has its own keys.
@@ -1208,8 +1210,11 @@ export function MessageList(props: {
           } else asked?.fallback?.();
           return;
         }
-        // The user may have picked something meanwhile: never override that.
-        if (!force && untrack(selectedId) != null) return;
+        // The user may have picked something meanwhile: never override that. (While Chats is open,
+        // a conversation found is kept for Mail, `keepForMail`: the one selected is a chat.)
+        const forMail = threaded && untrack(mainView) === 'chats';
+        const taken = () => (forMail ? keptForMail() != null : untrack(selectedId) != null);
+        if (!force && taken()) return;
         // Scroll only if the row isn't on screen, then centred. (Before the first page lands the
         // list may not be that long yet, so this is repeated once the row is here.)
         const reveal = (i: number) => {
@@ -1223,7 +1228,7 @@ export function MessageList(props: {
         // Open it as soon as its row (one page, fetched directly) is here.
         let m = await model.rowAt(idx);
         let k = idx;
-        if (disposed || (!force && untrack(selectedId) != null)) return;
+        if (disposed || (!force && taken())) return;
         if (m?.id !== target) {
           // List shifted between index_of and the page fetch: find it nearby.
           k = model.indexOfId(target);
@@ -1233,7 +1238,8 @@ export function MessageList(props: {
         setSelIndex(k);
         // A conversation: its reader opens the message asked for, not the newest.
         if (asked && threaded) focusInConversation(m.id, asked.id);
-        select(m);
+        if (forMail) keepForMail(m as ThreadSummary);
+        else select(m);
         queueMicrotask(() => reveal(k));
       })
       .finally(() => {

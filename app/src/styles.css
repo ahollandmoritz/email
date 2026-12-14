@@ -1742,6 +1742,759 @@ body.resizing iframe {
   gap: 8px;
 }
 
+/* ---- A conversation as a chat (#131) */
+/* The subject's row: the band's place for the subject (its margin), the switch on the right. */
+.conv-title {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 4px;
+}
+.reader-band .conv-title {
+  margin: calc(var(--search-bar-h) - 34px) 0 0;
+}
+.conv-head .conv-title .reader-subject {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.chat-switch {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 6px 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.chat-switch:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.chat-switch:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+/* It reads like a chat: offered, quietly (the label at full strength; blue only when on). */
+.chat-switch.suggest {
+  color: var(--text);
+}
+.chat-switch.on {
+  color: var(--text);
+}
+/* The switch itself: a track with a knob, on to the right. */
+.chat-track {
+  position: relative;
+  width: 26px;
+  height: 14px;
+  margin-left: 2px;
+  border-radius: 7px;
+  background: var(--sep-strong);
+  transition: background 150ms var(--ease);
+}
+.chat-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--bg-reader);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
+  transition: transform 150ms var(--ease);
+}
+.chat-switch.on .chat-track {
+  background: var(--accent);
+}
+.chat-switch.on .chat-track::after {
+  transform: translateX(12px);
+}
+
+.chat {
+  --chat-theirs: color-mix(in srgb, var(--text) 6.5%, var(--bg-reader));
+  --chat-mine: var(--accent);
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-reader);
+}
+.chat-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* Not the browser's scroll anchoring: its adjustment, as a message comes in, would read as the
+     user scrolling away from the newest. */
+  overflow-anchor: none;
+  padding: 4px 24px 8px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.chat-scroll:focus-visible {
+  box-shadow: none;
+}
+/* Few messages sit at the bottom, by the box, as in a chat (a spacer above them, not
+   justify-content: flex-end, whose overflow at the top can't be scrolled to). */
+.chat-log {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+}
+.chat-log::before {
+  content: '';
+  flex: 1 0 0;
+}
+.chat-day {
+  display: flex;
+  justify-content: center;
+  margin: 18px 0 8px;
+  pointer-events: none;
+}
+.chat-day span {
+  padding: 3px 10px;
+  border: 1px solid var(--sep);
+  border-radius: 6px;
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.chat-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+.chat-row.first {
+  margin-top: 12px;
+}
+.chat-day + .chat-run > .chat-row {
+  margin-top: 4px;
+}
+/* A run (a group): as wide as its widest bubble, the others stretched to it. */
+.chat-run {
+  display: flex;
+  flex-direction: column;
+  align-self: flex-start;
+  min-width: 0;
+  /* the bubbles' room, and the avatar's beside theirs */
+  max-width: calc(min(74%, 560px) + 20px);
+}
+.chat-run.mine {
+  align-self: flex-end;
+  max-width: min(74%, 560px);
+}
+.chat-row.mine {
+  justify-content: flex-end;
+}
+.chat-log.live .chat-row.came-in {
+  animation: chat-in 220ms var(--ease);
+}
+@keyframes chat-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+}
+/* Room on the left for the avatars, which overlap their bubbles' corners. */
+.chat-avatar {
+  flex: none;
+  width: 12px;
+}
+/* The avatar: tucked into the bottom corner of the group's last bubble, over it, with a ring of
+   the background around it (placed by the bubble's line, whatever comes under it). */
+.chat-line {
+  position: relative;
+}
+.chat-face {
+  position: absolute;
+  left: -20px;
+  bottom: -8px;
+  z-index: 1;
+  display: block;
+  line-height: 0;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--bg-reader);
+}
+.chat-stack {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+.chat-row.mine .chat-stack {
+  align-items: flex-end;
+}
+.chat-name {
+  margin: 0 12px 3px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.chat-bubble {
+  max-width: 100%;
+  padding: 8px 12px 9px;
+  border-radius: 12px;
+  background: var(--chat-theirs);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+}
+.chat-row.mine .chat-bubble {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--chat-mine) 86%, white), var(--chat-mine));
+  color: var(--on-accent);
+}
+/* A group's bubbles read as one block, as several picked rows in the list do: rounded at its top
+   and bottom only, the gap between them still marking each message. */
+.chat-row:not(.last) .chat-bubble {
+  border-bottom-left-radius: 4px;
+  border-bottom-right-radius: 4px;
+}
+.chat-row:not(.first) .chat-bubble {
+  border-top-left-radius: 4px;
+  border-top-right-radius: 4px;
+}
+.chat-p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.chat-pic {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  margin: 4px 0;
+  border-radius: 6px;
+  cursor: zoom-in;
+}
+/* A chat's picture over the window: as large as fits, never larger than it is (no card around it). */
+.pic-view-back {
+  background: rgba(0, 0, 0, 0.72);
+}
+.modal.pic-view {
+  width: auto;
+  max-width: none;
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  overflow: visible;
+  outline: none;
+}
+.pic-view img {
+  display: block;
+  max-width: calc(100vw - 96px);
+  max-height: calc(100vh - 64px);
+  border-radius: 6px;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.45);
+  cursor: zoom-out;
+}
+.pic-view-close {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  cursor: pointer;
+}
+.pic-view-close:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+.chat-p + .chat-p {
+  margin-top: 0.5em;
+}
+.chat-text + .chat-quote,
+.chat-quote + .chat-text {
+  margin-top: 6px;
+}
+/* What a reply written between the lines answers. */
+.chat-quote {
+  margin: 2px 0;
+  padding-left: 9px;
+  border-left: 2px solid currentColor;
+  opacity: 0.68;
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+/* Being sent (until it has gone, Undo still possible): greyed. Just sent, before its copy is in:
+   nothing on it to use yet. */
+.chat-row.sending .chat-bubble,
+.chat-row.sending .chat-att {
+  opacity: 0.6;
+}
+.chat-row.pending {
+  pointer-events: none;
+}
+/* A quote's quote (mail from elsewhere): inside it, with its own bar, a little fainter. */
+.chat-quote .chat-quote {
+  margin: 4px 0;
+  opacity: 0.85;
+}
+.chat-bubble a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.chat-bubble a:hover {
+  text-decoration: underline;
+}
+.chat-row.mine .chat-bubble a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+}
+/* A bubble and, beside it, the button for the whole message. */
+.chat-line {
+  display: flex;
+  align-self: stretch;
+  align-items: flex-start;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+}
+.chat-line > .chat-bubble {
+  flex: 1;
+  min-width: 0;
+}
+.chat-row.mine .chat-line {
+  flex-direction: row-reverse;
+}
+.chat-more {
+  flex: none;
+  /* At the bubble's top (level with a one-line one), and kept in sight while a long one scrolls. */
+  position: sticky;
+  top: 8px;
+  margin-top: 5px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-3);
+  opacity: 0;
+  transition: opacity 120ms var(--ease), background 120ms var(--ease);
+}
+.chat-row:hover .chat-more:not(:disabled),
+.chat-more:focus-visible,
+.chat-more.on {
+  opacity: 1;
+}
+.chat-more:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.chat-more.on {
+  color: var(--accent);
+}
+/* A message's actions (its card's): on hover, past the bubble's side, taking no room. */
+.chat-acts {
+  position: absolute;
+  top: 3px;
+  left: calc(100% + 2px);
+}
+.chat-row.mine .chat-acts {
+  left: auto;
+  right: calc(100% + 2px);
+}
+.chat-acts .card-acts {
+  position: static;
+  transform: none;
+  padding: 0;
+  background: none;
+}
+.chat-row:hover .chat-acts .card-acts,
+.chat-acts .card-acts:has(:focus-visible) {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* Show the whole message (a chevron down, up once shown): not a "•••", which is the actions' More. */
+.chat-more svg {
+  transform: rotate(90deg);
+  transition: transform 150ms var(--ease);
+}
+.chat-more.on svg {
+  transform: rotate(-90deg);
+}
+.chat-more:disabled {
+  visibility: hidden;
+}
+.chat-bubble.loading {
+  width: 200px;
+}
+.chat-skel {
+  height: 12px;
+  margin: 4px 0;
+  border-radius: 6px;
+  background: var(--skeleton);
+}
+.chat-att {
+  margin-top: 4px;
+}
+.chat-meta {
+  margin: 3px 10px 0;
+  color: var(--text-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+/* Where a message is, when not in the folder the chat was opened from: its bubble's last line. */
+.chat-where {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 14px;
+}
+.chat-row.mine .chat-where {
+  justify-content: flex-end;
+  color: color-mix(in srgb, var(--on-accent) 75%, transparent);
+}
+.chat-meta .send-state {
+  font-size: 11px;
+}
+/* Undo while a reply or a reaction waits to go: in place of the toast, which would cover the box. */
+.chat-undo {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.chat-undo:hover {
+  text-decoration: underline;
+}
+.chat-meta .dot-sep {
+  margin: 0 4px;
+}
+.chat-react-undo {
+  padding: 1px 8px;
+  border-radius: 11px;
+  background: var(--bg-elev);
+  box-shadow: 0 0 0 1px var(--sep);
+  font-size: 12px;
+  line-height: 20px;
+}
+.chat-box {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  width: 100%;
+  max-width: 828px;
+  margin: 0 auto;
+  padding: 8px 24px 18px;
+  box-sizing: border-box;
+}
+/* The account the reply goes from, as the rail marks it: at the bottom like the send button,
+   centered on the box's last line however tall it grows (over the rail's own sizes). */
+.chat-box .chat-me {
+  align-self: flex-end;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  opacity: 1;
+  cursor: default;
+}
+/* Emoji, inside the field at its bottom right; the picker opens upward, over the conversation. */
+.chat-emoji {
+  position: relative;
+  flex: none;
+  align-self: flex-end;
+  padding: 3px;
+}
+.chat-emoji-btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text-3);
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+/* The paperclip, beside the emoji button's wrapper: the same inset, so the two line up. */
+.chat-attach-btn {
+  flex: none;
+  align-self: flex-end;
+  margin: 3px 0;
+}
+.chat-emoji-btn:hover,
+.chat-emoji-btn.on {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.chat-emoji-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+/* The files going with the reply, over the box. */
+.chat-files {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 828px;
+  margin: 0 auto;
+  padding: 6px 24px 0 62px;
+  box-sizing: border-box;
+}
+/* A picture pasted into the box: a thumbnail over it, with × to take it out again. */
+.chat-pasted {
+  position: relative;
+  display: inline-flex;
+}
+.chat-pasted img {
+  height: 48px;
+  max-width: 120px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--sep);
+}
+.chat-pasted .addr-x {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  background: var(--bg-elev);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--sep);
+}
+/* The bubble (or the part of it) a reply answers, over the box: a small bubble, its first lines. */
+.chat-answer {
+  position: relative;
+  display: inline-flex;
+  max-width: min(70%, 520px);
+  padding: 6px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--sep);
+  color: var(--text-2);
+  background: var(--bg-subtle);
+  font-size: 13px;
+  line-height: 1.35;
+}
+.chat-answer-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.chat-answer .addr-x {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  background: var(--bg-elev);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--sep);
+}
+/* React (#131): a row of emoji over the bubble (the picker, for more), fixed to the window. */
+.chat-react-pop {
+  position: fixed;
+  z-index: 40;
+}
+.chat-react-row {
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 22px;
+  background: var(--bg-elev);
+  box-shadow: 0 0 0 1px var(--sep), 0 6px 20px rgba(0, 0, 0, 0.14);
+}
+.chat-react-pick {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--text-2);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.chat-react-pick:hover,
+.chat-react-pick:focus-visible {
+  background: var(--bg-hover);
+}
+.chat-react-pop .emoji-picker {
+  position: static;
+}
+/* Its reactions: over a bubble's bottom outer corner, past its side (the chevron's room), taking
+   no room, so one coming in moves nothing. An emoji each (how many, when more than one). */
+/* Its reactions, and Undo for the user's while it's being sent. */
+.chat-reacts-at {
+  position: absolute;
+  z-index: 2;
+  bottom: -10px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.chat-row.mine .chat-reacts-at {
+  right: auto;
+  left: 12px;
+}
+.chat-reacts {
+  display: flex;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.chat-reacts:hover .chat-react {
+  /* The hover tint is see-through: over the chip's own color, so the bubble's edge doesn't show. */
+  background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg-elev);
+}
+.chat-reacts.on .chat-react {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-elev));
+}
+.chat-react {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 11px;
+  background: var(--bg-elev);
+  box-shadow: 0 0 0 1px var(--sep);
+  font-size: 14px;
+  line-height: 20px;
+}
+.chat-react.own {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.chat-react-n {
+  font-size: 12px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.chat-too-large {
+  flex-basis: 100%;
+  color: var(--danger, #d93025);
+  font-size: 12px;
+}
+/* Files dragged over the chat: it says where they'll go. */
+.chat {
+  position: relative;
+}
+.chat.dropping::after {
+  content: attr(data-drop);
+  position: absolute;
+  inset: 8px;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+  pointer-events: none;
+  z-index: 5;
+}
+.chat-emoji .emoji-picker {
+  top: auto;
+  bottom: calc(100% + 8px);
+  left: auto;
+  right: 0;
+}
+/* The field's border holds the text and the emoji button. */
+.chat-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  border: 1px solid var(--sep-strong);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+  transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease);
+}
+.chat-field:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+.chat-box textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  max-height: 158px;
+  padding: 8px 4px 8px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.42;
+  resize: none;
+  overflow: hidden;
+  outline: none;
+  box-sizing: border-box;
+}
+/* The field's border shows the focus, around the buttons too: not a ring of the text's own. */
+.chat-box textarea:focus-visible {
+  box-shadow: none;
+}
+.chat-box textarea::placeholder {
+  color: var(--text-3);
+}
+.chat-send {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--on-accent);
+  transition: background 140ms var(--ease), transform 120ms var(--ease), color 140ms var(--ease);
+}
+.chat-send:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+.chat-send:active:not(:disabled) {
+  transform: scale(0.93);
+}
+.chat-send:disabled {
+  background: var(--bg-active);
+  color: var(--text-4);
+}
+.chat-send:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
 .card-msg {
   position: relative;
   display: block;
@@ -1904,6 +2657,116 @@ body.resizing iframe {
 .list-layer.hidden {
   visibility: hidden;
   pointer-events: none;
+}
+
+/* Chats (#131): every conversation shown as a chat, over the folder's list. A row's height is
+   fixed (three lines), so nothing moves as their text comes in. */
+.chat-list {
+  height: 100%;
+  overflow-y: auto;
+  padding: 4px 8px 8px;
+  outline: none;
+}
+.chat-list-empty {
+  margin: 24px 16px;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.chat-list-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  height: 72px;
+  padding: 9px 11px 0;
+  border-radius: 8px;
+  background: var(--row-bg, transparent);
+  color: var(--rs-text, var(--text));
+  cursor: default;
+}
+.chat-list-row:hover {
+  background: var(--row-bg, var(--bg-subtle));
+}
+.chat-list-text {
+  flex: 1;
+  min-width: 0;
+}
+.chat-list-top,
+.chat-list-bottom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.chat-list-people,
+.chat-list-subject,
+.chat-list-snippet {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* What it's about, first; bold while something in it is unread. */
+.chat-list-subject {
+  flex: 1;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.chat-list-row.unread .chat-list-subject {
+  font-weight: 700;
+}
+.chat-list-date {
+  flex: none;
+  font-size: 12px;
+  color: var(--rs-muted, var(--text-3));
+  font-variant-numeric: tabular-nums;
+}
+.chat-list-people {
+  font-size: 12.5px;
+  line-height: 17px;
+}
+.chat-list-snippet {
+  flex: 1;
+  font-size: 12.5px;
+  line-height: 17px;
+  color: var(--rs-muted, var(--text-3));
+}
+.chat-list-who {
+  color: var(--rs-text, var(--text-2));
+}
+/* Who it's with: one picture, or two of the others', one over the other's corner. */
+.chat-list-pics {
+  flex: none;
+  position: relative;
+  width: 40px;
+  height: 40px;
+}
+.chat-list-pics.group > :first-child {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+.chat-list-pics.group > :last-child {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  box-shadow: 0 0 0 2px var(--row-bg, var(--bg-list));
+  border-radius: 50%;
+}
+.chat-list-row:hover .chat-list-pics.group > :last-child {
+  box-shadow: 0 0 0 2px var(--row-bg, var(--bg-subtle));
+}
+/* Unread: a dot at the end of the last line (its room kept, so the text doesn't move). */
+.chat-list-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--unread);
+  transform: scale(0);
+  transition: transform 160ms var(--ease);
+}
+.chat-list-row.unread .chat-list-dot {
+  transform: scale(1);
 }
 
 .search-bar {
@@ -3723,7 +4586,11 @@ body.resizing .app {
   align-items: center;
   gap: 2px;
 }
-/* Mail / Address book: the one showing */
+/* Chats' count over its icon, as the rail's (#131) */
+.sidebar-top-btns .icon-btn {
+  position: relative;
+}
+/* Mail / Chats / Address book: the one showing */
 .sidebar-top-btns .icon-btn.on {
   background: var(--sidebar-sel);
   color: var(--text);
@@ -3756,6 +4623,33 @@ body.resizing .app {
 }
 .rail-all-folders {
   margin: 0 auto 2px;
+}
+/* Chats' own on the rail: all of them, then each account's (its marker), a line between. */
+.rail-chats {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 2px 0;
+}
+.rail-chats-acct {
+  margin-top: 9px;
+}
+.rail-chats-acct + .rail-chats-acct {
+  margin-top: 1px;
+}
+.rail-chats > .rail-btn + .rail-chats-acct::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--sep);
+}
+.chat-list.chat-list-side {
+  height: auto;
+  overflow: visible;
+  padding: 0 8px 12px;
 }
 /* Whose contacts, on the rail: an icon each; a Google account and This computer start a group. */
 .ct-sources-rail {

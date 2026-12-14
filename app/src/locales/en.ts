@@ -1104,6 +1104,49 @@ export const en = {
     /** Folders named in a row: "Archive, Sent and Trash". */
     andLast: '{list} and {last}',
   },
+  // A conversation as a chat (#131)
+  chat: {
+    switch: 'Chat',
+    onTitle: 'Show this conversation as a chat',
+    offTitle: 'Show this conversation as messages again',
+    suggestTitle: 'This conversation reads like a chat: show it as one',
+    today: 'Today',
+    replyTo: 'Reply to {name}…',
+    replyAll: 'Reply to everyone…',
+    /** A bubble's menu: answer it (or the part of it selected), quoted over the box. */
+    reply: 'Reply',
+    /** Over the box, the bubble (or part) being answered. */
+    answering: 'Replying to {name}',
+    stopAnswering: 'Don’t reply to this',
+    /** A bubble's menu: react to it with an emoji (sent as a reaction, a short reply elsewhere). */
+    react: 'React',
+    reactMore: 'More emoji',
+    /** A reaction under a bubble, on hover: "Jane Doe, You reacted with 👍". */
+    reactedBy: '{names} reacted with {emoji}',
+    you: 'You',
+    box: 'Your reply',
+    send: 'Send (Enter)',
+    showAll: 'Show the whole message',
+    showLess: 'Show less',
+    from: 'Replying from {account}',
+    /** A message's folder, under it, when it isn't in the one the chat was opened from. */
+    inFolder: 'In {folder}',
+    /** On a bubble's reactions, under who sent which. */
+    showReactions: 'Click to show them as messages',
+    hideReactions: 'Click to hide them again',
+    /** The sidebar's view of every conversation shown as a chat, in every account. */
+    chats: 'Chats',
+    /** Its button's tooltip: the conversations stay in their folders too. */
+    chatsTitle: 'Chats: your conversations shown as chats, from every account',
+    /** Its button's count, for screen readers. */
+    unreadChats: '{n} with unread messages',
+    allChats: 'All chats',
+    /** A picture in a chat, shown over the window (for screen readers). */
+    picture: 'Picture',
+    /** Before the newest message in a chat's row: who wrote it. */
+    lastFrom: '{name}:',
+    noChats: 'No chats here. Turn on Chat in a conversation to find it here too: it stays where it is.',
+  },
   /** The strip with the sender at the top of a message, once its header has scrolled away. */
   whoStrip: {
     showHeader: 'Show the whole header',
@@ -1684,6 +1727,8 @@ export const en = {
     resizeList: 'Resize message list',
     /** The same handle in the address book. */
     resizeContacts: 'Resize contact list',
+    /** And in Chats. */
+    resizeChats: 'Resize chat list',
     /** A toast's link, for a file just saved. */
     showInFolder: 'Show in folder',
     /** Closes a toast. */

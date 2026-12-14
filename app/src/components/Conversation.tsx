@@ -16,7 +16,11 @@ import {
   conversationFocus,
   takeConversationFocus,
 } from '../state';
-import { ChevronIcon, ForwardIcon, ImageIcon, PaperclipIcon, ReplyIcon, RoleIcon } from './Icons';
+import { ChatIcon, ChevronIcon, ForwardIcon, ImageIcon, PaperclipIcon, ReplyIcon, RoleIcon } from './Icons';
+import { ChatView } from './ChatView';
+import { isLocalChat, marksChats, setLocalChat } from '../lib/chats';
+import { showToast } from './Toast';
+import { chatLike } from '../lib/chat';
 import { WhoStrip } from './WhoStrip';
 import { AlwaysLoad, Recipients, AttachmentChips, Avatar, BodySkeleton, buildSrcdoc, PlainBody, ReaderEmpty } from './Reader';
 import { DRAG } from '../lib/platform';
@@ -301,7 +305,9 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
     all: MessageSummary[];
     loaded: boolean;
     error: string | null;
-  }>({ all: [], loaded: false, error: null });
+    /** Marked as a chat (on the server; see `chat` for those marked here). */
+    chat: boolean;
+  }>({ all: [], loaded: false, error: null, chat: false });
   /** Messages revealed by their rows (temporary: resets per conversation and on View changes). */
   const [revealed, setRevealed] = createSignal<ReadonlySet<number>>(new Set());
   const kind = (m: MessageSummary): 'here' | 'other' | 'trash' => {
@@ -415,6 +421,9 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
   const [scrollTarget, setScrollTarget] = createSignal<number | null>(null);
   let scrollEl!: HTMLDivElement;
   let token = 0;
+  // The chat switch: used (so a load begun before it is out of date), and being saved.
+  let chatSwitches = 0;
+  let chatSaving = 0;
   let initialized = false;
   const seen = new Set<number>();
 
@@ -452,6 +461,7 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
 
   async function load() {
     const my = ++token;
+    const switched = chatSwitches;
     try {
       const view = await api.getThread(thread.id, thread.folderId, 'all', true);
       if (my !== token) return;
@@ -465,9 +475,18 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
       }
       batch(() => {
         setState('all', reconcile(all, { key: 'id' }));
+        // Not from a load that began before the switch was last used, or while it's being saved:
+        // that would turn it back for a moment.
+        if (switched === chatSwitches && !chatSaving) setState('chat', view.chat);
         setState('loaded', true);
         setState('error', null);
       });
+      // Shown as a chat from before the keyword (remembered here), its server keeping keywords:
+      // marked there now, so it's one on every device and in Chats.
+      if (!view.chat && isLocalChat(thread.id) && marksChats(thread.folderId)) {
+        setState('chat', true);
+        api.setChat(thread.id, true).then(() => setLocalChat(thread.id, false), () => {});
+      }
       // Opened (and expanded) as they'd be shown: hidden ones come in collapsed when revealed.
       const list = all.filter(shownByDefault);
       if (!initialized) {
@@ -561,6 +580,11 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
   createEffect(() => {
     const id = scrollTarget();
     if (id == null) return;
+    // A chat opens at the newest, and keeps there (ChatView): not the cards' place.
+    if (untrack(chat)) {
+      setScrollTarget(null);
+      return;
+    }
     requestAnimationFrame(() => {
       const el = scrollEl.querySelector<HTMLElement>(`[data-mid="${id}"]`);
       const first = list()[0];
@@ -649,6 +673,34 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
   });
 
   const subject = () => list()[0]?.subject || thread.subject || t('common.noSubject');
+
+  // As a chat (#131): every message of the conversation but those in Trash or Spam, and drafts.
+  const chat = () => state.chat || isLocalChat(thread.id);
+  /** The switch: marked on the server (it shows at once; back as it was if that fails), or here. */
+  async function setChat(on: boolean) {
+    if (!marksChats(thread.folderId)) return setLocalChat(thread.id, on);
+    setLocalChat(thread.id, false);
+    setState('chat', on);
+    chatSwitches++;
+    chatSaving++;
+    try {
+      await api.setChat(thread.id, on);
+    } catch (e) {
+      setState('chat', !on);
+      showToast({ kind: 'error', text: errorMessage(e) });
+    } finally {
+      chatSaving--;
+      chatSwitches++;
+    }
+  }
+  const chatMessages = createMemo(() =>
+    state.all.filter((m) => {
+      const role = folderById(m.folderId)?.role;
+      return role !== 'trash' && role !== 'junk' && !isDraftMessage(m);
+    }),
+  );
+  /** It reads like one: the switch suggests it. */
+  const chatSuggested = createMemo(() => state.loaded && !chat() && chatLike(chatMessages().map((m) => m.fromAddr)));
   /** The header (collapsed card or expanded card's head) of message `id`, to give the focus. */
   const headerOf = (id: number) => scrollEl?.querySelector<HTMLElement>(`.card-slot[data-mid="${id}"] .cm-toggle`);
   /** Expand or collapse a message; with the keyboard on its header, the focus stays there. */
@@ -707,9 +759,24 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
     <div class="conv-view">
       {/* Subject stays put; only the cards below scroll. */}
       <header class="conv-head reader-band" data-tauri-drag-region={DRAG}>
-        <h1 class="reader-subject" title={subject()}>
-          {subject()}
-        </h1>
+        {/* The subject, and the switch to see the conversation as a chat (#131) on its right. */}
+        <div class="conv-title" data-tauri-drag-region={DRAG}>
+          <h1 class="reader-subject" title={subject()}>
+            {subject()}
+          </h1>
+          <button
+            class="chat-switch"
+            classList={{ on: chat(), suggest: chatSuggested() }}
+            role="switch"
+            aria-checked={chat()}
+            title={chat() ? t('chat.offTitle') : chatSuggested() ? t('chat.suggestTitle') : t('chat.onTitle')}
+            onClick={() => void setChat(!chat())}
+          >
+            <ChatIcon size={15} />
+            <span>{t('chat.switch')}</span>
+            <span class="chat-track" aria-hidden="true" />
+          </button>
+        </div>
         <div class="conv-meta" data-tauri-drag-region={DRAG}>
           <span class="conv-count" data-tauri-drag-region={DRAG}>
             <Show when={state.loaded} fallback={<>&nbsp;</>}>
@@ -738,6 +805,13 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
           <HeaderActions target={headerTarget()} />
         </div>
       </header>
+      <Show when={chat() && state.loaded} fallback={cards()}>
+        <ChatView threadId={thread.id} messages={chatMessages()} me={me()} here={thread.folderId} actions={cardTarget} onSent={() => void refresh()} ref={props.ref} />
+      </Show>
+    </div>
+  );
+  function cards() {
+    return (
       <div class="conv-scroll" ref={(el) => { scrollEl = el; props.ref?.(el); }} tabIndex={-1} onKeyDown={onReaderKey}>
       <div class="conv-cards">
         <Show when={state.error && !state.loaded}>
@@ -796,8 +870,8 @@ function ConversationView(props: { thread: ThreadSummary; ref?: (el: HTMLElement
         <div class="conv-spacer" style={{ height: `${spacer()}px` }} aria-hidden="true" />
       </div>
       </div>
-    </div>
-  );
+    );
+  }
 }
 
 export function ConversationReader(props: { ref?: (el: HTMLElement) => void }) {

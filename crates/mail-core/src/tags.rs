@@ -49,7 +49,7 @@ pub fn normalize(k: &str) -> String {
 /// Keywords a Microsoft account keeps through Graph (`crate::graph`), not IMAP: its tags (as
 /// Outlook categories) and snooze markers. IMAP flag sync leaves these alone there.
 pub fn kept_by_graph(keyword: &str) -> bool {
-    is_tag(keyword) || snooze_time(keyword).is_some() || woke_time(keyword).is_some()
+    is_tag(keyword) || snooze_time(keyword).is_some() || woke_time(keyword).is_some() || normalize(keyword) == CHAT_KEYWORD
 }
 
 /// Whether a message keyword should be shown as a tag.
@@ -60,7 +60,12 @@ pub fn is_tag(keyword: &str) -> bool {
         && !NOT_TAGS.contains(&k.as_str())
         && !k.starts_with(SNOOZE_PREFIX)
         && !k.starts_with(WOKE_PREFIX)
+        && k != CHAT_KEYWORD
 }
+
+/// A conversation shown as a chat (#131): this keyword on one of its messages, so every device
+/// shows it so (see `Core::set_chat`). Not a tag.
+pub const CHAT_KEYWORD: &str = "$chat";
 
 // ------------------------------------------------------------- snooze
 

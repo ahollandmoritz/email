@@ -132,6 +132,11 @@ export interface MessageSummary {
   fromVouched?: boolean;
   /** its sender's check failed (#104): forged, so its row is marked */
   senderFailed?: boolean;
+  /** a reaction (#131): its emoji (only in a conversation's messages, once its body is in) */
+  reaction?: string | null;
+  /** the message it replies to (its In-Reply-To), when that's in the conversation: a
+   *  reaction's message (only in a conversation's messages) */
+  repliesTo?: number | null;
   /** bytes (the whole message, as the server counts it) */
   size?: number;
   /** its recipients (To, then Cc): shown instead of the sender for mail of ours (Sent, Drafts) */
@@ -461,6 +466,10 @@ export interface ThreadSummary {
   subject: string;
   /** sender display names (or addresses), most recent first, unique, max 4 */
   participants: string[];
+  /** everyone in it but the user, senders and recipients, each address once, newest first, max 8 */
+  members: Addr[];
+  /** who wrote the newest message */
+  latestFrom: Addr;
   /** the newest one from someone else (ours when all are): the conversation's picture */
   fromAddr?: string;
   /** the newest message's recipients (To, then Cc): shown when all of it is ours */
@@ -497,6 +506,8 @@ export interface ThreadView {
   hiddenOther: number;
   /** hidden messages only in Trash/Spam */
   hiddenTrash: number;
+  /** shown as a chat: one of its messages outside Trash and Spam is marked as one (#131) */
+  chat: boolean;
 }
 
 export interface ThreadPage {
@@ -619,6 +630,9 @@ export interface SendRequest {
   replaces?: number | null;
   /** send_message: seconds it waits for Undo (0: at once); none: 10. At most 60. */
   delaySecs?: number;
+  /** a reaction to `replyingTo` (#131): this emoji, in Gmail's format; the core puts what other
+   *  mail programs show over `html` (the quote) */
+  reaction?: string | null;
 }
 
 export type ReplyMode = 'reply' | 'replyAll' | 'forward';
@@ -901,6 +915,8 @@ export interface CommandMap {
     args: { threadId: number; folderId: number; scope: ConversationScope; includeTrash: boolean };
     ret: ThreadView;
   };
+  list_chats: { args: { accountId: number | null; extra: number[]; offset: number; limit: number }; ret: ThreadPage };
+  set_chat: { args: { threadId: number; on: boolean }; ret: void };
   get_sync_status: { args: undefined; ret: SyncStatus[] };
   check_now: { args: undefined; ret: void };
   set_read: { args: { id: number; read: boolean }; ret: void };

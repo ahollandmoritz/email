@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js';
+import { createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, Show, Switch, untrack } from 'solid-js';
 import { startUpdateChecks } from './lib/updates';
 import type { Account, ListSort } from './api';
 import {
@@ -24,12 +24,15 @@ import {
   selectedMessageId,
   selectedSummary,
   selectedThread,
+  keepForMail,
+  keptForMail,
   addingAccount,
   setAddingAccount,
   senderPane,
   setSenderPane,
   mainView,
   setMainView,
+  selectThread,
   setViewSort,
   searchFilter,
   searchSortNow,
@@ -61,6 +64,8 @@ import { Sidebar } from './components/Sidebar';
 import { MessageList, type SearchSpec } from './components/MessageList';
 import { Reader } from './components/Reader';
 import { ConversationReader } from './components/Conversation';
+import { ChatList, setChatOpener } from './components/ChatList';
+import { chatsToChoose, lastOpenChat, watchChats } from './lib/chats';
 import { Resizer } from './components/Resizer';
 import { SenderPane } from './components/SenderPane';
 import { ContactCard, ContactList, ContactsSession } from './components/ContactsView';
@@ -84,25 +89,28 @@ const SIDEBAR = { min: 180, max: 420, def: 236 };
 const LIST = {
   mail: { min: 300, max: 760, def: 400, key: 'ui.listWidth' },
   contacts: { min: 240, max: 560, def: 320, key: 'ui.listWidth.contacts' },
+  chats: { min: 240, max: 560, def: 340, key: 'ui.listWidth.chats' },
 };
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 export function App() {
   const [sidebarW, setSidebarW] = createSignal(clamp(loadPref('ui.sidebarWidth', SIDEBAR.def), SIDEBAR.min, SIDEBAR.max));
-  const listOf = () => LIST[mainView() === 'contacts' ? 'contacts' : 'mail'];
+  const listOf = () => LIST[mainView()];
   const [listWs, setListWs] = createSignal({
     mail: clamp(loadPref(LIST.mail.key, LIST.mail.def), LIST.mail.min, LIST.mail.max),
     contacts: clamp(loadPref(LIST.contacts.key, LIST.contacts.def), LIST.contacts.min, LIST.contacts.max),
+    chats: clamp(loadPref(LIST.chats.key, LIST.chats.def), LIST.chats.min, LIST.chats.max),
   });
-  const listW = () => listWs()[mainView() === 'contacts' ? 'contacts' : 'mail'];
+  const listW = () => listWs()[mainView()];
   const setListW = (w: number) => {
     const l = listOf();
-    setListWs({ ...listWs(), [mainView() === 'contacts' ? 'contacts' : 'mail']: clamp(w, l.min, l.max) });
+    setListWs({ ...listWs(), [mainView()]: clamp(w, l.min, l.max) });
   };
   const contacts = () => mainView() === 'contacts';
   // The address book with no one's contacts to choose between: its list in the sidebar's place
   // (`ContactList`'s `aside`), the list pane folded away, the contact taking the rest.
-  const listAside = () => contacts() && sidebarMode() === 'full' && !sourcesToChoose();
+  // Chats too, with all of them in one account.
+  const listAside = () => sidebarMode() === 'full' && ((contacts() && !sourcesToChoose()) || (mainView() === 'chats' && !chatsToChoose()));
   let readerEl: HTMLElement | undefined;
 
   onMount(() => {
@@ -111,6 +119,26 @@ export function App() {
     initExports();
     startGoogleSync();
     startUpdateChecks();
+    watchChats();
+    setChatOpener(openReader);
+  });
+  // Chats is a list of its own over the folder's: what's selected in one isn't in the other.
+  // Coming to Chats opens the chat last open there; back in Mail, what was selected there is.
+  createEffect(
+    on(
+      () => mainView() === 'chats',
+      (inChats) => {
+        if (inChats) {
+          keepForMail(untrack(selectedThread));
+          selectThread(untrack(lastOpenChat));
+        } else selectThread(keptForMail());
+      },
+      { defer: true },
+    ),
+  );
+  // A search is of the mail: from Chats, back to it.
+  createEffect(() => {
+    if (searchKey() != null && untrack(mainView) === 'chats') setMainView('mail');
   });
 
   // The folders slid out over the list are Mail's: another view closes them.
@@ -134,7 +162,7 @@ export function App() {
       // Ctrl/⌘+F: find in the open message, from anywhere; the search field when none is open.
       if (ready && (platform === 'macos' ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
-        if (mainView() === 'mail' && !multiPicked() && bodyShown()) openFind();
+        if (mainView() !== 'contacts' && !multiPicked() && bodyShown()) openFind();
         else focusSearch();
         return;
       }
@@ -287,7 +315,7 @@ export function App() {
     const k = searchKey();
     return k ? (JSON.parse(k) as SearchSpec) : null;
   });
-  const conversationReader = () => threaded() && !searchActive();
+  const conversationReader = () => mainView() === 'chats' || (threaded() && !searchActive());
 
   const added = (a: Account) => {
     setAddingAccount(false);
@@ -366,7 +394,7 @@ export function App() {
               <SearchBar />
               <div class="list-stack">
                 {/* The folder list stays mounted (just hidden) during search so clearing restores it exactly. */}
-                <div class="list-layer folder-layer" classList={{ hidden: searchKey() != null || contacts() }}>
+                <div class="list-layer folder-layer" classList={{ hidden: searchKey() != null || mainView() === 'chats' || contacts() }}>
                   <Show
                     when={folder()}
                     keyed
@@ -384,9 +412,14 @@ export function App() {
                     )}
                   </Show>
                 </div>
+                <Show when={mainView() === 'chats' && !listAside()}>
+                  <div class="list-layer chats-layer">
+                    <ChatList />
+                  </div>
+                </Show>
                 <Show when={searchKey() != null && folder()}>
                   {(f) => (
-                    <div class="list-layer search-layer" classList={{ hidden: contacts() }}>
+                    <div class="list-layer search-layer" classList={{ hidden: mainView() === 'chats' || contacts() }}>
                       <MessageList
                         folder={f()}
                         threaded={false}
@@ -406,7 +439,7 @@ export function App() {
               </Show>
             </div>
             <Resizer
-              label={contacts() ? t('frame.resizeContacts') : t('frame.resizeList')}
+              label={contacts() ? t('frame.resizeContacts') : mainView() === 'chats' ? t('frame.resizeChats') : t('frame.resizeList')}
               width={listW}
               onResize={setListW}
               onDone={() => savePref(listOf().key, listW())}
