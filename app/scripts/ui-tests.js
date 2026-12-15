@@ -7691,6 +7691,23 @@ describe("a row's menu", () => {
   const item = (page, name) => page.locator('.ctx-menu .vm-item', { has: page.locator('.vm-label', { hasText: new RegExp(`^${name}$`) }) });
   const openId = (page) => page.locator('.folder-layer .row.selected').getAttribute('data-id');
 
+  test("near the window's bottom, the menu opens upward, ending at the pointer", async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await rows(page).first().waitFor();
+      const list = await page.locator('.folder-layer').boundingBox();
+      const y = list.y + list.height - 20;
+      await page.mouse.click(list.x + 60, y, { button: 'right' });
+      // Measured once it has opened (it scales up from its corner as it does).
+      await page.locator('.ctx-menu').evaluate((m) => Promise.all(m.getAnimations({ subtree: true }).map((a) => a.finished)));
+      const box = await page.locator('.ctx-menu').boundingBox();
+      assert.ok(Math.abs(box.y + box.height - y) < 2, `the menu ends at the pointer: ${box.y + box.height} vs ${y}`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('the menu opens at once, the core asked meanwhile; what is chosen waits for its answer', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
