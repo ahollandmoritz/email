@@ -1855,6 +1855,27 @@ body.resizing iframe {
   content: '';
   flex: 1 0 0;
 }
+/* The bubbles: what the chat watches for a change of height (not the room over them, which it
+   sets itself). */
+.chat-rows {
+  display: flex;
+  flex-direction: column;
+}
+/* Room for the older messages not read yet (see ChatView), drawn as faint bubbles, so scrolling
+   past what's in shows where they'll be. */
+.chat-before {
+  flex: none;
+  /* A rounded bubble where theirs start, one every 96px. */
+  background: var(--skeleton);
+  --bubble: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect y='24' width='100%25' height='48' rx='18'/%3E%3C/svg%3E");
+  -webkit-mask: var(--bubble) 20px 0 / 38% 96px repeat-y;
+  mask: var(--bubble) 20px 0 / 38% 96px repeat-y;
+  opacity: 0.6;
+}
+/* Every one in: what's left of the room is just room, until the view moves off it. */
+.chat-before.done {
+  background: none;
+}
 .chat-day {
   display: flex;
   justify-content: center;

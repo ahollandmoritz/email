@@ -418,10 +418,55 @@ export function ChatView(props: {
     if (scrollEl.scrollHeight - top - scrollEl.clientHeight < 48) stick = true;
     else if (top < lastTop) stick = false;
     lastTop = top;
-    if (top < scrollEl.clientHeight * 2) older();
+    tidySoon();
+    if (top - reserve < scrollEl.clientHeight * 2) older();
+  };
+  // Room over the bubbles for the older messages not shown yet (`chat-before`, drawn as faint
+  // bubbles): their number times the bubbles' height so far, set while the chat is at its
+  // newest, where it moves nothing in sight. As they come in above, and as anything above what's
+  // in sight changes height, the room gives or takes the difference, so nothing in sight moves
+  // and the scroll position isn't set: WebKitGTK stops a flick where it's set, which made
+  // scrolling back through a long chat stop at every few messages. It's set only when the room
+  // runs out (more came than was kept), and to take away what's left once all are in, a moment
+  // after scrolling stops, when that moves nothing either.
+  let reserveEl: HTMLDivElement | undefined;
+  let reserve = 0;
+  const setReserve = (px: number) => {
+    reserve = Math.max(0, px);
+    if (reserveEl) reserveEl.style.height = `${reserve}px`;
+  };
+  const estimate = () => {
+    const n = props.messages.slice(0, bubblesFrom()).filter((m) => !reactions().has(m.id)).length;
+    const rows = inner?.querySelectorAll<HTMLElement>('.chat-row');
+    if (!n || !rows?.length) return 0;
+    const span = rows[rows.length - 1]!.getBoundingClientRect().bottom - rows[0]!.getBoundingClientRect().top;
+    // A little more than they'd take at the bubbles' height so far: running out means setting the
+    // scroll, while what's left over goes once they're all in.
+    return n * Math.max(48, span / rows.length) * 1.25 + 48;
+  };
+  let tidyTimer: ReturnType<typeof setTimeout> | undefined;
+  const tidySoon = () => {
+    clearTimeout(tidyTimer);
+    tidyTimer = setTimeout(tidy, 250);
+  };
+  onCleanup(() => clearTimeout(tidyTimer));
+  /** All in: what's left of the room above the view goes, so nothing in sight moves (any of it
+   *  in sight stays, without its faint bubbles, till the view moves off it). */
+  const tidy = () => {
+    if (!scrollEl || !reserve || stick || bubblesFrom() > 0) return;
+    const cut = Math.min(reserve, scrollEl.scrollTop);
+    if (!cut) return;
+    setReserve(reserve - cut);
+    scrollTo(scrollEl.scrollTop - cut);
+  };
+  /** Scrolled by the chat itself: noted, so its scroll event isn't taken for the user's (the
+   *  room above shrinking moves the end up, which isn't the user leaving it). */
+  const scrollTo = (top: number) => {
+    scrollEl.scrollTop = top;
+    lastTop = scrollEl.scrollTop;
   };
   const toBottom = () => {
-    if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+    if (scrollEl) scrollTo(scrollEl.scrollHeight);
   };
   // A bubble acted on (archived, tagged…) stays where it was on screen while the change lands,
   // whatever grows around it (its folder's mark), rather than the end being followed.
@@ -442,12 +487,20 @@ export function ChatView(props: {
     }
     anchor.top -= scrollEl.scrollTop - anchor.at;
     const by = row.getBoundingClientRect().top - anchor.top;
-    if (by) scrollEl.scrollTop += by;
+    // The room above gives or takes it (more room only while older ones are still to come: in a
+    // short chat, the bubbles sit at the bottom and move up as one comes in under them); the
+    // scroll only what the room can't.
+    const room = by > 0 ? Math.min(by, reserve) : bubblesFrom() > 0 ? by : 0;
+    if (room) setReserve(reserve - room);
+    if (Math.abs(by - room) >= 1) scrollTo(scrollEl.scrollTop + by - room);
     anchor.at = scrollEl.scrollTop;
     return true;
   };
   const ro = new ResizeObserver(() => {
-    if (!keepPlace() && stick) toBottom();
+    if (!keepPlace() && stick) {
+      setReserve(estimate());
+      toBottom();
+    }
     older();
   });
   onCleanup(() => ro.disconnect());
@@ -473,9 +526,10 @@ export function ChatView(props: {
       setBubblesFromId(props.messages[i]!.id);
       return;
     }
-    if (i <= 0) return;
-    const above = stick ? scrollEl.scrollHeight - room : scrollEl.scrollTop;
-    if (scrollEl.scrollHeight >= room * 3 && above > room * 2) return;
+    if (i <= 0) return tidySoon();
+    // (What the bubbles fill, and how far above what's in sight they go: not the room kept.)
+    const above = (stick ? scrollEl.scrollHeight - room : scrollEl.scrollTop) - reserve;
+    if (scrollEl.scrollHeight - reserve >= room * 3 && above > room * 2) return;
     if (bubblesFromId() == null) setBubblesFromId(props.messages[i]!.id);
     setFromId(props.messages[Math.max(0, i - BATCH)]!.id);
   };
@@ -741,64 +795,64 @@ export function ChatView(props: {
         <div
           class="chat-log"
           classList={{ live: live() }}
-          ref={(el) => {
-            inner = el;
-            ro.observe(inner);
-          }}
+          ref={(el) => (inner = el)}
         >
+          <div class="chat-before" classList={{ done: bubblesFrom() === 0 }} ref={(el) => (reserveEl = el)} style={{ height: `${reserve}px` }} aria-hidden="true" />
           {/* Each run by its first message, its bubbles by message: a bubble stays as runs come in
               above it or its run grows. */}
-          <For each={runKeys()}>
-            {(key) => {
-              const run = () => runById().get(key) ?? [];
-              return (
-              <>
-                <Show when={at(run()[0]!.id).day}>
-                  {(label) => (
-                    <div class="chat-day" role="separator">
-                      <span>{label()}</span>
-                    </div>
-                  )}
-                </Show>
-                <div class="chat-run" classList={{ mine: mine(run()[0]!) }}>
-                  <For each={run()}>
-                    {(m) => (
-                      <Bubble
-                        m={m}
-                        mine={mine(m)}
-                        first={at(m.id).first}
-                        last={at(m.id).last}
-                        group={people() > 1}
-                        shown={shown().get(m.id)}
-                        pending={pending().find((p) => p.m.id === m.id)?.files}
-                        where={whereOf(m)}
-                        actions={{ ...props.actions(m), onReply: () => answer(m.id, shown().get(m.id)?.text ?? '') }}
-                        onAct={holdPlace}
-                        menu={bubbleMenu}
-                        onReply={(text) => answer(m.id, text)}
-                        cameIn={cameIn.has(m.id) && !replaced.has(m.id)}
-                        reactions={reactionsOn().get(m.id) ?? []}
-                        revealed={revealed().has(m.id)}
-                        onReactions={(badge) => {
-                          holdPlace(badge);
-                          const next = new Set(revealed());
-                          if (!next.delete(m.id)) next.add(m.id);
-                          setRevealed(next);
-                        }}
-                        isMine={mine}
-                        onReact={canReact(m) ? (bubble) => openReact(m, bubble) : undefined}
-                        onText={(full) => setTexts(m.id, full)}
-                        undo={((u) => (u ? () => undo(u) : undefined))(replyUndo(m.id))}
-                        failed={failedOn(m.id)}
-                        undoReact={((u) => (u ? () => undo(u) : undefined))(reactUndo(m.id))}
-                      />
+          <div class="chat-rows" ref={(el) => ro.observe(el)}>
+            <For each={runKeys()}>
+              {(key) => {
+                const run = () => runById().get(key) ?? [];
+                return (
+                <>
+                  <Show when={at(run()[0]!.id).day}>
+                    {(label) => (
+                      <div class="chat-day" role="separator">
+                        <span>{label()}</span>
+                      </div>
                     )}
-                  </For>
-                </div>
-              </>
-              );
-            }}
-          </For>
+                  </Show>
+                  <div class="chat-run" classList={{ mine: mine(run()[0]!) }}>
+                    <For each={run()}>
+                      {(m) => (
+                        <Bubble
+                          m={m}
+                          mine={mine(m)}
+                          first={at(m.id).first}
+                          last={at(m.id).last}
+                          group={people() > 1}
+                          shown={shown().get(m.id)}
+                          pending={pending().find((p) => p.m.id === m.id)?.files}
+                          where={whereOf(m)}
+                          actions={{ ...props.actions(m), onReply: () => answer(m.id, shown().get(m.id)?.text ?? '') }}
+                          onAct={holdPlace}
+                          menu={bubbleMenu}
+                          onReply={(text) => answer(m.id, text)}
+                          cameIn={cameIn.has(m.id) && !replaced.has(m.id)}
+                          reactions={reactionsOn().get(m.id) ?? []}
+                          revealed={revealed().has(m.id)}
+                          onReactions={(badge) => {
+                            holdPlace(badge);
+                            const next = new Set(revealed());
+                            if (!next.delete(m.id)) next.add(m.id);
+                            setRevealed(next);
+                          }}
+                          isMine={mine}
+                          onReact={canReact(m) ? (bubble) => openReact(m, bubble) : undefined}
+                          onText={(full) => setTexts(m.id, full)}
+                          undo={((u) => (u ? () => undo(u) : undefined))(replyUndo(m.id))}
+                          failed={failedOn(m.id)}
+                          undoReact={((u) => (u ? () => undo(u) : undefined))(reactUndo(m.id))}
+                        />
+                      )}
+                    </For>
+                  </div>
+                </>
+                );
+              }}
+            </For>
+          </div>
           {/* What isn't a bubble (a reaction), read all the same: its text, and its body fetched. */}
           <For each={props.messages.slice(fromIdx()).filter(hidden)}>{(m) => <Unseen m={m} onText={(full) => setTexts(m.id, full)} />}</For>
           {/* What the bubbles are compared with, older than them: read, not shown (nor marked read). */}

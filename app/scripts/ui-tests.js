@@ -9297,6 +9297,63 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('scrolled back through a long chat, older ones take the room kept for them: the scroll is never set meanwhile, so a flick goes on', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await page.setViewportSize({ width: 1400, height: 700 });
+      await openChat(page, 'Book club');
+      const scroll = page.locator('.chat-scroll');
+      const rows = page.locator('.chat-row');
+      await page.waitForFunction(() => {
+        const el = document.querySelector('.chat-scroll');
+        return el.scrollHeight >= el.clientHeight * 2 && !document.querySelector('.chat-bubble.loading');
+      });
+      await page.waitForTimeout(300);
+      const n = await rows.count();
+      assert.ok(n < 30, `${n} bubbles`);
+      // Room is kept above for the rest, so the scroll bar is about as long as the whole chat.
+      const room = () => page.locator('.chat-before').evaluate((e) => e.offsetHeight);
+      assert.ok((await room()) > 0, 'room kept for the older ones');
+      // Every time the chat sets the scroll itself, counted (WebKitGTK stops a flick there).
+      await scroll.evaluate((el) => {
+        const d = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+        window.__scrollSets = 0;
+        Object.defineProperty(el, 'scrollTop', { configurable: true, get() { return d.get.call(this); }, set(v) { window.__scrollSets++; d.set.call(this, v); } });
+      });
+      // Where a bubble shown now is in the chat (not on screen, which the wheel moves).
+      const first = await rows.first().getAttribute('data-mid');
+      const at = () => page.locator(`.chat-row[data-mid="${first}"]`).evaluate((e) => e.getBoundingClientRect().top + e.closest('.chat-scroll').scrollTop);
+      const was = await at();
+      // Up with the wheel, as a user does, until older ones have come in above.
+      const box = await scroll.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      for (let i = 0; i < 40 && (await rows.count()) === n; i++) {
+        await page.mouse.wheel(0, -150);
+        await page.waitForTimeout(60);
+      }
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      await page.waitForTimeout(100);
+      assert.ok((await rows.count()) > n, 'older ones came in');
+      assert.equal(await page.evaluate(() => window.__scrollSets), 0, 'the scroll was never set');
+      assert.ok(Math.abs((await at()) - was) < 1, 'what was shown stayed where it was');
+      // All the way up: once all are in and the scrolling stops, the room left over above the
+      // view goes (what's in sight staying put), and what's left of it has no faint bubbles.
+      for (let i = 0; i < 200 && (await rows.count()) < 30; i++) {
+        await page.mouse.wheel(0, -300);
+        await page.waitForTimeout(60);
+      }
+      assert.equal(await rows.count(), 30);
+      await page.locator('.chat-before.done').waitFor();
+      await page.waitForFunction(() => document.querySelector('.chat-before').offsetHeight === 0 || document.querySelector('.chat-scroll').scrollTop === 0);
+      // Down a little, off it: the rest goes.
+      await page.mouse.wheel(0, 2000);
+      await page.waitForFunction(() => document.querySelector('.chat-before').offsetHeight === 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('a long chat opened again reads no more than the first time, though its bodies are in at once', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {
