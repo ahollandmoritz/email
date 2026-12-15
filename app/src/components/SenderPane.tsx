@@ -139,9 +139,12 @@ export function SenderPane() {
     revealMessage(m.folderId, m.id);
   }
 
-  /** Every one there is (more than the pane may have loaded). */
+  /** Every one there is (more than the pane may have loaded). The keys go to the panel's list:
+   *  the Select all button clicked goes as they're picked, and the keys with it (to the folder's
+   *  list, whose Delete would take its open message, not these, without asking). */
   async function pickEverything() {
     if (!who) return;
+    listEl.focus({ preventScroll: true });
     if (total() > rows().length) await load(who, total(), true);
     setPicked(new Set(rows().map((m) => m.id)));
   }

@@ -5642,6 +5642,33 @@ describe('sender pane', () => {
     }
   });
 
+  test('Select all, then Delete: asked first, as with ⌘/Ctrl+A; the keys stay with the panel', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.fill('.search-field input', 'from:lumengoods');
+      await page.waitForSelector('.search-layer .row');
+      await page.waitForTimeout(400);
+      await page.locator('.search-layer .row').first().click();
+      await page.keyboard.press('ControlOrMeta+2');
+      await page.locator('.sp-row').first().waitFor();
+      await page.locator('.sp-select-all').click();
+      await page.waitForFunction(() => document.querySelectorAll('.sp-row.on').length > 1);
+      // (All of them: more rows than were loaded.)
+      const ids = await page.locator('.sp-row').evaluateAll((rows) => rows.map((r) => r.dataset.id));
+      assert.ok(await page.evaluate(() => !!document.activeElement?.closest('.sender-pane')), `the keys stay in the panel: ${await page.evaluate(() => document.activeElement?.className)}`);
+      await page.keyboard.press('Delete');
+      const ask = page.locator('.modal.confirm');
+      await ask.waitFor({ timeout: 3000 });
+      assert.match(await ask.textContent(), /Delete [\d,]+ messages from /);
+      await ask.locator('button', { hasText: 'Cancel' }).click();
+      await page.waitForTimeout(300);
+      assert.deepEqual(await page.locator('.sp-row').evaluateAll((rows) => rows.map((r) => r.dataset.id)), ids, 'nothing deleted');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('move everything from a sender to a folder, with one Undo', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
