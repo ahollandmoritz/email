@@ -7716,7 +7716,7 @@ describe("a row's menu", () => {
   });
 
   test("right-click a row that isn't open: the action bar's buttons, for that row; the open one stays open", async () => {
-    const { page, errors, close } = await open({ threaded: false });
+    const { page, errors, close } = await open({ threaded: false, platform: 'linux' });
     try {
       await rows(page).nth(0).click();
       const a = await openId(page);
@@ -7732,7 +7732,7 @@ describe("a row's menu", () => {
       assert.deepEqual(items.slice(10, 12), ['Snooze…', 'Tag…']);
       assert.equal(items.at(-1), 'Show source…', "the row's own items after them");
       assert.equal(await page.locator('.ctx-menu .vm-sep').count(), 3, 'a line between the groups');
-      // Each with its key at the right, as the shortcut sheet has it.
+      // Each with its key at the right, as the shortcut sheet has it (as Linux shows it: ⌘⇧L on a Mac).
       assert.equal(await item(page, 'Forward as attachment').locator('kbd').innerText(), 'Ctrl+Shift+L');
       assert.ok((await item(page, 'Archive').locator('kbd').innerText()).length > 0, 'Archive has its key');
       assert.equal(await page.locator('.ctx-menu .vm-item', { hasText: 'Show source' }).locator('kbd').count(), 0, "the row's own items have none");
