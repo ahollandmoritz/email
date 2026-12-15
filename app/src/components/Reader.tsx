@@ -26,6 +26,7 @@ import { DRAG } from '../lib/platform';
 import { peekHandlers } from './LinkPeek';
 import { bodyMenu } from './BodyMenu';
 import { keepImageShapes, ZOOM_CSS } from '../lib/images';
+import { tallFrameMedia } from '../lib/frameMedia';
 import { isDraftMessage, openDraftSummary } from '../lib/compose';
 import { allKeys, label, MOD } from '../lib/shortcuts';
 import { parts, t } from '../locales';
@@ -34,7 +35,9 @@ import { parts, t } from '../locales';
 
 export function buildSrcdoc(rawHtml: string, allowRemote: boolean, extraCss = ''): string {
   // Collapse a trailing reply history behind a pill — only when it is unambiguous.
-  const html = keepImageShapes(collapseHtmlQuotes(rawHtml, { show: t('messageReader.showQuoted'), hide: t('messageReader.hideQuoted') }));
+  // (Its queries on the frame's height answered for a frame as tall as its content: one for a phone
+  // held sideways could otherwise flip its layout back and forth for ever.)
+  const html = keepImageShapes(collapseHtmlQuotes(tallFrameMedia(rawHtml), { show: t('messageReader.showQuoted'), hide: t('messageReader.hideQuoted') }));
   const csp =
     // script-src 'none' is the guard against code in an email (with the sanitiser): the frame
     // itself has allow-scripts, which WebKit needs for the app's key listener (lib/frameKeys.ts).

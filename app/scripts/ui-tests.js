@@ -1014,6 +1014,29 @@ describe('reader', () => {
     }
   });
 
+  test('a layout for a phone held sideways (a query on the frame\'s height) settles: the message doesn\'t flip between its layouts', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&picture' });
+    try {
+      await page.locator('.folder-layer .row', { hasText: 'a layout for a phone held sideways' }).first().click();
+      const frame = page.frameLocator('.card-frame').first();
+      await frame.locator('h1').first().waitFor();
+      await page.waitForTimeout(500);
+      // Its height, ten times over a second: the same each time.
+      const heights = [];
+      for (let i = 0; i < 10; i++) {
+        heights.push(await page.locator('.card-frame').first().evaluate((f) => f.offsetHeight));
+        await page.waitForTimeout(100);
+      }
+      assert.equal(new Set(heights).size, 1, `the frame's height: ${heights}`);
+      // As upright: the frame is as tall as the message, never wider than tall for it.
+      assert.ok(await frame.locator('.upright').isVisible());
+      assert.ok(!(await frame.locator('.sideways').isVisible()));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('in a conversation, a picture at its actual size widens its card; the pane scrolls sideways', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&picture' });
     try {

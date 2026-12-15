@@ -13,6 +13,7 @@ import { declaredSize, rescueHttpImages } from '../src/lib/images.ts';
 import { autoLinks, fencedParts } from '../src/lib/textParts.ts';
 import { folderLayout } from '../src/lib/folderLayout.ts';
 import { analyzePlain } from '../src/lib/quotes.ts';
+import { tallFrameMedia, tallMedia } from '../src/lib/frameMedia.ts';
 import { EMOJI, searchEmoji } from '../src/lib/emoji.ts';
 import { chatLike, commonTail, mayBeReaction, newText, PICTURE, pictureLine, reactionEmoji, withoutSignOff, withoutTail } from '../src/lib/chat.ts';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -749,4 +750,20 @@ test('chat: a conversation reads like a chat between two to four people taking t
   assert.equal(chatLike(['jane@example.com', 'john@example.com']), false, 'too short');
   assert.equal(chatLike(['news@example.com', 'news@example.com', 'news@example.com']), false, 'one person');
   assert.equal(chatLike(['a@example.com', 'b@example.com', 'c@example.com', 'd@example.com', 'e@example.com']), false, 'too many');
+});
+
+test("an email's queries on its frame's height are answered for a frame as tall as its content", () => {
+  // A phone held sideways: never (the frame is as tall as the message); upright: always.
+  assert.equal(tallMedia('screen and (max-width: 767px) and (orientation: landscape)'), 'screen and (max-width: 767px) and (max-width: 0px)');
+  assert.equal(tallMedia('(orientation:portrait)'), '(min-width: 0px)');
+  // Taller than any max-height, as tall as any min-height, narrower than tall.
+  assert.equal(tallMedia('(max-height: 500px), (min-height:300px)'), '(max-width: 0px), (min-width: 0px)');
+  assert.equal(tallMedia('(min-aspect-ratio: 4/3) and (MAX-ASPECT-RATIO: 16/9)'), '(max-width: 0px) and (min-width: 0px)');
+  // The width, and the screen's own height, as they are.
+  assert.equal(tallMedia('screen and (max-width:600px) and (max-device-height: 800px)'), 'screen and (max-width:600px) and (max-device-height: 800px)');
+  const html = `<style>.a{color:red}@media screen and (max-width: 767px) and (orientation: landscape){.t{width:360px}}</style><style media="(orientation: landscape)">.u{}</style><p>orientation: landscape</p>`;
+  assert.equal(
+    tallFrameMedia(html),
+    `<style>.a{color:red}@media screen and (max-width: 767px) and (max-width: 0px){.t{width:360px}}</style><style media="(max-width: 0px)">.u{}</style><p>orientation: landscape</p>`,
+  );
 });

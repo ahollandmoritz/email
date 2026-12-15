@@ -525,6 +525,17 @@ const FULL_WIDTH_SAMPLE: QuoteSample = {
 <div style="width: 100%; padding: 8px 40px; border-top: 1px solid #d0d5dd; font-size: 12px">You are receiving this message because your organization uses Acme Print.</div>`,
 };
 
+const SIDEWAYS_SAMPLE: QuoteSample = {
+  // A layout for a phone held sideways (`orientation: landscape`), much taller than the other:
+  // shown in a frame as tall as its content, it would flip between the two for ever.
+  label: '(k) a layout for a phone held sideways',
+  from: { name: 'Acme Outfitters', addr: 'orders@acme.example.com' },
+  html: `<style>.sideways{display:none}
+@media screen and (max-width: 3000px) and (orientation: landscape){.sideways{display:block !important;height:1600px}.upright{display:none !important}}</style>
+<div class="upright"><h1 style="font-size: 19px;">Your order is on its way</h1><p>It should arrive on Thursday.</p></div>
+<div class="sideways"><h1 style="font-size: 19px;">Your order is on its way (sideways)</h1><p>It should arrive on Thursday.</p></div>`,
+};
+
 const QUOTE_SAMPLES: QuoteSample[] = [
   {
     label: '(a) Thunderbird top-post',
@@ -615,6 +626,7 @@ Zoe
   },
   PICTURE_SAMPLE,
   FULL_WIDTH_SAMPLE,
+  SIDEWAYS_SAMPLE,
   {
     // A reply on top, the quote, and the sender's signature block under the quote (#20).
     label: '(j) Gmail top-post, signature under the quote',
@@ -1927,7 +1939,7 @@ export function createMockBackend(): Backend {
       const free = list.filter((m, i) => i >= 6 && !threads.has(threadOf(m)) && meta.get(m.id)?.kind === 'person');
       // (In the demo, `?picture` and `?quotes` ask for them.)
       const ask = new URLSearchParams(location.search);
-      const samples = demo ? (ask.has('quotes') ? QUOTE_SAMPLES : ask.has('picture') ? [PICTURE_SAMPLE, FULL_WIDTH_SAMPLE] : []) : QUOTE_SAMPLES;
+      const samples = demo ? (ask.has('quotes') ? QUOTE_SAMPLES : ask.has('picture') ? [PICTURE_SAMPLE, FULL_WIDTH_SAMPLE, SIDEWAYS_SAMPLE] : []) : QUOTE_SAMPLES;
       samples.forEach((qs, i) => {
         const m = free[i];
         if (!m) return;
