@@ -71,7 +71,17 @@ export function messageItems(id: number): MenuItem[] {
   return [...messageLinkItems(id), { label: t('messageMenu.showSource'), run: () => openSource(id) }];
 }
 
-function items(messageId: number | null, doc: Document, target: EventTarget | null, whole?: string): MenuItem[] {
+/** The picture clicked, when it's showing (not one blocked or still loading). */
+function pictureAt(target: EventTarget | null): HTMLImageElement | null {
+  // (A frame's nodes are of its own window's Element: `instanceof` here would never match.)
+  const el = target && (target as Node).nodeType === Node.ELEMENT_NODE ? (target as Element) : null;
+  const img = el?.closest('img') ?? null;
+  return img && img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+/** What's on a body's menu for where it was clicked: Copy (what's selected; or, given, `whole`),
+ *  a link's or an address's items, a picture's. Not the message's own (`messageItems`). */
+export function pointItems(doc: Document, target: EventTarget | null, whole?: string): MenuItem[] {
   const list: MenuItem[] = [];
   const selected = doc.getSelection()?.toString() ?? '';
   // The selection; or, given (a chat's bubble), the whole text.
@@ -93,17 +103,21 @@ function items(messageId: number | null, doc: Document, target: EventTarget | nu
   } else if (href && !href.startsWith('about:') && !href.startsWith('#')) {
     list.push({ label: t('messageMenu.copyLinkAddress'), run: () => copy(href, doc) });
   }
-  // A picture that's showing (not one blocked or still loading).
-  const img = el?.closest('img') ?? null;
-  if (img && img.complete && img.naturalWidth > 0) {
+  const img = pictureAt(target);
+  if (img) {
     list.push({ label: t('messageMenu.saveImage'), separatorBefore: list.length > 0, run: () => void saveImage(img) });
     list.push({ label: t('messageMenu.copyImage'), run: () => copyImage(img) });
     const src = img.currentSrc || img.src;
     if (/^https?:/i.test(src) && !/^http:\/\/mailimg\.localhost/i.test(src)) list.push({ label: t('messageMenu.copyImageAddress'), run: () => copy(src, doc) });
   }
+  return list;
+}
+
+function items(messageId: number | null, doc: Document, target: EventTarget | null, whole?: string): MenuItem[] {
+  const list = pointItems(doc, target, whole);
   if (messageId != null) {
     const more = messageItems(messageId);
-    more[0]!.separatorBefore = !!img;
+    more[0]!.separatorBefore = !!pictureAt(target);
     list.push(...more);
   }
   return list;

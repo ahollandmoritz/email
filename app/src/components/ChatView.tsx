@@ -12,7 +12,7 @@ import { t } from '../locales';
 import { showToast } from './Toast';
 import { ArrowUpIcon, CloseIcon, PaperclipIcon, SmileIcon } from './Icons';
 import { EmojiPicker } from './EmojiPicker';
-import type { ActionTarget } from './Actions';
+import { useRowMenu, type ActionTarget } from './Actions';
 import { htmlText, ownText, PictureView } from './ChatText';
 import { Bubble, Unseen, type Shown, type Where } from './ChatBubble';
 
@@ -718,6 +718,10 @@ export function ChatView(props: {
     }
   }
 
+  /** A bubble's menu (its ⋯, or right-click): the chat's own items, then its message's actions,
+   *  as a row's menu in the list has them. One for all the bubbles, with its pickers. */
+  const bubbleMenu = useRowMenu();
+
   let chatEl!: HTMLDivElement;
   onMount(() => onCleanup(onFileDropOn(chatEl, setDropping, addFiles)));
 
@@ -770,6 +774,7 @@ export function ChatView(props: {
                         where={whereOf(m)}
                         actions={{ ...props.actions(m), onReply: () => answer(m.id, shown().get(m.id)?.text ?? '') }}
                         onAct={holdPlace}
+                        menu={bubbleMenu}
                         onReply={(text) => answer(m.id, text)}
                         cameIn={cameIn.has(m.id) && !replaced.has(m.id)}
                         reactions={reactionsOn().get(m.id) ?? []}
@@ -978,6 +983,7 @@ export function ChatView(props: {
           <ArrowUpIcon size={16} />
         </button>
       </form>
+      {bubbleMenu.pickers()}
       <PictureView />
     </div>
   );

@@ -840,8 +840,11 @@ export function useRowMenu() {
   let row!: HTMLElement;
   const a = useActions(target);
   /** `more`: the row's own items (Copy message ID, Show source), after a line. `x` is what the
-   *  menu shows; `ready`, when given, what's chosen acts on, once it's in (null: nothing). */
-  function open(e: MouseEvent, el: HTMLElement, x: ActionTarget, more: MenuItem[], ready?: Promise<ActionTarget | null>) {
+   *  menu shows; `ready`, when given, what's chosen acts on, once it's in (null: nothing).
+   *  `opts.first`: the caller's own items over the rest (a chat bubble's Reply, React, Copy);
+   *  `opts.leave`: commands not offered; `opts.noKeys`: without the keys (they act on the open
+   *  one, which, in a chat, isn't the bubble). */
+  function open(e: MouseEvent, el: HTMLElement, x: ActionTarget, more: MenuItem[], ready?: Promise<ActionTarget | null>, opts: { first?: MenuItem[]; leave?: BarCommand[]; noKeys?: boolean } = {}) {
     setTarget(x);
     row = el;
     // Settled at once, so a failure is said only if something is chosen.
@@ -862,8 +865,8 @@ export function useRowMenu() {
     const noReply = x.replyId == null;
     // Each with its key at the right, as the bar's tooltips have them (the keys act on the open one).
     const KEY: Partial<Record<BarCommand, string>> = { replyAll: 'reply-all', forwardAttachment: 'forward-attachment' };
-    const it = (label: string, c: BarCommand, more: Partial<MenuItem> = {}): MenuItem => ({ label, key: menuKey(KEY[c] ?? c), run: run(c), ...more });
-    const items: MenuItem[] = [
+    const it = (label: string, c: BarCommand, more: Partial<MenuItem> = {}): MenuItem & { c: BarCommand } => ({ label, key: opts.noKeys ? undefined : menuKey(KEY[c] ?? c), run: run(c), ...more, c });
+    const bar: (MenuItem & { c: BarCommand })[] = [
       ...(several
         ? []
         : [
@@ -882,6 +885,18 @@ export function useRowMenu() {
       it(t('actions.snoozeMenu'), 'snooze', { disabled: !a.canSnooze() }),
       it(t('actions.tagMenu'), 'tag-menu', { disabled: !a.keywordsReachable() }),
     ];
+    // Those left out: a line that was over one goes over the next.
+    const items: MenuItem[] = [];
+    let line = false;
+    for (const { c, ...m } of bar) {
+      line ||= !!m.separatorBefore;
+      if (opts.leave?.includes(c)) continue;
+      items.push({ ...m, separatorBefore: line && items.length > 0 });
+      line = false;
+    }
+    const first = opts.first ?? [];
+    if (first.length && items.length) items[0] = { ...items[0]!, separatorBefore: true };
+    items.unshift(...first);
     if (more.length) items.push({ ...more[0]!, separatorBefore: true }, ...more.slice(1));
     openContextMenu(e, items);
   }

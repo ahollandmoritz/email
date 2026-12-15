@@ -9392,7 +9392,7 @@ describe('a conversation as a chat', () => {
       await first.locator('.chat-bubble').click({ button: 'right' });
       const items = await page.locator('.ctx-menu .vm-item').allInnerTexts();
       assert.equal(items[0], 'Reply', 'first on the menu');
-      await page.locator('.ctx-menu .vm-item', { hasText: 'Reply' }).click();
+      await page.locator('.ctx-menu .vm-item', { hasText: /^Reply$/ }).click();
       // Over the box, the bubble answered; the box has the focus, and names whom it answers.
       const answer = page.locator('.chat-answering .chat-answer-text');
       await answer.waitFor();
@@ -9444,7 +9444,7 @@ describe('a conversation as a chat', () => {
       await first.locator('.chat-p').first().waitFor();
       const reply = async (bubble) => {
         await bubble.click({ button: 'right' });
-        await page.locator('.ctx-menu .vm-item', { hasText: 'Reply' }).click();
+        await page.locator('.ctx-menu .vm-item', { hasText: /^Reply$/ }).click();
         await page.locator('.chat-answering .chat-answer-text').waitFor();
       };
       const sent = () =>
@@ -9541,7 +9541,7 @@ describe('a conversation as a chat', () => {
       });
       // Right-clicked on the words selected (elsewhere would select something else).
       await page.mouse.click(at.x, at.y, { button: 'right' });
-      await page.locator('.ctx-menu .vm-item', { hasText: 'Reply' }).click();
+      await page.locator('.ctx-menu .vm-item', { hasText: /^Reply$/ }).click();
       const answer = page.locator('.chat-answering .chat-answer-text');
       assert.equal(await answer.innerText(), 'the tomato seeds');
       // Esc: first the part answered goes, the box keeps the focus.
@@ -9568,7 +9568,7 @@ describe('a conversation as a chat', () => {
       });
       // Right-clicked on the words selected (elsewhere would select something else).
       await page.mouse.click(at.x, at.y, { button: 'right' });
-      await page.locator('.ctx-menu .vm-item', { hasText: 'Reply' }).click();
+      await page.locator('.ctx-menu .vm-item', { hasText: /^Reply$/ }).click();
       await page.keyboard.type('Sure');
       await box.press('Enter');
       const undo = page.locator('.chat-row').last().locator('.chat-meta').getByRole('button', { name: 'Undo' });
@@ -9752,7 +9752,7 @@ describe('a conversation as a chat', () => {
     }
   });
 
-  test("a message on its own: its card's actions on hover, its body's menu on right-click", async () => {
+  test('a bubble: React, Reply and ⋯ on hover (the user\'s own too), and ⋯ or right-click opens one menu', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {
       await openChat(page, 'Saturday');
@@ -9760,32 +9760,58 @@ describe('a conversation as a chat', () => {
       assert.equal(await rows.count(), 7);
       const row = rows.nth(2);
       const acts = row.locator('.chat-acts .card-acts');
-      // Not on the user's own (Archive there may do nothing).
-      assert.equal(await page.locator('.chat-row.mine .chat-acts').count(), 0);
-      assert.ok((await page.locator('.chat-row:not(.mine) .chat-acts').count()) > 0);
+      // On every bubble, the user's own too.
+      assert.equal(await page.locator('.chat-row .chat-acts').count(), 7);
       // Out of sight until the message is hovered; taking no room.
       assert.equal(await acts.evaluate((e) => getComputedStyle(e).opacity), '0');
       const width = (await row.locator('.chat-bubble').boundingBox()).width;
       await row.locator('.chat-bubble').hover();
       await page.waitForFunction((el) => getComputedStyle(el).opacity === '1', await acts.elementHandle());
       assert.equal((await row.locator('.chat-bubble').boundingBox()).width, width);
-      // Right-click: the menu a card's body has.
+      assert.deepEqual(await acts.locator('button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label'))), ['React', 'Reply', 'More actions']);
+      // ⋯: the chat's own first, then what's done to one message, then Show source; short (what's
+      // done to the whole conversation is the header's), and no keys (in a chat they'd act on the
+      // conversation, not the bubble).
+      const menu = async () => {
+        await page.locator('.ctx-menu .vm-item').first().waitFor();
+        const items = await page.locator('.ctx-menu .vm-item').allInnerTexts();
+        await page.keyboard.press('Escape');
+        await page.locator('.ctx-menu').waitFor({ state: 'detached' });
+        return items.map((t) => t.trim());
+      };
+      await acts.getByRole('button', { name: 'More actions' }).click();
+      const byButton = await menu();
+      assert.deepEqual(byButton, ['Reply', 'React', 'Copy', 'Forward', 'Archive', 'Delete', 'Mark as unread', 'Star', 'Show source…']);
+      assert.equal(await page.locator('.ctx-menu kbd').count(), 0);
+      // Right-click: the same menu.
       await row.locator('.chat-bubble').click({ button: 'right' });
-      await page.locator('.ctx-menu .vm-item', { hasText: 'Show source' }).waitFor();
+      assert.deepEqual(await menu(), byButton);
       // Copy, with nothing selected: the bubble's whole text.
       await page.evaluate(() => {
         window.__copied = null;
         navigator.clipboard.writeText = async (t) => void (window.__copied = t);
       });
+      await row.locator('.chat-bubble').click({ button: 'right' });
       await page.locator('.ctx-menu .vm-item', { hasText: /^Copy$/ }).click();
       assert.equal(await page.evaluate(() => window.__copied), await row.locator('.chat-bubble').innerText());
-      await row.locator('.chat-bubble').click({ button: 'right' });
-      await page.locator('.ctx-menu .vm-item', { hasText: 'Show source' }).waitFor();
+      // The user's own: no Archive (in Gmail, archiving one only in Sent does nothing).
+      await page.locator('.chat-row.mine .chat-bubble').first().click({ button: 'right' });
+      const own = await menu();
+      assert.ok(own.includes('Delete') && !own.includes('Archive'), String(own));
+      // Near the window's bottom, it opens upward from where it was clicked, not pushed far up.
+      const last = await page.locator('.chat-bubble').last().boundingBox();
+      const y = last.y + last.height / 2;
+      await page.mouse.click(last.x + 20, y, { button: 'right' });
+      // (Once its opening animation is over.)
+      await page.locator('.ctx-menu').evaluate((m) => Promise.all(m.getAnimations({ subtree: true }).map((a) => a.finished)));
+      const box = await page.locator('.ctx-menu').boundingBox();
+      assert.ok(Math.abs(box.y + box.height - y) < 2, `the menu ends at the pointer: ${box.y + box.height} vs ${y}`);
       await page.keyboard.press('Escape');
       await page.locator('.ctx-menu').waitFor({ state: 'detached' });
-      // Delete: that message goes (to Trash, which the chat leaves out); the others stay.
+      // Delete from the menu: that message goes (to Trash, which the chat leaves out); the others stay.
       await row.locator('.chat-bubble').hover();
-      await acts.getByRole('button', { name: 'Delete', exact: true }).click();
+      await acts.getByRole('button', { name: 'More actions' }).click();
+      await page.locator('.ctx-menu .vm-item', { hasText: /^Delete$/ }).click();
       await page.waitForFunction(() => document.querySelectorAll('.chat-row').length === 6);
       assert.ok(!(await page.locator('.chat-bubble', { hasText: 'How about 9, before it gets crowded?' }).count()));
       assert.deepEqual(errors, []);
@@ -9805,7 +9831,8 @@ describe('a conversation as a chat', () => {
       const row = rows.nth(2);
       const top = (await row.locator('.chat-bubble').boundingBox()).y;
       await row.locator('.chat-bubble').hover();
-      await row.locator('.chat-acts .card-acts').getByRole('button', { name: 'Archive', exact: true }).click();
+      await row.locator('.chat-acts').getByRole('button', { name: 'More actions' }).click();
+      await page.locator('.ctx-menu .vm-item', { hasText: /^Archive$/ }).click();
       await row.locator('.chat-where').waitFor();
       assert.equal(await rows.count(), 7, 'still in the chat');
       assert.equal((await row.locator('.chat-where').innerText()).trim(), await row.locator('.chat-where').evaluate((e) => e.title.replace(/^In /, '')));

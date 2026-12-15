@@ -4,14 +4,19 @@ import { createMessageBody } from '../lib/body';
 import { longDate, timeOfDay } from '../lib/format';
 import { readChangeCount } from '../state';
 import { t } from '../locales';
-import { ChevronIcon, RoleIcon } from './Icons';
-import { CardActions, type ActionTarget } from './Actions';
-import { bodyMenu } from './BodyMenu';
+import { ChevronIcon, MoreIcon, ReplyIcon, RoleIcon, SmileIcon } from './Icons';
+import type { ActionTarget, useRowMenu } from './Actions';
+import type { BarCommand } from '../lib/actions';
+import { messageItems, pointItems } from './BodyMenu';
+import { openContextMenu, type MenuItem } from './ContextMenu';
 import { Avatar, AttachmentChips } from './Reader';
 import { SendState } from './MessageList';
 import { BubbleText, textOf } from './ChatText';
 
 // A chat's messages (#131): each as a bubble, and those that aren't one read all the same.
+
+/** Not on a bubble's menu (see `openMenu`). */
+const LEFT_OUT: BarCommand[] = ['reply', 'replyAll', 'forwardAttachment', 'move', 'spam', 'snooze', 'tag-menu'];
 
 /** The folder a message is in, named as the cards' rows name it. */
 export type Where = { name: string; role: FolderRole | null };
@@ -53,8 +58,10 @@ export function Bubble(props: {
   pending?: Attachment[];
   where: Where | null;
   actions: ActionTarget;
-  /** One of its actions was chosen: its bubble is kept in place. */
+  /** Its menu is opened (an action may follow): its bubble is kept in place. */
   onAct: (bubble: HTMLElement) => void;
+  /** The chat's menu for a bubble (its ⋯, or right-click). */
+  menu: ReturnType<typeof useRowMenu>;
   /** Reply on its menu: what to answer (the part selected in it, else all it shows). */
   onReply: (text: string) => void;
   /** It came in while the chat is open: it slides in. */
@@ -106,6 +113,47 @@ export function Bubble(props: {
     return out;
   });
 
+  let bubbleEl!: HTMLDivElement;
+  /** Its text as shown (not its folder's mark); and what Reply answers: the part selected in it,
+   *  else what its writer wrote (not what they quoted: one level, ownText), or the quote if
+   *  that's all. */
+  const texts = () => {
+    const of = (skip: string[]) =>
+      [...bubbleEl.children]
+        .filter((c) => !skip.some((k) => c.classList.contains(k)))
+        .map((c) => (c as HTMLElement).innerText)
+        .join('\n')
+        .trim();
+    const shown = of(['chat-where']);
+    const sel = document.getSelection();
+    const part = sel && !sel.isCollapsed && bubbleEl.contains(sel.anchorNode) && bubbleEl.contains(sel.focusNode) ? sel.toString().trim() : '';
+    return { shown, reply: part || of(['chat-where', 'chat-quote']) || shown };
+  };
+  /** Its menu, by its ⋯ or where it was right-clicked: Reply, React, Copy (and a link's or a
+   *  picture's items there), then what's done to one message, as a row's menu has them: Forward,
+   *  Archive, Delete, read/unread and Star, then Show source. Short, so it opens where it was
+   *  clicked, near the window's bottom too. Not what's done to the whole conversation (Move,
+   *  Spam, Snooze, Tag: the header's), Reply all (the chat's Reply goes to everyone in it) or
+   *  Forward as attachment; nor Archive on the user's own, where in Gmail archiving one only in
+   *  Sent does nothing. Their keys aren't shown: in a chat they act on the conversation. */
+  function openMenu(e: MouseEvent) {
+    const { shown, reply } = texts();
+    const point = pointItems(document, e.target, shown);
+    // Still being sent: there's no message yet to act on.
+    if (props.pending) return void (point.length && openContextMenu(e, point));
+    const first: MenuItem[] = [];
+    if (reply) first.push({ label: t('chat.reply'), run: () => props.onReply(reply) });
+    const react = props.onReact;
+    if (react) first.push({ label: t('chat.react'), run: () => react(bubbleEl) });
+    if (first.length && point.length) point[0] = { ...point[0]!, separatorBefore: true };
+    props.onAct(bubbleEl);
+    props.menu.open(e, bubbleEl, props.actions, messageItems(id), undefined, {
+      first: [...first, ...point],
+      leave: [...LEFT_OUT, ...(props.mine ? (['archive'] as const) : [])],
+      noKeys: true,
+    });
+  }
+
   return (
     <div
       class="chat-row"
@@ -129,29 +177,13 @@ export function Bubble(props: {
           </Show>
           <div
             class="chat-bubble"
+            ref={bubbleEl}
             classList={{ loading: !props.shown, whole: whole() }}
             title={longDate(props.m.date)}
             onContextMenu={(e) => {
-              // The menu a card's body has: copy, a link's, a picture's, Show source. Copy is
-              // there without a selection too, for the bubble's whole text (not its folder's mark).
+              // (A right-click is the ⋯ menu, where it was clicked.)
               e.preventDefault();
-              const textOf = (skip: string[]) =>
-                [...e.currentTarget.children]
-                  .filter((c) => !skip.some((k) => c.classList.contains(k)))
-                  .map((c) => (c as HTMLElement).innerText)
-                  .join('\n')
-                  .trim();
-              const shownText = textOf(['chat-where']);
-              // Reply: to the part selected, when it's in this bubble; else to what its writer
-              // wrote (not what they quoted: one level, ownText), or the quote if that's all.
-              const sel = document.getSelection();
-              const bubble = e.currentTarget;
-              const part = sel && !sel.isCollapsed && bubble.contains(sel.anchorNode) && bubble.contains(sel.focusNode) ? sel.toString().trim() : '';
-              const text = part || textOf(['chat-where', 'chat-quote']) || shownText;
-              const first = text ? [{ label: t('chat.reply'), run: () => props.onReply(text) }] : [];
-              const react = props.onReact;
-              if (react) first.push({ label: t('chat.react'), run: () => react(bubble) });
-              bodyMenu(e, id, shownText, first);
+              openMenu(e);
             }}
           >
             <Show when={props.shown} fallback={<div class="chat-skel" aria-hidden="true" />}>
@@ -186,17 +218,47 @@ export function Bubble(props: {
           >
             <ChevronIcon size={14} />
           </button>
-          {/* Theirs: the message's own actions, as on its card, on hover, beside it, over nothing.
-              Not the user's own: archiving one of those may do nothing (Gmail: only in Sent). */}
-          <Show when={!props.mine}>
-            <span
-              class="chat-acts"
-              onPointerDown={(e) => {
-                const b = e.currentTarget.closest<HTMLElement>('.chat-line')?.querySelector<HTMLElement>('.chat-bubble');
-                if (b) props.onAct(b);
-              }}
-            >
-              <CardActions target={props.actions} />
+          {/* On hover, beside it, over nothing: React, Reply and ⋯, the menu right-click opens too.
+              Not while it's being sent. */}
+          <Show when={!props.pending && !props.m.sending}>
+            <span class="chat-acts">
+              <span class="card-acts">
+                <Show when={props.onReact}>
+                  {(react) => (
+                    <button type="button" class="act-btn" aria-label={t('chat.react')} title={t('chat.react')} onClick={() => react()(bubbleEl)}>
+                      <SmileIcon size={14} />
+                    </button>
+                  )}
+                </Show>
+                {/* (Pressed, it leaves what's selected in the bubble selected: that's what it answers.) */}
+                <button
+                  type="button"
+                  class="act-btn"
+                  aria-label={t('chat.reply')}
+                  title={t('chat.reply')}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    const r = texts().reply;
+                    if (r) props.onReply(r);
+                  }}
+                >
+                  <ReplyIcon size={14} />
+                </button>
+                <button
+                  type="button"
+                  class="act-btn"
+                  aria-label={t('actions.more')}
+                  title={t('actions.more')}
+                  aria-haspopup="menu"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    openMenu(new MouseEvent('contextmenu', { clientX: r.left, clientY: r.bottom + 2 }));
+                  }}
+                >
+                  <MoreIcon size={14} />
+                </button>
+              </span>
             </span>
           </Show>
           {/* Its reactions: over its bottom outer corner, past its side, taking no room (one
