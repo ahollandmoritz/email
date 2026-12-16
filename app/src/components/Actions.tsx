@@ -566,7 +566,14 @@ function useActions(target: () => ActionTarget | null) {
       />
     );
   };
-  return { command, inTrash, inSpam, canKeywords, keywordsReachable, missingGraph, canSnooze, snoozeOff, pickerEl, tagMenuEl, snoozeMenuEl, toggleTag };
+  /** Move to…, Tag… and Snooze… closed, as when a list row's menu opens again over the row
+   *  they're by (a press on that row doesn't close them: it's their anchor). */
+  const closePickers = () => {
+    setPicker(null);
+    setTagMenu(null);
+    setSnoozeMenu(null);
+  };
+  return { command, inTrash, inSpam, canKeywords, keywordsReachable, missingGraph, canSnooze, snoozeOff, pickerEl, tagMenuEl, snoozeMenuEl, toggleTag, closePickers };
 }
 
 function Btn(props: {
@@ -845,6 +852,7 @@ export function useRowMenu() {
    *  `opts.leave`: commands not offered; `opts.noKeys`: without the keys (they act on the open
    *  one, which, in a chat, isn't the bubble). */
   function open(e: MouseEvent, el: HTMLElement, x: ActionTarget, more: MenuItem[], ready?: Promise<ActionTarget | null>, opts: { first?: MenuItem[]; leave?: BarCommand[]; noKeys?: boolean } = {}) {
+    a.closePickers();
     setTarget(x);
     row = el;
     // Settled at once, so a failure is said only if something is chosen.

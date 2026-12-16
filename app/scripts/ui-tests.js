@@ -7793,6 +7793,26 @@ describe("a row's menu", () => {
     }
   });
 
+  test("a row's Tag… still open, the row right-clicked again: the menu takes its place", async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const row = rows(page).nth(1);
+      await row.click({ button: 'right' });
+      await item(page, 'Tag…').click();
+      await page.locator('.tag-menu').waitFor();
+      await row.click({ button: 'right' });
+      await page.locator('.ctx-menu').waitFor();
+      await page.locator('.tag-menu').waitFor({ state: 'detached' });
+      // And opened again from it, it's there.
+      await item(page, 'Tag…').click();
+      await page.locator('.tag-menu').waitFor();
+      assert.equal(await page.locator('.ctx-menu').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('Forward as attachment: from a row\'s menu, ⇧⌘/Ctrl+L on the open message, and ⇧-click on Forward', async () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {
