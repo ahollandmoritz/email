@@ -886,7 +886,7 @@ export function MessageList(props: {
   // Select All takes every row (most not loaded: their ids come from the core). Search results
   // too: always messages, each acted on in its own folder (see MultiPane).
 
-  /** Where ⇧ ranges start: the row clicked last without ⇧. */
+  /** Where ⇧ ranges start: the row clicked last without ⇧ (-1 after a move by key: the open row). */
   let anchorIdx = -1;
   const modKey = (e: MouseEvent | KeyboardEvent) => (platform === 'macos' ? e.metaKey : e.ctrlKey);
   /** Ids of rows lo..hi (inclusive): from the loaded pages, else from the core. */
@@ -1115,6 +1115,8 @@ export function MessageList(props: {
     }
     // Keys come from the keymap (lib/shortcuts.ts), remappable in Settings.
     const command = commandFor(e);
+    // A move without ⇧ is where ⇧ ranges start from next, as a click is.
+    if (command && ['next', 'prev', 'first', 'last', 'page-down', 'page-up', 'next-unread', 'prev-unread'].includes(command)) anchorIdx = -1;
     // Moving on leaves the rows picked together (the open one moves as before).
     if (multiPicked() && command && ['next', 'prev', 'first', 'last', 'page-down', 'page-up', 'open'].includes(command)) {
       anchorIdx = -1;

@@ -7667,6 +7667,24 @@ describe('several messages', () => {
     }
   });
 
+  test('after a click and an arrow, ⇧-arrows start from the row moved to, not the one clicked', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const id = (i) => page.locator('.folder-layer .row').nth(i).getAttribute('data-id');
+      const [two, one] = [await id(2), await id(1)];
+      await page.locator('.folder-layer .row').nth(3).click();
+      await page.keyboard.press('ArrowUp');
+      await page.locator(`.folder-layer .row.selected[data-id="${two}"]`).waitFor();
+      await page.keyboard.press('Shift+ArrowUp');
+      await hasText(page.locator('.multi-pane .reader-subject'), '2 messages selected', 'the row moved to and the next: not the one clicked too');
+      const picked = await page.locator('.folder-layer .row[aria-selected="true"]').evaluateAll((els) => els.map((e) => e.dataset.id).sort());
+      assert.deepEqual(picked, [one, two].sort());
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('⌘/Ctrl+A picks the whole folder, conversations too; ⇧-arrows extend', async () => {
     const { page, errors, close } = await open({ threaded: true });
     try {
