@@ -607,19 +607,28 @@ impl Connection {
     }
 
     /// Fetch headers for a sequence-number range (newest-first chunking uses sequence numbers
-    /// because they are dense, so each chunk is exactly N messages regardless of UID gaps).
+    /// because they are dense, so each chunk is exactly N messages regardless of UID gaps). Each
+    /// answer is read as it comes, as in `fetch_flags`.
     pub async fn fetch_headers_seq(&mut self, range: &str) -> Result<Vec<HeaderRecord>> {
         let q = self.header_query();
-        let fetches: Vec<Fetch> = self.session.fetch(range, &q).await?.try_collect().await?;
-        let mut recs: Vec<HeaderRecord> = fetches.iter().filter_map(parse_header_fetch).collect();
+        let mut recs = Vec::new();
+        let mut fetches = self.session.fetch(range, &q).await?;
+        while let Some(f) = fetches.try_next().await? {
+            recs.extend(parse_header_fetch(&f));
+        }
+        drop(fetches);
         self.add_email_ids(&mut recs).await?;
         Ok(recs)
     }
 
     pub async fn fetch_headers_uid(&mut self, uid_range: &str) -> Result<Vec<HeaderRecord>> {
         let q = self.header_query();
-        let fetches: Vec<Fetch> = self.session.uid_fetch(uid_range, &q).await?.try_collect().await?;
-        let mut recs: Vec<HeaderRecord> = fetches.iter().filter_map(parse_header_fetch).collect();
+        let mut recs = Vec::new();
+        let mut fetches = self.session.uid_fetch(uid_range, &q).await?;
+        while let Some(f) = fetches.try_next().await? {
+            recs.extend(parse_header_fetch(&f));
+        }
+        drop(fetches);
         self.add_email_ids(&mut recs).await?;
         Ok(recs)
     }
@@ -688,13 +697,17 @@ impl Connection {
             Some(m) => format!("(UID FLAGS{gm}) (CHANGEDSINCE {m})"),
             None => format!("(UID FLAGS{gm})"),
         };
-        let fetches: Vec<Fetch> = self.session.uid_fetch(uid_range, &q).await?.try_collect().await?;
-        Ok(fetches
-            .iter()
-            .filter_map(|f| {
-                Some(crate::store::FlagChange { uid: f.uid?, remote_id: None, flags: flag_bits(f), keywords: keywords(f), labels: gmail_labels(f) })
-            })
-            .collect())
+        // Each answer read as it comes, not all of them kept first: without CONDSTORE this is
+        // every message in the folder, and each answer holds a buffer of a few KB (330 MB at
+        // the peak for 51,000 messages, kept by glibc afterwards).
+        let mut fetches = self.session.uid_fetch(uid_range, &q).await?;
+        let mut changes = Vec::new();
+        while let Some(f) = fetches.try_next().await? {
+            if let Some(uid) = f.uid {
+                changes.push(crate::store::FlagChange { uid, remote_id: None, flags: flag_bits(&f), keywords: keywords(&f), labels: gmail_labels(&f) });
+            }
+        }
+        Ok(changes)
     }
 
     pub async fn uid_search_all(&mut self) -> Result<Vec<u32>> {

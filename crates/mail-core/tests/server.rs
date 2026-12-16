@@ -20,6 +20,44 @@ use mail_core::{Core, NewAccount, Secrets};
 
 const PASSWORD: &str = "secret";
 
+/// The memory allocated on each thread, as now and at its peak, to check what reading a large
+/// answer keeps (`memory_peak`). Counted per thread so the tests running alongside don't count.
+struct Counting;
+thread_local! {
+    static LIVE: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+    static PEAK: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+fn counted(by: isize) {
+    let _ = LIVE.try_with(|l| {
+        l.set(l.get() + by);
+        let _ = PEAK.try_with(|p| p.set(p.get().max(l.get())));
+    });
+}
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+        counted(l.size() as isize);
+        unsafe { std::alloc::System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
+        counted(-(l.size() as isize));
+        unsafe { std::alloc::System.dealloc(p, l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: std::alloc::Layout, new: usize) -> *mut u8 {
+        counted(new as isize - l.size() as isize);
+        unsafe { std::alloc::System.realloc(p, l, new) }
+    }
+}
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
+/// The most memory `f` had allocated at once on this thread, in MB, and what it gave.
+async fn memory_peak<T>(f: impl std::future::Future<Output = T>) -> (f64, T) {
+    let start = LIVE.with(|l| l.get());
+    PEAK.with(|p| p.set(start));
+    let out = f.await;
+    ((PEAK.with(|p| p.get()) - start) as f64 / 1048576.0, out)
+}
+
 struct Servers {
     imap: (String, u16),
     smtp: (String, u16),
@@ -1145,4 +1183,34 @@ async fn a_body_the_server_describes_without_a_type_comes_down_whole_and_the_oth
     until("the messages", 30, || a.messages(FolderRole::Inbox).len() == 5).await;
     let ids: Vec<i64> = a.messages(FolderRole::Inbox).iter().map(|m| m.id).collect();
     until("every body, the odd one's too", 60, || ids.iter().all(|&id| a.core.get_message(id).unwrap().is_some())).await;
+}
+
+// On one thread, so all the reading is counted (`memory_peak`).
+#[tokio::test(flavor = "current_thread")]
+async fn reading_a_large_folder_keeps_only_what_it_needs() {
+    let Some(s) = servers() else { return };
+    let user = new_user("large");
+    let mut c = other_client(&s, &user).await;
+    for n in 1..=100 {
+        let flags = if n % 2 == 0 { Some("(\\Seen \\Flagged)") } else { None };
+        append(&mut c, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, &format!("Large {n}"), n), flags).await;
+    }
+    // Doubled to 12,800 messages.
+    for _ in 0..7 {
+        c.session.select("INBOX").await.expect("SELECT");
+        c.session.uid_copy("1:*", "INBOX").await.expect("COPY");
+    }
+    let exists = c.select("INBOX").await.unwrap().exists;
+    assert_eq!(exists, 12_800);
+    // Every message's flags, as on a server without CONDSTORE on every pass: each answer read
+    // as it comes. Kept until the end, they took 80 MB at once, which glibc kept afterwards.
+    let (mb, flags) = memory_peak(c.fetch_flags("1:*", None)).await;
+    let flags = flags.unwrap();
+    assert_eq!(flags.len(), 12_800);
+    assert_eq!(flags.iter().filter(|f| f.flags != 0).count(), 6_400);
+    assert!(mb < 8.0, "{mb:.1} MB at once for the flags");
+    // A chunk of headers, the same way.
+    let (mb, headers) = memory_peak(c.fetch_headers_seq("1:5000")).await;
+    assert_eq!(headers.unwrap().len(), 5_000);
+    assert!(mb < 8.0, "{mb:.1} MB at once for the headers");
 }
