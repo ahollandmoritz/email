@@ -321,6 +321,41 @@ fn timed<T>(what: &str, f: impl FnOnce() -> T) -> T {
 
 /// Every 15 minutes, how much memory the app holds and for how long it has run: shows whether a
 /// long session grows (`ps` works on Linux and macOS alike).
+/// The web view's page process can end on its own (WebKit stops it when one of its checks fails,
+/// or the system kills it for memory), and the window then stays blank for good, the app still
+/// syncing behind it: its page is loaded again. At most three times a minute for a window, so a
+/// page that ends as it loads doesn't go round for ever.
+fn reload_after_page_ended(label: &str) -> bool {
+    static ENDED: std::sync::Mutex<Vec<(String, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+    let now = std::time::Instant::now();
+    let mut ended = ENDED.lock().unwrap_or_else(|e| e.into_inner());
+    ended.retain(|(_, at)| now.duration_since(*at) < Duration::from_secs(60));
+    if ended.iter().filter(|(l, _)| l == label).count() >= 3 {
+        tracing::error!(window = label, "the page's process keeps ending; not loading it again");
+        return false;
+    }
+    ended.push((label.to_string(), now));
+    true
+}
+
+/// Linux: WebKitGTK says when the page's process has ended (see `reload_after_page_ended`).
+/// (macOS: Tauri's `on_web_content_process_terminate`, in `run`.)
+#[cfg(all(unix, not(target_os = "macos")))]
+fn reload_when_page_ends(window: &tauri::WebviewWindow) {
+    let label = window.label().to_string();
+    let _ = window.with_webview(move |wv| {
+        use webkit2gtk::WebViewExt;
+        wv.inner().connect_web_process_terminated(move |view, reason| {
+            tracing::warn!(window = %label, ?reason, "the page's process ended; loading the page again");
+            if reload_after_page_ended(&label) {
+                view.reload();
+            }
+        });
+    });
+}
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+fn reload_when_page_ends(_window: &tauri::WebviewWindow) {}
+
 async fn health_log() {
     let started = std::time::Instant::now();
     let mut tick = tokio::time::interval(Duration::from_secs(15 * 60));
@@ -1439,6 +1474,7 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
         .build()?;
 
     window_state::track(&window, saved, requested, window_state::MAIN);
+    reload_when_page_ends(&window);
     forget_cookies(window.clone());
 
     // macOS: closing the main window (⌘W, its close button) hides it, as Mac apps do: mail
@@ -1879,6 +1915,7 @@ async fn open_compose(app: tauri::AppHandle, draft_id: i64) -> Res<()> {
         .build()
         .map_err(|e| e.to_string())?;
     window_state::track(&window, saved, requested, window_state::COMPOSE);
+    reload_when_page_ends(&window);
     Ok(())
 }
 
@@ -1936,6 +1973,7 @@ async fn open_settings(app: tauri::AppHandle, at: Option<String>, account_id: Op
         .map_err(|e| e.to_string())?;
     tracing::info!(ms = asked.elapsed().as_millis() as u64, "settings window: made");
     window_state::track(&window, saved, requested, window_state::SETTINGS);
+    reload_when_page_ends(&window);
     {
         let w = window.clone();
         window.on_window_event(move |event| {
@@ -2069,6 +2107,14 @@ fn mail_image_protocol<R: tauri::Runtime>(ctx: tauri::UriSchemeContext<'_, R>, r
 pub fn run() {
 
     let builder = tauri::Builder::default();
+    // A window's page whose process ended: loaded again (see `reload_after_page_ended`).
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(|webview| {
+        tracing::warn!(window = webview.label(), "the page's process ended; loading the page again");
+        if reload_after_page_ended(webview.label()) {
+            let _ = webview.reload();
+        }
+    });
     #[cfg(target_os = "macos")]
     let builder = builder.menu(macos_menu).on_menu_event(|app, event| {
         let id = event.id().as_ref().to_string();
