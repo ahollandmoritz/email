@@ -16,7 +16,16 @@ pub struct ChunkedNewestFirst {
     /// When each folder last had a full UID comparison (this session), by the wall clock (the
     /// monotonic one stops while the computer sleeps).
     verified: std::sync::Mutex<std::collections::HashMap<i64, std::time::SystemTime>>,
+    /// When each folder last had every message's flags checked (this session; on a server
+    /// without CONDSTORE), by the wall clock.
+    flags_checked: std::sync::Mutex<std::collections::HashMap<i64, std::time::SystemTime>>,
 }
+
+/// How often a folder no one said changed has every message's flags checked, on a server that
+/// can't say which changed (no CONDSTORE: Office 365). Every pass (a minute) took the flags of
+/// every message in every folder: 117,000 a minute on one account. What's read elsewhere shows
+/// sooner: the unread counts, compared every 5 minutes, sync a folder whose count differs.
+pub const FLAGS_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 /// How often a folder gets a full UID comparison. Changes on the server always show in the
 /// counts (new mail gets UIDs above ours and is fetched first; a removal leaves us one over),
@@ -27,7 +36,7 @@ const FULL_VERIFY_INTERVAL: std::time::Duration = std::time::Duration::from_secs
 
 impl ChunkedNewestFirst {
     pub fn new(chunk: u32) -> Self {
-        ChunkedNewestFirst { chunk, verified: Default::default() }
+        ChunkedNewestFirst { chunk, verified: Default::default(), flags_checked: Default::default() }
     }
 
     fn full_verify_due(&self, folder_id: i64) -> bool {
@@ -36,6 +45,18 @@ impl ChunkedNewestFirst {
             .unwrap()
             .get(&folder_id)
             .is_none_or(|at| at.elapsed().unwrap_or_default() >= FULL_VERIFY_INTERVAL)
+    }
+
+    /// Whether every message's flags are checked now, without CONDSTORE: see
+    /// `FolderCtx::flags_now` and `FLAGS_CHECK_INTERVAL`.
+    fn all_flags_due(&self, ctx: &FolderCtx<'_>) -> bool {
+        ctx.flags_now
+            || self
+                .flags_checked
+                .lock()
+                .unwrap()
+                .get(&ctx.folder.id)
+                .is_none_or(|at| at.elapsed().unwrap_or_default() >= FLAGS_CHECK_INTERVAL)
     }
 }
 
@@ -118,8 +139,12 @@ impl ChunkedNewestFirst {
                 } else {
                     vec![]
                 }
+            } else if self.all_flags_due(ctx) {
+                let all = conn.fetch_flags(&format!("1:{}", state.top_uid), None).await?;
+                self.flags_checked.lock().unwrap().insert(folder.id, std::time::SystemTime::now());
+                all
             } else {
-                conn.fetch_flags(&format!("1:{}", state.top_uid), None).await?
+                vec![]
             };
             if !changes.is_empty() {
                 let changed = store.update_flags_since(Some(ctx.epoch), folder.id, &changes, ctx.label_folders)?;

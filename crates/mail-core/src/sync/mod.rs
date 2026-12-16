@@ -57,6 +57,10 @@ pub struct FolderCtx<'a> {
     /// True on the first step for this folder in the current pass: check for new mail,
     /// flag changes and deletions, not just backfill.
     pub first_in_pass: bool,
+    /// Every message's flags checked on this step even where the server can't say which
+    /// changed (no CONDSTORE): the Inbox, the folder on screen, one the server, the counts or
+    /// the user said changed. Other folders get it every `FLAGS_CHECK_INTERVAL` (`chunked`).
+    pub flags_now: bool,
     /// `Store::local_epoch` when the step started (before checking for pending actions): the
     /// step's writes fail with `SyncSuperseded` if the user changed something meanwhile.
     pub epoch: u64,
@@ -795,6 +799,8 @@ async fn header_task(shared: Arc<Shared>) -> Result<()> {
 
         let mut done: HashSet<i64> = HashSet::new();
         let mut started: HashSet<i64> = HashSet::new();
+        // Said to have changed: their flags are checked whole this pass (`FolderCtx::flags_now`).
+        let mut changed: HashSet<i64> = HashSet::new();
         let refresh = tokio::time::Instant::now() + shared.options.refresh_interval;
         // Full count sweep (one STATUS per folder; ~15 s for 150 folders) at most every
         // FULL_SWEEP_INTERVAL. In between, pushes keep the Inbox and focused folder current and
@@ -841,6 +847,7 @@ async fn header_task(shared: Arc<Shared>) -> Result<()> {
                 (Some(*id) != current_focus, role_of(id) != Some(FolderRole::Inbox), role_of(id) == Some(FolderRole::All), *id)
             });
             for id in dirty.iter().rev() {
+                changed.insert(*id);
                 done.remove(id);
                 started.remove(id);
                 plan.retain(|p| p != id);
@@ -903,6 +910,7 @@ async fn header_task(shared: Arc<Shared>) -> Result<()> {
                 folder,
                 label_folders: &label_folders,
                 first_in_pass: started.insert(next),
+                flags_now: changed.remove(&next) || Some(next) == current_focus || folder.role == Some(FolderRole::Inbox),
                 epoch,
                 report: &report,
             };
@@ -1300,6 +1308,7 @@ async fn sync_pushed_folder(shared: &Shared, conn: &mut dyn MailSession, folder_
         folder,
         label_folders: &label_folders,
         first_in_pass: true,
+        flags_now: true,
         epoch,
         report: &report,
     };

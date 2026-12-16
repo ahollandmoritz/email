@@ -1214,3 +1214,43 @@ async fn reading_a_large_folder_keeps_only_what_it_needs() {
     assert_eq!(headers.unwrap().len(), 5_000);
     assert!(mb < 8.0, "{mb:.1} MB at once for the headers");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_condstore_a_folder_off_screen_has_its_flags_checked_less_often() {
+    let Some(mut s) = servers() else { return };
+    let user = new_user("no-condstore");
+    let mut other = other_client(&s, &user).await;
+    other.session.create("Projects").await.expect("CREATE");
+    append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "In the Inbox", 1), None).await;
+    append(&mut other, "Projects", &raw_message("Jane Doe <jane@example.test>", &user, "In Projects", 2), None).await;
+    // A server that can't say which flags changed (as Office 365).
+    let relay = DroppingRelay::start(s.imap.clone()).await;
+    relay.rewrite(" CONDSTORE", "");
+    s.imap = (s.imap.0.clone(), relay.port);
+    let a = app(&s, &user).await;
+    folders_listed(&a).await;
+    let projects = || a.core.folders(a.account.id).unwrap().into_iter().find(|f| f.raw_name == "Projects");
+    until("Projects", 20, || projects().is_some()).await;
+    let projects = projects().unwrap();
+    let starred = |id: i64| a.core.list_messages(id, 0, 10).unwrap().messages.first().is_some_and(|m| m.flagged);
+    let inbox = a.folder(FolderRole::Inbox).id;
+    until("both messages", 30, || {
+        [inbox, projects.id].iter().all(|&id| !a.core.list_messages(id, 0, 10).unwrap().messages.is_empty())
+    })
+    .await;
+    // A check now, and every message's flags are checked once in each.
+    a.core.check_now().await;
+    // Starred elsewhere, in both.
+    for folder in ["INBOX", "Projects"] {
+        other.session.select(folder).await.unwrap();
+        other.session.uid_store("1:*", "+FLAGS (\\Flagged)").await.unwrap().try_collect::<Vec<_>>().await.unwrap();
+    }
+    a.core.check_now().await;
+    until("the star in the Inbox", 20, || starred(inbox)).await;
+    // Not in Projects yet: a folder no one said changed has them checked every 15 minutes.
+    a.core.check_now().await;
+    assert!(!starred(projects.id), "Projects' flags checked again within the 15 minutes");
+    // On screen, it has them checked at once.
+    a.core.open_folder(projects.id).unwrap();
+    until("the star in the folder on screen", 20, || starred(projects.id)).await;
+}
