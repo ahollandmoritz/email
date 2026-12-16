@@ -613,6 +613,7 @@ impl Core {
         imap::spawn_wake_detector();
         self.refresh_contacts();
         self.spawn_body_indexer();
+        spawn_memory_returner();
         for account in self.store.accounts()? {
             if let Err(e) = self.start_account(account.clone()) {
                 tracing::warn!(account = account.email, "not starting sync: {e:#}");
@@ -3623,6 +3624,64 @@ pub mod folder_rules {
             assert!(gmail_reserved("All Mail").is_some() && gmail_reserved("INBOX").is_some());
             assert!(gmail_reserved("My Chats").is_none() && gmail_reserved("Chats 2026").is_none());
         }
+    }
+}
+
+/// Gives the memory the app has freed back to the system. On Linux, glibc keeps most of what
+/// the sync's threads free, each in an arena of its own: the app grew to 8–11 GB in a few hours,
+/// with less than 0.5 GB of it in use. Once a buffer of a few MB has been freed, glibc gives
+/// smaller ones no mapping of their own any more, so they stay in those arenas when freed.
+pub fn give_back_free_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+/// [`give_back_free_memory`] once a minute, for the app's life: what's freed between two takes
+/// is a few hundred MB at most, and taking it back is quick.
+fn spawn_memory_returner() {
+    if !cfg!(all(target_os = "linux", target_env = "gnu")) {
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("free-memory".into()).spawn(|| {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            give_back_free_memory();
+        }
+    });
+    if let Err(e) = spawned {
+        tracing::warn!("freed memory not given back: {e}");
+    }
+}
+
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+mod memory_tests {
+    /// The memory resident now, in MB.
+    fn resident_mb() -> u64 {
+        let statm = std::fs::read_to_string("/proc/self/statm").unwrap();
+        let pages: u64 = statm.split_whitespace().nth(1).unwrap().parse().unwrap();
+        pages * unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64 / (1 << 20)
+    }
+
+    #[test]
+    fn memory_freed_on_another_thread_goes_back_to_the_system() {
+        // Like a sync thread: once a buffer of a few MB is freed, glibc stops giving pieces
+        // under that size their own mapping, which it would give back when they're freed.
+        // Then many pieces of a few hundred KB in that thread's own arena, all freed but the last.
+        std::thread::spawn(|| {
+            drop(std::hint::black_box(vec![1u8; 4 << 20]));
+            let pieces: Vec<Vec<u8>> = (0..1200).map(|i| vec![i as u8 | 1; 256 << 10]).collect();
+            let last = pieces.last().unwrap().clone();
+            drop(pieces);
+            let before = resident_mb();
+            super::give_back_free_memory();
+            let after = resident_mb();
+            assert!(before >= after + 150, "{before} MB before, {after} MB after");
+            assert_eq!(last.len(), 256 << 10);
+        })
+        .join()
+        .unwrap();
     }
 }
 

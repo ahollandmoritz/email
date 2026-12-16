@@ -287,6 +287,7 @@ To diagnose a single message that won't download, `mailsync probe you@example.co
 - **Resumable:** the header cursor and every body are committed as they arrive, so quitting mid-sync loses at most one chunk.
 - **Connections:** 3 per account when synced (sync, interactive, Inbox IDLE), 4 while a non-Inbox folder is on screen; the 3 download workers connect only while bodies are pending. Folder counts are swept on the sync connection; a push also recounts its own folder.
 - **Connection limits:** a sign-in refused as temporary (Gmail's "Too many simultaneous connections", `[LIMIT]`, `[UNAVAILABLE]`, `[INUSE]`, `[OVERQUOTA]`) shows as "Connection limit · retrying" and is retried with jittered backoff; only genuine credential failures pause the account and ask for a password. One app instance runs per machine (a second launch focuses the first).
+- **Memory given back:** on Linux, glibc keeps most of what the sync's threads free (each thread has an arena of its own, and once a buffer of a few MB is freed, smaller ones get no mapping of their own to give back), so the app grew to 8–11 GB with less than 0.5 GB in use. A `free-memory` thread calls `malloc_trim` once a minute (`give_back_free_memory`); the `health` line in the log shows the result every 15 minutes.
 - **Strategies are pluggable:** implement `mail_core::sync::HeaderSync` and register it in `strategy_by_name` to compare approaches with `mailsync bench`.
 
 ## HTML email
