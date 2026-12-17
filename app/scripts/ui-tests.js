@@ -10156,6 +10156,43 @@ describe('a conversation as a chat', () => {
     }
   });
 
+  test('the chat keeps following the newest as the box shrinks with something coming in under it', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      const atEnd = () =>
+        page.waitForFunction(() => {
+          const sc = document.querySelector('.chat-scroll');
+          return sc.scrollHeight - sc.scrollTop - sc.clientHeight < 2;
+        }, null, { timeout: 3000 });
+      await atEnd();
+      // Three lines: the box grows, the chat over it gets shorter and stays at its end.
+      await page.locator('.chat-box textarea').click();
+      await page.keyboard.type('One');
+      await page.keyboard.press('Shift+Enter');
+      await page.keyboard.type('Two');
+      await page.keyboard.press('Shift+Enter');
+      await page.keyboard.type('Three');
+      await atEnd();
+      // Emptied (as when it's sent), the box shrinks and the chat gets taller, which moves its
+      // scroll up; in the same moment something comes in under the newest (as the reply's bubble
+      // does). That move isn't the user leaving the end: the chat still follows.
+      await page.evaluate(async () => {
+        const box = document.querySelector('.chat-box textarea');
+        box.value = '';
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+        const more = document.createElement('div');
+        more.style.height = '200px';
+        document.querySelector('.chat-rows').append(more);
+      });
+      await atEnd();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('what is sent is a bubble at once, greyed while it is being sent; its copy takes its place, nothing moving', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&chat' });
     try {
