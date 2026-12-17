@@ -18,6 +18,8 @@ mod default_mail;
 mod log_files;
 #[cfg(target_os = "macos")]
 mod login_item;
+#[cfg(target_os = "linux")]
+mod login_portal;
 mod mcp;
 mod notify;
 mod updater;
@@ -1523,24 +1525,38 @@ fn start_at_login(app: tauri::AppHandle) -> Res<bool> {
     }
     #[cfg(not(target_os = "macos"))]
     {
+        // A Flatpak: through the Background portal (login_portal.rs).
+        #[cfg(target_os = "linux")]
+        if updater::in_flatpak() {
+            return Ok(login_portal::is_enabled(&app.path().app_data_dir().map_err(|e| e.to_string())?));
+        }
         use tauri_plugin_autostart::ManagerExt;
         app.autolaunch().is_enabled().map_err(|e| e.to_string())
     }
 }
 
+#[cfg(target_os = "macos")]
 #[tauri::command]
 fn set_start_at_login(app: tauri::AppHandle, on: bool) -> Res<()> {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = app;
-        login_item::set(on)
+    let _ = app;
+    login_item::set(on)
+}
+
+/// Async here: a Flatpak waits for the system's answer, which may be the user's, and the window
+/// doesn't stop meanwhile.
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+async fn set_start_at_login(app: tauri::AppHandle, on: bool) -> Res<()> {
+    #[cfg(target_os = "linux")]
+    if updater::in_flatpak() {
+        let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        return tauri::async_runtime::spawn_blocking(move || login_portal::set(&dir, on, STARTED_AT_LOGIN))
+            .await
+            .map_err(|e| e.to_string())?;
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        use tauri_plugin_autostart::ManagerExt;
-        let l = app.autolaunch();
-        if on { l.enable() } else { l.disable() }.map_err(|e| format!("Couldn't change starting at login: {e}"))
-    }
+    use tauri_plugin_autostart::ManagerExt;
+    let l = app.autolaunch();
+    if on { l.enable() } else { l.disable() }.map_err(|e| format!("Couldn't change starting at login: {e}"))
 }
 
 /// An export is running: the window asks whether to stop it and close (or, `quit`, quit).
