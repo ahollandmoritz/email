@@ -7,7 +7,8 @@
 # - Notifications (notify-rust) and their clicks: org.freedesktop.Notifications, also D-Bus.
 # - One copy at a time (tauri-plugin-single-instance) owns dev.mailclient.desktop.SingleInstance,
 #   which the app's own ID lets it, with no permission asked.
-# - Files: chosen through the desktop's file chooser (the portal), plus Downloads.
+# - Files: chosen through the desktop's file chooser (the portal), plus Downloads; one saved there
+#   is shown in the file manager over D-Bus (org.freedesktop.FileManager1).
 # - mailto: the desktop entry's MimeType; set as the default in the system's settings (the app's
 #   Settings button runs xdg-mime, which can't change it from inside).
 # - Updates come from a new .flatpak: the app's own updater is off in here (updater.rs).
@@ -25,6 +26,8 @@ finish-args:
   - --device=dri
   - --talk-name=org.freedesktop.secrets
   - --talk-name=org.freedesktop.Notifications
+  # Showing a saved attachment in the file manager (the opener's reveal_item_in_dir).
+  - --talk-name=org.freedesktop.FileManager1
   - --filesystem=xdg-download
 modules:
   - name: email
