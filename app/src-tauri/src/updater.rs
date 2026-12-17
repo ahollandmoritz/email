@@ -5,7 +5,7 @@
 //!
 //! Only builds made by CI with the signing key have the updater's configuration (see
 //! .github/workflows/build.yml): a build made on this computer has none, and never replaces
-//! itself (`enabled`).
+//! itself (`enabled`), and neither does a Flatpak.
 //!
 //! The frontend decides when to look (at start and every few hours, unless turned off in
 //! Settings) and calls `check_for_update`; the download is kept in memory until `install_update`.
@@ -21,6 +21,11 @@ use tokio::sync::Mutex;
 
 /// This build has the updater's configuration (made by CI with the signing key).
 pub fn enabled(config: &tauri::Config) -> bool {
+    // A Flatpak (flatpak/) is updated by installing the next one, and couldn't install a .deb
+    // from inside its sandbox anyway.
+    if std::path::Path::new("/.flatpak-info").exists() {
+        return false;
+    }
     config.plugins.0.get("updater").is_some_and(|c| !c.is_null())
 }
 
