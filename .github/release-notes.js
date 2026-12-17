@@ -50,16 +50,20 @@ if (main) process.stdin.on('data', (d) => (input += d)).on('end', () => {
   const names = (JSON.parse(input).assets ?? []).map((a) => a.name);
   const base = `https://github.com/${repo}/releases/download/latest/`;
   const link = (label, name) => `[${label}](${base}${encodeURIComponent(name)})`;
-  /** The links for the files ending in each suffix, in that order. */
-  const links = (kinds) =>
-    kinds.flatMap(([suffix, label]) => names.filter((n) => n.endsWith(suffix)).map((n) => link(label, n))).join(' · ');
+  /** The links for the files ending in each suffix, in that order, of those `keep` takes. */
+  const links = (kinds, keep = () => true) =>
+    kinds.flatMap(([suffix, label]) => names.filter((n) => n.endsWith(suffix) && keep(n)).map((n) => link(label, n))).join(' · ');
+  /** ARM's Linux files are named arm64 (.deb) or aarch64 (.rpm, AppImage). */
+  const isArm = (n) => /[._-](arm64|aarch64)[._-]/.test(n);
+  const linux = [['.AppImage', 'AppImage'], ['.deb', 'Debian/Ubuntu (.deb)'], ['.rpm', 'Fedora/openSUSE (.rpm)']];
 
   const rows = [
     ['**macOS** (Apple silicon and Intel)', links([['.dmg', 'Disk image (.dmg)']]),
       macSigned === 'true' ? 'Signed and notarized' : 'Signed ad-hoc: the first time, open it, then System Settings › Privacy & Security › Open Anyway'],
     ['**Windows** (64-bit)', links([['-setup.exe', 'Installer (.exe)'], ['.msi', 'MSI']]),
       'Unsigned: if SmartScreen warns, More info › Run anyway'],
-    ['**Linux** (x86-64)', links([['.AppImage', 'AppImage'], ['.deb', 'Debian/Ubuntu (.deb)'], ['.rpm', 'Fedora/openSUSE (.rpm)']]), ''],
+    ['**Linux** (x86-64)', links(linux, (n) => !isArm(n)), ''],
+    ['**Linux** (ARM64)', links(linux, isArm), ''],
   ].filter(([, l]) => l);
 
   const sha = commit.slice(0, 7);

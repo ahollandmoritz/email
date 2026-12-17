@@ -21,11 +21,13 @@ const KINDS = [
   ['.app.tar.gz', ['darwin-aarch64', 'darwin-x86_64', 'darwin-aarch64-app', 'darwin-x86_64-app']],
   ['-setup.exe', ['windows-x86_64', 'windows-x86_64-nsis']],
   ['.msi', ['windows-x86_64-msi']],
-  // Only by kind on Linux: a .deb or .rpm install must never be handed the AppImage.
+  // Only by kind on Linux: a .deb or .rpm install must never be handed the AppImage. And by
+  // architecture: ARM's files (named arm64 or aarch64) answer linux-aarch64-….
   ['.AppImage', ['linux-x86_64-appimage']],
   ['.deb', ['linux-x86_64-deb']],
   ['.rpm', ['linux-x86_64-rpm']],
 ];
+const isArm = (file) => /[._-](arm64|aarch64)[._-]/.test(file);
 
 const platforms = {};
 for (const sigFile of fs.readdirSync(dir).filter((f) => f.endsWith('.sig')).sort()) {
@@ -33,7 +35,8 @@ for (const sigFile of fs.readdirSync(dir).filter((f) => f.endsWith('.sig')).sort
   const kind = KINDS.find(([end]) => file.endsWith(end));
   if (!kind) continue;
   const signature = fs.readFileSync(path.join(dir, sigFile), 'utf8').trim();
-  for (const key of kind[1]) platforms[key] = { signature, url: `${base}/${encodeURIComponent(file)}` };
+  const keys = isArm(file) ? kind[1].map((k) => k.replace('linux-x86_64-', 'linux-aarch64-')) : kind[1];
+  for (const key of keys) platforms[key] = { signature, url: `${base}/${encodeURIComponent(file)}` };
 }
 
 const out = { version, notes: commit ? `Built from ${commit}.` : '', pub_date: new Date().toISOString(), platforms };

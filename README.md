@@ -17,6 +17,8 @@ page:
 - **Fedora and other RPM-based Linux:** the `.rpm`, installed with `sudo dnf install ./Email-*.rpm`.
 - **Debian, Ubuntu:** the `.deb`, installed with `sudo apt install ./Email_*.deb`.
 - **Any other Linux:** the `.AppImage`. Make it executable and run it.
+- **Linux on ARM** (aarch64): the same three, named `arm64` or `aarch64`; the others are for x86-64
+  (`amd64`, `x86_64`).
 - **Windows:** the `-setup.exe` (or the `.msi`). It isn't signed, so Windows SmartScreen asks
   once: More info › Run anyway. To open email links with it, choose Email for "mailto" in
   Settings › Apps › Default apps.
