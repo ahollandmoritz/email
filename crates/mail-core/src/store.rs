@@ -1249,6 +1249,19 @@ const SCOPE_FILTER: &str = "(
     OR (?4 AND EXISTS (SELECT 1 FROM entries e JOIN folders f ON f.id = e.folder_id
             WHERE e.message_id = m.id AND f.role IN ('trash', 'junk'))))";
 
+thread_local! {
+    /// Time this thread spent waiting for the read connection, and how often it took it,
+    /// since [`take_read_wait`].
+    static READ_WAIT: std::cell::Cell<(std::time::Duration, u32)> = const { std::cell::Cell::new((std::time::Duration::ZERO, 0)) };
+}
+
+/// How long this thread waited for the read connection, and how many times it took it, since
+/// the last call: a slow read logs it, to tell another read holding the connection from a slow
+/// query.
+pub fn take_read_wait() -> (std::time::Duration, u32) {
+    READ_WAIT.with(|w| w.replace((std::time::Duration::ZERO, 0)))
+}
+
 /// Writers (sync) and readers (UI) use separate connections so that WAL lets the UI read
 /// while a large header batch is being written.
 /// A conversation member as `list_threads` reads it: id, subject, from name, from address,
@@ -1566,7 +1579,13 @@ impl Store {
     }
 
     fn rdb(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.read.lock().unwrap_or_else(|e| e.into_inner())
+        let started = std::time::Instant::now();
+        let db = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        READ_WAIT.with(|w| {
+            let (wait, n) = w.get();
+            w.set((wait + started.elapsed(), n + 1));
+        });
+        db
     }
 
     // ---- accounts -------------------------------------------------------------------------
@@ -6118,6 +6137,42 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A slow read tells waiting for the read connection, held by another read, from the
+    /// query itself: the wait and the number of reads are counted per thread.
+    #[test]
+    fn a_read_counts_the_time_it_waited_for_the_connection() {
+        let dir = std::env::temp_dir().join(format!("mail-core-read-wait-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = std::sync::Arc::new(Store::open(&dir).unwrap());
+        take_read_wait();
+        let _ = store.delta_link(1);
+        let (wait, reads) = take_read_wait();
+        assert_eq!(reads, 1);
+        assert!(wait < std::time::Duration::from_millis(100), "{wait:?}");
+        // Another thread holds the connection for 300 ms.
+        let (held, release) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+        let other = {
+            let store = store.clone();
+            std::thread::spawn(move || {
+                let _db = store.rdb();
+                held.0.send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                let _ = release.1.recv();
+            })
+        };
+        held.1.recv().unwrap();
+        release.0.send(()).unwrap();
+        let _ = store.delta_link(1);
+        let _ = store.delta_link(1);
+        let (wait, reads) = take_read_wait();
+        assert_eq!(reads, 2);
+        assert!(wait >= std::time::Duration::from_millis(250), "{wait:?}");
+        assert_eq!(take_read_wait(), (std::time::Duration::ZERO, 0));
+        other.join().unwrap();
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// A domain's picture is for mail its domain vouches for (#103): the account's server checked
     /// the message and its topmost Authentication-Results passes for the From domain, or it's

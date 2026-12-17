@@ -71,7 +71,7 @@ async fn list_messages(
     filter: Option<ListFilter>,
 ) -> Res<MessagePage> {
     let filter = filter.unwrap_or_default();
-    timed("list_messages", || core.list_messages_by(folder_id, sort.unwrap_or_default(), &filter, offset, limit)).map_err(err)
+    timed(format_args!("list_messages folder={folder_id} offset={offset} limit={limit}"), || core.list_messages_by(folder_id, sort.unwrap_or_default(), &filter, offset, limit)).map_err(err)
 }
 
 /// The groups the folder's list is shown in (see `Store::list_groups`).
@@ -85,7 +85,7 @@ async fn list_groups(
     bounds: Vec<i64>,
 ) -> Res<Vec<ListGroup>> {
     let filter = filter.unwrap_or_default();
-    timed("list_groups", || core.list_groups(folder_id, threaded, sort.unwrap_or_default(), &filter, &bounds)).map_err(err)
+    timed(format_args!("list_groups folder={folder_id} threaded={threaded} bounds={}", bounds.len()), || core.list_groups(folder_id, threaded, sort.unwrap_or_default(), &filter, &bounds)).map_err(err)
 }
 
 /// `allow_remote` is enforced by the reader's iframe CSP; the core always returns the same
@@ -261,7 +261,7 @@ async fn list_threads(
     filter: Option<ListFilter>,
 ) -> Res<ThreadPage> {
     let filter = filter.unwrap_or_default();
-    timed("list_threads", || core.list_threads(folder_id, thread_scope(scope, include_trash), &filter, offset, limit)).map_err(err)
+    timed(format_args!("list_threads folder={folder_id} offset={offset} limit={limit}"), || core.list_threads(folder_id, thread_scope(scope, include_trash), &filter, offset, limit)).map_err(err)
 }
 
 #[tauri::command]
@@ -272,14 +272,14 @@ async fn get_thread(
     scope: Option<ConversationScope>,
     include_trash: Option<bool>,
 ) -> Res<ThreadView> {
-    timed("get_thread", || core.thread_messages(thread_id, folder_id, thread_scope(scope, include_trash))).map_err(err)
+    timed(format_args!("get_thread thread={thread_id} folder={folder_id}"), || core.thread_messages(thread_id, folder_id, thread_scope(scope, include_trash))).map_err(err)
 }
 
 /// The conversations shown as chats (#131), of one account or all; `extra`: those marked on
 /// this computer (their server keeps no keywords).
 #[tauri::command]
 async fn list_chats(core: State<'_, Arc<Core>>, account_id: Option<i64>, extra: Vec<i64>, offset: u32, limit: u32) -> Res<ThreadPage> {
-    timed("list_chats", || core.list_chats(account_id, &extra, offset, limit)).map_err(err)
+    timed(format_args!("list_chats account={account_id:?} extra={} offset={offset} limit={limit}", extra.len()), || core.list_chats(account_id, &extra, offset, limit)).map_err(err)
 }
 
 /// Show a conversation as a chat on every device, or not (`Core::set_chat`).
@@ -308,13 +308,17 @@ async fn account_storage(core: State<'_, Arc<Core>>) -> Res<Vec<AccountStorage>>
 }
 
 /// Run a read the window waits on, logging it when slow (to see whether reads slow down over a
-/// long session).
-fn timed<T>(what: &str, f: impl FnOnce() -> T) -> T {
+/// long session). `wait_ms` is the part spent waiting for the read connection while another
+/// read held it, `reads` how many times it was taken; `what` names the command and, for the
+/// common ones, its arguments (formatted only when logged).
+fn timed<T>(what: impl std::fmt::Display, f: impl FnOnce() -> T) -> T {
+    mail_core::store::take_read_wait();
     let started = std::time::Instant::now();
     let out = f();
     let ms = started.elapsed().as_millis() as u64;
+    let (wait, reads) = mail_core::store::take_read_wait();
     if ms > 200 {
-        tracing::info!(ms, "slow read: {what}");
+        tracing::info!(ms, wait_ms = wait.as_millis() as u64, reads, "slow read: {what}");
     }
     out
 }
