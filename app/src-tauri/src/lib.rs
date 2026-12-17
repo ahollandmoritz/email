@@ -1322,6 +1322,8 @@ async fn forward_events(app: tauri::AppHandle, core: Arc<Core>) {
     let mut folders_dirty: BTreeSet<i64> = BTreeSet::new();
     let mut accounts_dirty: BTreeSet<i64> = BTreeSet::new();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
+    let mut tally = ChangeTally::default();
+    let mut minute = tokio::time::interval(Duration::from_secs(60));
     loop {
         tokio::select! {
             ev = rx.recv() => match ev {
@@ -1360,14 +1362,100 @@ async fn forward_events(app: tauri::AppHandle, core: Arc<Core>) {
             },
             _ = tick.tick() => {
                 if !folders_dirty.is_empty() {
-                    let folder_ids = std::mem::take(&mut folders_dirty).into_iter().collect();
+                    let folder_ids: Vec<i64> = std::mem::take(&mut folders_dirty).into_iter().collect();
+                    tally.messages_changed(&folder_ids);
                     let _ = app.emit("messages-changed", FolderIdsPayload { folder_ids });
                 }
                 for account_id in std::mem::take(&mut accounts_dirty) {
+                    tally.folders_changed();
                     let _ = app.emit("folders-changed", AccountPayload { account_id });
                 }
             }
+            _ = minute.tick() => {
+                if let Some(line) = tally.take_line() {
+                    tracing::info!("{line}");
+                }
+            }
         }
+    }
+}
+
+/// How often the window was told to read its lists again in the last minute, and for which
+/// folders: each notice makes it reload what it shows, so a log line when that happens often
+/// (more than [`ChangeTally::LOG_FROM`] times) shows what keeps it busy.
+#[derive(Default)]
+struct ChangeTally {
+    messages: u32,
+    /// Folder id → notices naming it.
+    folders: std::collections::BTreeMap<i64, u32>,
+    folder_lists: u32,
+}
+
+impl ChangeTally {
+    const LOG_FROM: u32 = 20;
+    /// Folders named in the line, the most often first.
+    const FOLDERS_SHOWN: usize = 8;
+
+    fn messages_changed(&mut self, folder_ids: &[i64]) {
+        self.messages += 1;
+        for id in folder_ids {
+            *self.folders.entry(*id).or_default() += 1;
+        }
+    }
+
+    fn folders_changed(&mut self) {
+        self.folder_lists += 1;
+    }
+
+    /// The line to log for the minute just past, if it had enough notices; starts a new minute.
+    fn take_line(&mut self) -> Option<String> {
+        let t = std::mem::take(self);
+        if t.messages + t.folder_lists <= Self::LOG_FROM {
+            return None;
+        }
+        let mut folders: Vec<(i64, u32)> = t.folders.into_iter().collect();
+        folders.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        let mut shown: Vec<String> = folders.iter().take(Self::FOLDERS_SHOWN).map(|(id, n)| format!("{id}: {n}")).collect();
+        if folders.len() > Self::FOLDERS_SHOWN {
+            shown.push(format!("{} more", folders.len() - Self::FOLDERS_SHOWN));
+        }
+        Some(format!(
+            "window told to reload in the last minute: messages-changed {} times (folder id: times, {}), folders-changed {} times",
+            t.messages,
+            shown.join(", "),
+            t.folder_lists
+        ))
+    }
+}
+
+#[cfg(test)]
+mod change_tally_tests {
+    use super::ChangeTally;
+
+    #[test]
+    fn a_busy_minute_is_logged_with_its_folders_the_most_often_first() {
+        let mut t = ChangeTally::default();
+        for _ in 0..ChangeTally::LOG_FROM {
+            t.messages_changed(&[7]);
+        }
+        assert_eq!(t.take_line(), None, "a quiet minute isn't logged");
+        assert_eq!(t.take_line(), None);
+        for i in 0..30 {
+            t.messages_changed(&[3, 12]);
+            if i % 2 == 0 {
+                t.messages_changed(&[5]);
+            }
+        }
+        for id in 20..30 {
+            t.messages_changed(&[id]);
+        }
+        t.folders_changed();
+        let line = t.take_line().unwrap();
+        assert_eq!(
+            line,
+            "window told to reload in the last minute: messages-changed 55 times (folder id: times, 3: 30, 12: 30, 5: 15, 20: 1, 21: 1, 22: 1, 23: 1, 24: 1, 5 more), folders-changed 1 times"
+        );
+        assert_eq!(t.take_line(), None, "each minute starts over");
     }
 }
 
