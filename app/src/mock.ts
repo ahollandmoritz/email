@@ -3860,6 +3860,8 @@ export function createMockBackend(): Backend {
       if (acc) acc.displayName = name.trim() || acc.email;
     },
     async default_mail_status() {
+      // `?flatpak`: set in the system's settings, not from here.
+      if (mockUpdate.flatpak) return { supported: false, isDefault: false };
       return { supported: true, isDefault: mailDefault };
     },
     async make_default_mail() {

@@ -7245,6 +7245,20 @@ describe('updates', () => {
     }
   });
 
+  test('a Flatpak sends you to the system’s settings to make it the mail app', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&flatpak' });
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'General' }).click();
+      const field = page.locator('.st-field', { hasText: 'Default mail app' });
+      await field.getByText('Set it in your system’s settings.').waitFor();
+      assert.equal(await field.getByRole('button', { name: /default/i }).count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('Settings in a window of its own knows this copy updates itself', async () => {
     const { errors, context, close } = await open({ threaded: false, query: '&updates' });
     try {

@@ -30,7 +30,7 @@ pub fn enabled(config: &tauri::Config) -> bool {
 }
 
 /// Running as a Flatpak (Flatpak puts this file in every sandbox).
-fn in_flatpak() -> bool {
+pub fn in_flatpak() -> bool {
     std::path::Path::new("/.flatpak-info").exists()
 }
 
