@@ -18,7 +18,7 @@ page:
 - **Debian, Ubuntu:** the `.deb`, installed with `sudo apt install ./Email_*.deb`.
 - **Any other Linux:** the `.AppImage`. Make it executable and run it.
 - **Flatpak** (any Linux with Flatpak): the `.flatpak`, installed with
-  `flatpak install --user Email_*.flatpak` (it fetches the GNOME runtime from Flathub the first
+  `flatpak install --user --reinstall Email_*.flatpak` (it fetches the GNOME runtime from Flathub the first
   time). It doesn't update itself: install the next one the same way. Its mail is in
   `~/.var/app/dev.mailclient.desktop/`, not with the other packages' (copy it over to move).
 - **Linux on ARM** (aarch64): the same four, named `arm64` or `aarch64`; the others are for x86-64

@@ -259,7 +259,7 @@ export const zhCN = {
       version: '版本',
       updates: '更新',
       builtHere: '此副本不会自动更新：它是在这台电脑上构建的，或构建于开启更新之前。从 GitHub 发布页安装的副本现在会自动更新。',
-      flatpak: '此副本是 Flatpak，因此不会自动更新：请用同样的方式从最新发布页安装下一个版本（flatpak install --user Email_*.flatpak）。',
+      flatpak: '此副本是 Flatpak，因此不会自动更新：请用同样的方式从最新发布页安装下一个版本（flatpak install --user --reinstall Email_*.flatpak）。',
       checkNow: '立即检查',
       restart: '重新启动以更新',
       update: {

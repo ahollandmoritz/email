@@ -817,5 +817,5 @@ test('each Linux row links its architecture’s Flatpak, with how to install it'
   assert.match(row('x86-64'), /\[Flatpak\]\([^)]*Email_0\.1\.9_x86_64\.flatpak\)/);
   assert.match(row('ARM64'), /\[Flatpak\]\([^)]*Email_0\.1\.9_aarch64\.flatpak\)/);
   assert.doesNotMatch(row('x86-64'), /aarch64\.flatpak/);
-  for (const system of ['x86-64', 'ARM64']) assert.match(row(system), /flatpak install --user/);
+  for (const system of ['x86-64', 'ARM64']) assert.match(row(system), /flatpak install --user --reinstall/);
 });

@@ -58,7 +58,7 @@ if (main) process.stdin.on('data', (d) => (input += d)).on('end', () => {
   const linux = [['.AppImage', 'AppImage'], ['.deb', 'Debian/Ubuntu (.deb)'], ['.rpm', 'Fedora/openSUSE (.rpm)'], ['.flatpak', 'Flatpak']];
   const flatpakNote = (arm) =>
     names.some((n) => n.endsWith('.flatpak') && isArm(n) === arm)
-      ? 'Flatpak: `flatpak install --user Email_*.flatpak`; it doesn’t update itself (install the next one the same way)'
+      ? 'Flatpak: `flatpak install --user --reinstall Email_*.flatpak`; it doesn’t update itself (install the next one the same way)'
       : '';
 
   const rows = [

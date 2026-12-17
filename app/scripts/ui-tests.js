@@ -7236,7 +7236,7 @@ describe('updates', () => {
       await page.locator('.st-nav-item', { hasText: 'Troubleshooting' }).click();
       const updates = page.locator('.st-field', { hasText: 'Updates' });
       await updates.getByText(/is a Flatpak/).waitFor();
-      assert.match(await updates.textContent(), /flatpak install --user/);
+      assert.match(await updates.textContent(), /flatpak install --user --reinstall/);
       assert.doesNotMatch(await updates.textContent(), /built on this computer/);
       assert.equal(await page.locator('.sf-update').count(), 0);
       assert.deepEqual(errors, []);
