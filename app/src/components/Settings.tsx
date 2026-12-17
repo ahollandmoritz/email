@@ -1545,7 +1545,11 @@ function TroubleshootingSection() {
       <Field label={t('settings.troubleshooting.updates')}>
         <Show
           when={updateStatus()?.supported}
-          fallback={<span class="st-muted" classList={{ 'st-unknown': !updateStatus() }}>{t('settings.troubleshooting.builtHere')}</span>}
+          fallback={
+            <span class="st-muted" classList={{ 'st-unknown': !updateStatus() }}>
+              {updateStatus()?.flatpak ? t('settings.troubleshooting.flatpak') : t('settings.troubleshooting.builtHere')}
+            </span>
+          }
         >
           <label class="st-check">
             <input type="checkbox" checked={autoUpdates()} onChange={(e) => setAutoUpdates(e.currentTarget.checked)} />

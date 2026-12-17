@@ -154,6 +154,8 @@ export interface UpdateStatus {
   checked: number | null;
   /** why the last check or download failed */
   error: string | null;
+  /** a Flatpak: updated by installing the next one, not by itself */
+  flatpak: boolean;
 }
 
 export interface Addr {

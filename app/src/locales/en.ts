@@ -267,6 +267,7 @@ export const en = {
       version: 'Version',
       updates: 'Updates',
       builtHere: 'This copy doesn’t update itself: it was built on this computer, or before updates were turned on. Copies installed from the GitHub releases now do.',
+      flatpak: 'This copy is a Flatpak, so it doesn’t update itself: install the next one from the latest release the same way (flatpak install --user Email_*.flatpak).',
       checkNow: 'Check now',
       restart: 'Restart to update',
       update: {

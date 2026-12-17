@@ -1919,6 +1919,8 @@ export function createMockBackend(): Backend {
     ready: null,
     checked: null,
     error: null,
+    // `?flatpak`: a Flatpak, which doesn't update itself.
+    flatpak: typeof location !== 'undefined' && new URLSearchParams(location.search).has('flatpak'),
   };
   // `?demo`: for screenshots (scripts/screenshots.js): no test samples, sync already done,
   // nothing arriving or changing on its own.
