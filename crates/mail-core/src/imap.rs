@@ -366,7 +366,7 @@ pub async fn connect(cfg: &ServerConfig) -> Result<Connection> {
 }
 
 async fn connect_inner(cfg: &ServerConfig) -> Result<Connection> {
-    let tcp = TcpStream::connect((cfg.host.as_str(), cfg.port))
+    let tcp = crate::net::connect(&cfg.host, cfg.port)
         .await
         .with_context(|| format!("connecting to {}:{}", cfg.host, cfg.port))?;
     tcp.set_nodelay(true)?;
