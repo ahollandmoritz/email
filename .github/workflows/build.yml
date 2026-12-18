@@ -266,8 +266,10 @@ jobs:
   # back the release job.
   flatpak:
     needs: bundle
-    # The Linux .deb is enough: not held back by another system's build failing.
-    if: ${{ !cancelled() && needs.bundle.result != 'skipped' }}
+    # The Linux .deb is enough: not held back by another system's build failing. Not for pull
+    # requests (two more machines, and the GNOME runtime downloaded each time): for main, and
+    # for a run started by hand, which builds a branch's Flatpak without publishing it.
+    if: ${{ !cancelled() && needs.bundle.result != 'skipped' && github.event_name != 'pull_request' }}
     strategy:
       fail-fast: false
       matrix:
