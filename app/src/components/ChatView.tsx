@@ -666,11 +666,19 @@ export function ChatView(props: {
   let box!: HTMLTextAreaElement;
   /** The box as tall as its text (up to about seven lines, then it scrolls). */
   const grow = () => {
+    const top = scrollEl?.scrollTop;
     box.style.height = 'auto';
     const borders = box.offsetHeight - box.clientHeight;
     const want = box.scrollHeight + borders;
     box.style.height = `${Math.min(want, 160)}px`;
     box.style.overflowY = want > 160 ? 'auto' : 'hidden';
+    // Measured at one line, the box made the chat over it taller for a moment, which moved the
+    // chat's scroll up: it's put back (at the end while that's followed), else the chat was left
+    // short of its end as lines were typed, and stopped following when a reply was sent (the
+    // move taken for the user leaving the end).
+    if (top == null) return;
+    if (stick) toBottom();
+    else scrollTo(top);
   };
   createEffect(on(draft, () => queueMicrotask(grow)));
 
