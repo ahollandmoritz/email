@@ -1338,6 +1338,9 @@ export function MessageList(props: {
           else threaded ? selectThread(null) : selectMessage(null);
         });
       },
+      hold() {
+        return model.hold();
+      },
       pickAll() {
         void pickAll();
       },

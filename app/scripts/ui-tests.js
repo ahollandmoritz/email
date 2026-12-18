@@ -1124,6 +1124,43 @@ describe('a busy sync', () => {
   });
 });
 
+describe('a busy sync, archiving', () => {
+  test('a message archived while a slow read is under way doesn’t come back for a moment', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.locator('.folder-layer .row').first().click();
+      const id = await page.locator('.folder-layer .row.selected').getAttribute('data-id');
+      // Reads take 300 ms and the Inbox is reported changed every 50 ms: a read from before the
+      // archive is always under way.
+      await page.evaluate(() => window.__busySync(300, 50));
+      try {
+        await page.waitForTimeout(400);
+        // Watched from before the key: gone, then back.
+        await page.evaluate((id) => {
+          window.__cameBack = false;
+          let gone = false;
+          new MutationObserver(() => {
+            const there = !!document.querySelector(`.folder-layer .row[data-id="${id}"]`);
+            if (!there) gone = true;
+            else if (gone) window.__cameBack = true;
+          }).observe(document.querySelector('.folder-layer'), { childList: true, subtree: true });
+        }, id);
+        await page.keyboard.press('e');
+        await page.locator(`.folder-layer .row[data-id="${id}"]`).waitFor({ state: 'detached' });
+        await page.waitForTimeout(1500);
+        assert.equal(await page.evaluate(() => window.__cameBack), false, 'the archived row came back for a moment');
+      } finally {
+        await page.evaluate(() => window.__stopBusySync());
+      }
+      await page.waitForTimeout(500);
+      assert.equal(await page.locator(`.folder-layer .row[data-id="${id}"]`).count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('check for new mail', () => {
   test('the button by the sync status, F5, and its key in Settings › Keyboard', async () => {
     const { page, errors, close } = await open({ threaded: false });

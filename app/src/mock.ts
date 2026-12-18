@@ -2465,7 +2465,8 @@ export function createMockBackend(): Backend {
     const m = id == null ? undefined : byId.get(id);
     if (m && folders.get(m.folderId)?.role === 'drafts') applyAction({ kind: 'trash' }, [m.id], m.folderId);
   };
-  /** Extra time a list read takes (tests: a database busy with a long sync). */
+  /** Extra time a list read takes (tests: a database busy with a long sync), after reading, as
+   *  the core's: its answer is what was there when it was asked. */
   let listDelay = 0;
 
   const forgotten = new Set<string>();
@@ -2777,12 +2778,13 @@ export function createMockBackend(): Backend {
       await latency();
       // For the UI tests: which pages a list fetched.
       ((globalThis as { __listed?: number[] }).__listed ??= []).push(offset);
-      if (listDelay) await sleep(listDelay);
       const list = sortedIn(folderId, sort ?? 'received', filter);
-      return {
+      const page = {
         total: list.length,
         messages: list.slice(offset, offset + limit).map((m) => ({ ...m, elsewhere: elsewhereOf(folderId, m.id), fromVouched: vouchedFor(m), senderFailed: !isOwn(m) && forged(m.fromAddr) })),
       };
+      if (listDelay) await sleep(listDelay);
+      return page;
     },
     async search_messages({ accountId, folderId, query, offset, limit, fields, filter, sort }) {
       await latency();
@@ -2818,7 +2820,6 @@ export function createMockBackend(): Backend {
     },
     async list_threads({ folderId, offset, limit, scope, includeTrash, filter }) {
       await latency();
-      if (listDelay) await sleep(listDelay);
       const list = filteredIn(folderId, filter, true);
       const order: number[] = [];
       const newest = new Map<number, MessageSummary>();
@@ -2829,12 +2830,14 @@ export function createMockBackend(): Backend {
           order.push(tid);
         }
       }
-      return {
+      const page = {
         total: order.length,
         threads: order
           .slice(offset, offset + limit)
           .map((tid) => ({ ...threadSummary(tid, folderId, newest.get(tid)!, scope, includeTrash), elsewhere: elsewhereOf(folderId, newest.get(tid)!.id) })),
       };
+      if (listDelay) await sleep(listDelay);
+      return page;
     },
     async get_thread({ threadId, folderId, scope, includeTrash }) {
       await latency();

@@ -4,6 +4,8 @@ import { api, events, type MessageSummary } from '../api';
 import { t } from '../locales';
 
 export const PAGE_SIZE = 200;
+/** The longest a list holds back what it reads for a removal not yet stored (`hold`). */
+const HOLD_MAX_MS = 15_000;
 
 interface ListState<T> {
   /** null until the first page has answered. */
@@ -47,15 +49,31 @@ export function createPagedList<T extends { id: number }>(
   /** The pages of the rows on screen. */
   let visPages: number[] = [0];
   let disposed = false;
+  /** Bumped by an edit made here (`remove`, `insert`): a page asked for before it doesn't have it. */
+  let edits = 0;
+  /** Removals made here that the core hasn't stored yet (`hold`): a page read meanwhile may
+   *  still have the rows, so it's read again once the core has (`release`). */
+  let holds = 0;
+  const afterHolds = new Set<number>();
 
   const pageOf = (i: number) => Math.floor(i / PAGE_SIZE);
 
   async function fetchPage(p: number) {
     const g = gen;
+    const e = edits;
+    const held = holds > 0;
     inflight.set(p, g);
     try {
       const res = await fetcher(p * PAGE_SIZE, PAGE_SIZE);
       if (disposed || g !== gen) return;
+      // Read before an edit made here, or before the core had stored a removal: shown, it would
+      // put back for a moment a row just archived or deleted. Read again instead (the rows on
+      // screen stay meanwhile).
+      if (e !== edits || held || holds > 0) {
+        if (holds > 0) afterHolds.add(p);
+        else stale.add(p);
+        return;
+      }
       batch(() => {
         setState('error', null);
         if (res.total !== state.total) {
@@ -172,6 +190,7 @@ export function createPagedList<T extends { id: number }>(
    * pages holding them; later pages are forgotten (refetched when shown). Returns how many went.
    */
   function remove(ids: ReadonlySet<number>): number {
+    edits++;
     const keys = Object.keys(state.pages)
       .map(Number)
       .filter((k) => state.pages[k] !== undefined)
@@ -208,6 +227,7 @@ export function createPagedList<T extends { id: number }>(
   function insert(item: T, index: number): boolean {
     const p = pageOf(index);
     if (state.pages[p] === undefined || indexOfId(item.id) >= 0) return false;
+    edits++;
     const keys = Object.keys(state.pages)
       .map(Number)
       .filter((k) => state.pages[k] !== undefined)
@@ -231,6 +251,28 @@ export function createPagedList<T extends { id: number }>(
       if (state.total != null) setState('total', state.total + 1);
     });
     return true;
+  }
+
+  /** A removal made here (`remove`) isn't stored by the core yet: pages read until the returned
+   *  function is called (the core has it, or refused it) aren't shown, but read again then. Let
+   *  go of by itself after `HOLD_MAX_MS`, so a release missed can't keep the list still. */
+  function hold(): () => void {
+    holds++;
+    let done = false;
+    const release = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      holds--;
+      if (holds > 0 || disposed) return;
+      for (const p of afterHolds) {
+        if (inflight.has(p)) stale.add(p);
+        else void fetchPage(p);
+      }
+      afterHolds.clear();
+    };
+    const timer = setTimeout(release, HOLD_MAX_MS);
+    return release;
   }
 
   function row(i: number): T | undefined {
@@ -280,6 +322,7 @@ export function createPagedList<T extends { id: number }>(
     invalidate,
     remove,
     insert,
+    hold,
     reset,
     rowAt,
   };

@@ -227,10 +227,14 @@ async function moveAll(action: Action, mail: MessageSummary[]) {
   const byFolder = new Map<number, number[]>();
   for (const m of mail) byFolder.set(m.folderId, [...(byFolder.get(m.folderId) ?? []), m.id]);
   let putBack: (() => void) | null = null;
+  let settled = () => {};
   try {
-    putBack = await advancePastRemoved(mail).catch(() => null);
+    const adv = await advancePastRemoved(mail).catch(() => null);
+    putBack = adv?.putBack ?? null;
+    settled = adv?.settled ?? settled;
     const started = Date.now();
     const results = await Promise.all([...byFolder].map(([folderId, ids]) => api.applyAction(action, ids, folderId)));
+    settled();
     const ops = results.filter((r) => r.opId != null && r.undoable).map((r) => r.opId!);
     if (!results.some((r) => r.opId != null)) putBack?.();
     const undoLeft = ops.length ? started + UNDO_WINDOW_MS - 300 - Date.now() : 0;
@@ -254,6 +258,7 @@ async function moveAll(action: Action, mail: MessageSummary[]) {
       ms: undoLeft >= 1000 ? undoLeft : 5000,
     });
   } catch (e) {
+    settled();
     putBack?.();
     showToast({ kind: 'error', text: errorMessage(e) });
   }

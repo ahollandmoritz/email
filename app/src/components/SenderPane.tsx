@@ -237,16 +237,22 @@ export function SenderPane() {
     setBusy(true);
     const ops: number[] = [];
     let putBack: (() => void) | null = null;
+    let settled = () => {};
     let changed = false;
     try {
       // Deleting what's open here: the overview moves on to the next email, as its own Delete does.
       // Finding the next one failing (the conversation changed meanwhile) doesn't stop the
       // delete: the reader just doesn't move on.
-      if (action.kind === 'trash' || action.kind === 'archive' || action.kind === 'move' || action.kind === 'spam') putBack = await advancePastRemoved(moving).catch(() => null);
+      if (action.kind === 'trash' || action.kind === 'archive' || action.kind === 'move' || action.kind === 'spam') {
+        const adv = await advancePastRemoved(moving).catch(() => null);
+        putBack = adv?.putBack ?? null;
+        settled = adv?.settled ?? settled;
+      }
       // All at once: each can be undone only for a while after it's made (UNDO_WINDOW_MS), so
       // the first mustn't wait on the others.
       const started = Date.now();
       const results = await Promise.all([...byFolder].map(([folderId, ids]) => api.applyAction(action, ids, folderId)));
+      settled();
       for (const res of results) {
         if (res.opId != null) {
           changed = true;
@@ -290,9 +296,11 @@ export function SenderPane() {
         ms: undoLeft >= 1000 ? undoLeft : 5000,
       });
     } catch (e) {
+      settled();
       putBack?.();
       showToast({ kind: 'error', text: errorMessage(e) });
     } finally {
+      settled();
       setBusy(false);
     }
   }
