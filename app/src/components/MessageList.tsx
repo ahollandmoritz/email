@@ -1431,6 +1431,13 @@ export function MessageList(props: {
       if (!swiping || swiping.el === w.el) setSwipeBar(null);
     }, 450); // (after its spring back)
   }
+  /** The swipe's marks taken off at once, without the row sliding back (for a row that has gone). */
+  function swipeClear(w: NonNullable<typeof swiping>) {
+    swipeDraw = null;
+    for (const k of ['swipe', 'swipeLabel', 'swipeKind', 'swipeArmed', 'release', 'leaving']) delete w.el.dataset[k];
+    for (const k of ['--swipe-x', '--swipe-w', '--swipe-p']) w.el.style.removeProperty(k);
+    if (!swiping || swiping.el === w.el) setSwipeBar(null);
+  }
   /** Acts on the row with message or conversation `id` (it may have moved by now). */
   async function swipeAct(id: number, action: SwipeAction) {
     const i = model.indexOfId(id);
@@ -1476,9 +1483,12 @@ export function MessageList(props: {
       // removed (the list is already as it will be, so nothing jumps).
       void closeGap(w.el).then((held) =>
         swipeAct(id, action).finally(() => {
-          // Canceled once the list has drawn without the row (the rows are then where they were held).
-          requestAnimationFrame(() => requestAnimationFrame(() => held.forEach((a) => a.cancel())));
-          swipeRelease(w);
+          // The list has drawn without the row (its element may now hold the next one): in one
+          // step, the held rows are let go and the swipe's marks are taken off, with no slide.
+          held.forEach((a) => a.cancel());
+          // (One that was refused is still there: it slides back.)
+          if (model.indexOfId(id) >= 0) swipeRelease(w);
+          else swipeClear(w);
         }),
       );
     }, 160);

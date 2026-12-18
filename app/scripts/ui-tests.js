@@ -9253,20 +9253,26 @@ describe('swiping a row sideways', () => {
       const at = await top(id);
       const below = await top(next);
       // Sampled each frame: the row below only ever moves up, and ends where the deleted one was.
-      await page.evaluate((x) => {
+      await page.evaluate(([x, gone]) => {
         window.__tops = [];
+        window.__xs = [];
         const f = () => {
+          // Any row's content sliding sideways (the swiped one springing back over the next).
+          if (!document.querySelector(`.folder-layer .row[data-id="${gone}"]`)) for (const r of document.querySelectorAll('.folder-layer .row-inner')) window.__xs.push(Math.round(r.getBoundingClientRect().left));
           window.__tops.push(document.querySelector(`.folder-layer .row[data-id="${x}"]`)?.getBoundingClientRect().top ?? null);
           requestAnimationFrame(f);
         };
         f();
-      }, next);
+      }, [next, id]);
       await swipe(page, row, 320);
       await page.locator(`.folder-layer .row[data-id="${id}"]`).waitFor({ state: 'detached' });
       await page.waitForTimeout(500);
       const tops = (await page.evaluate(() => window.__tops)).filter((v) => v !== null);
       for (let i = 1; i < tops.length; i++) assert.ok(tops[i] <= tops[i - 1] + 0.5, `never back down (${tops[i - 1]} → ${tops[i]})`);
       assert.ok(Math.abs((await top(next)) - at) < 1, `the next row is where the deleted one was (${await top(next)} vs ${at})`);
+      const xs = await page.evaluate(() => window.__xs);
+      const rest = xs.filter((v) => v >= 0);
+      assert.equal(new Set(rest).size, 1, `no row slides sideways once the deleted one has gone (${[...new Set(rest)]})`);
       assert.ok(tops.some((v) => v > at + 1 && v < below - 1), 'and got there by sliding, not at once');
       assert.deepEqual(errors, []);
     } finally {
