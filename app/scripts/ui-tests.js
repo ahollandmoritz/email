@@ -9256,7 +9256,9 @@ describe('swiping a row sideways', () => {
       await page.evaluate(([x, gone]) => {
         window.__tops = [];
         window.__xs = [];
+        window.__bar = [];
         const f = () => {
+          window.__bar.push(document.querySelector(`.folder-layer .row[data-id="${gone}"] .swipe-bar`)?.getBoundingClientRect().height ?? null);
           // Any row's content sliding sideways (the swiped one springing back over the next).
           if (!document.querySelector(`.folder-layer .row[data-id="${gone}"]`)) for (const r of document.querySelectorAll('.folder-layer .row-inner')) window.__xs.push(Math.round(r.getBoundingClientRect().left));
           window.__tops.push(document.querySelector(`.folder-layer .row[data-id="${x}"]`)?.getBoundingClientRect().top ?? null);
@@ -9270,6 +9272,9 @@ describe('swiping a row sideways', () => {
       const tops = (await page.evaluate(() => window.__tops)).filter((v) => v !== null);
       for (let i = 1; i < tops.length; i++) assert.ok(tops[i] <= tops[i - 1] + 0.5, `never back down (${tops[i - 1]} → ${tops[i]})`);
       assert.ok(Math.abs((await top(next)) - at) < 1, `the next row is where the deleted one was (${await top(next)} vs ${at})`);
+      // The strip it left closes with the gap (Outlook's way), not just vanishes.
+      const bar = (await page.evaluate(() => window.__bar)).filter((v) => v !== null);
+      assert.ok(Math.max(...bar) > 20 && bar.some((v) => v > 0 && v < Math.max(...bar) / 2), `the bar shrinks away (${bar})`);
       const xs = await page.evaluate(() => window.__xs);
       const rest = xs.filter((v) => v >= 0);
       assert.equal(new Set(rest).size, 1, `no row slides sideways once the deleted one has gone (${[...new Set(rest)]})`);

@@ -1493,7 +1493,7 @@ export function MessageList(props: {
       );
     }, 160);
   }
-  /** The rows below `gone` (which has slid off) slide up by its height, and stay there until
+  /** The rows below `gone` (which has slid off) slide up by its height, and its bar closes to nothing, and they stay so until
    *  the returned animations are canceled. The list places a row by `translateY`. Resolves
    *  when they have arrived. */
   function closeGap(gone: HTMLElement): Promise<Animation[]> {
@@ -1507,6 +1507,9 @@ export function MessageList(props: {
       if (el === gone || !(y > top)) continue;
       held.push(el.animate([{ transform: `translateY(${y}px)` }, { transform: `translateY(${y - h}px)` }], { duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' }));
     }
+    // The red bar the row left over closes with the gap: its height shrinks away as the rows rise.
+    const bar = gone.querySelector<HTMLElement>('.swipe-bar');
+    if (bar) held.push(bar.animate([{ bottom: '1px' }, { bottom: `${h}px` }], { duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' }));
     return Promise.all(held.map((a) => a.finished.catch(() => {}))).then(() => held);
   }
   /** With the system's word for the fingers lifting (the app says it has it: `scroll_lift.rs`,
