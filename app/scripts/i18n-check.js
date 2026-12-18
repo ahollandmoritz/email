@@ -15,8 +15,25 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const LOCALES = fileURLToPath(new URL('../src/locales/', import.meta.url));
 
 /** Texts a language doesn't have yet, by its file's name: dotted keys ('tags.menu.manage'). */
+// The chat view (#131), a proof of concept: in English only until it's settled.
+const CHAT = ['chat.switch', 'chat.onTitle', 'chat.offTitle', 'chat.suggestTitle', 'chat.today', 'chat.replyTo', 'chat.replyAll', 'chat.reply', 'chat.answering', 'chat.stopAnswering', 'chat.react', 'chat.reactMore', 'chat.reactedBy', 'chat.you', 'chat.box', 'chat.send', 'chat.showAll', 'chat.showLess', 'chat.from', 'chat.inFolder', 'chat.showReactions', 'chat.hideReactions', 'chat.chats', 'chat.chatsTitle', 'chat.unreadChats', 'chat.allChats', 'chat.noChats', 'chat.lastFrom', 'chat.picture', 'frame.resizeChats'];
+const HIDDEN = ['conversationView.showReplies', 'conversationView.hideReplies', 'conversationView.showAllHidden', 'conversationView.hideAllHidden'];
+const VIEWS = ['frame.resizeContacts'];
+// The setup questions (Onboarding.tsx), new.
+const ONBOARDING = [
+  'settings.general.setupQuestions', 'settings.general.askAgain', 'settings.general.askAgainNote',
+  'onboarding.title', 'onboarding.count', 'onboarding.next', 'onboarding.back', 'onboarding.done', 'onboarding.skip',
+  'onboarding.theme.title', 'onboarding.theme.intro', 'onboarding.keys.title', 'onboarding.keys.intro', 'onboarding.keys.example',
+  'onboarding.keys.own', 'onboarding.keys.conversations', 'onboarding.keys.conversationsNote', 'onboarding.pictures.title',
+  'onboarding.pictures.intro', 'onboarding.computer.title', 'onboarding.computer.intro',
+  'settings.general.newAccounts', 'settings.general.askNewAccounts', 'settings.general.askNewAccountsNote',
+  'onboarding.account.label', 'onboarding.account.title', 'onboarding.account.intro', 'onboarding.account.looks',
+  'onboarding.account.notifications', 'onboarding.account.contacts', 'onboarding.account.dontAsk',
+];
 export const NOT_YET = {
-  'zh-CN': [],
+  da: [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING],
+  de: [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING],
+  'zh-CN': [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING],
 };
 
 const isText = (v) => typeof v === 'string' || (typeof v === 'object' && v !== null && 'other' in v);

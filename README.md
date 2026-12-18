@@ -17,6 +17,12 @@ page:
 - **Fedora and other RPM-based Linux:** the `.rpm`, installed with `sudo dnf install ./Email-*.rpm`.
 - **Debian, Ubuntu:** the `.deb`, installed with `sudo apt install ./Email_*.deb`.
 - **Any other Linux:** the `.AppImage`. Make it executable and run it.
+- **Flatpak** (any Linux with Flatpak): the `.flatpak`, installed with
+  `flatpak install --user --reinstall Email_*.flatpak` (it fetches the GNOME runtime from Flathub the first
+  time). It doesn't update itself: install the next one the same way. Its mail is in
+  `~/.var/app/dev.mailclient.desktop/`, not with the other packages' (copy it over to move).
+- **Linux on ARM** (aarch64): the same four, named `arm64` or `aarch64`; the others are for x86-64
+  (`amd64`, `x86_64`).
 - **Windows:** the `-setup.exe` (or the `.msi`). It isn't signed, so Windows SmartScreen asks
   once: More info › Run anyway. To open email links with it, choose Email for "mailto" in
   Settings › Apps › Default apps.
@@ -82,6 +88,8 @@ mail in the background; you can read and write while it runs.
   Email on.
 - **Writing** in its own window: formatting or Markdown, signatures for each address, sending as
   other addresses, and time to undo a send (10 seconds, or your choice).
+- **Chats:** a conversation shown as a chat, with bubbles, reactions and a reply box. It's still
+  ordinary mail, so the others can answer from any mail program.
 - **Everything from a sender** in a panel, to clear out at once, and **Unsubscribe** from a
   newsletter with one button.
 - **An address book**, synced both ways with Google Contacts if you like.

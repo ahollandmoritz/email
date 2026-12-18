@@ -20,6 +20,44 @@ use mail_core::{Core, NewAccount, Secrets};
 
 const PASSWORD: &str = "secret";
 
+/// The memory allocated on each thread, as now and at its peak, to check what reading a large
+/// answer keeps (`memory_peak`). Counted per thread so the tests running alongside don't count.
+struct Counting;
+thread_local! {
+    static LIVE: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+    static PEAK: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+fn counted(by: isize) {
+    let _ = LIVE.try_with(|l| {
+        l.set(l.get() + by);
+        let _ = PEAK.try_with(|p| p.set(p.get().max(l.get())));
+    });
+}
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+        counted(l.size() as isize);
+        unsafe { std::alloc::System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
+        counted(-(l.size() as isize));
+        unsafe { std::alloc::System.dealloc(p, l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: std::alloc::Layout, new: usize) -> *mut u8 {
+        counted(new as isize - l.size() as isize);
+        unsafe { std::alloc::System.realloc(p, l, new) }
+    }
+}
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
+/// The most memory `f` had allocated at once on this thread, in MB, and what it gave.
+async fn memory_peak<T>(f: impl std::future::Future<Output = T>) -> (f64, T) {
+    let start = LIVE.with(|l| l.get());
+    PEAK.with(|p| p.set(start));
+    let out = f.await;
+    ((PEAK.with(|p| p.get()) - start) as f64 / 1048576.0, out)
+}
+
 struct Servers {
     imap: (String, u16),
     smtp: (String, u16),
@@ -387,6 +425,39 @@ impl Relay {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_move_the_server_made_but_refused_is_done_not_put_back() {
+    let Some(mut s) = servers() else { return };
+    let user = new_user("move-no");
+    let mut other = other_client(&s, &user).await;
+    append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "Delete me", 1), None).await;
+    let relay = DroppingRelay::start(s.imap.clone()).await;
+    relay.refuse_moves();
+    s.imap = (s.imap.0.clone(), relay.port);
+    let a = app(&s, &user).await;
+    folders_listed(&a).await;
+    until("the message", 30, || a.messages(FolderRole::Inbox).len() == 1).await;
+    let id = a.messages(FolderRole::Inbox)[0].id;
+    let mut events = a.core.subscribe();
+    a.core.apply_action(Action::Trash, &[id], a.folder(FolderRole::Inbox).id).unwrap();
+    // On the server it moved, as on Gmail, whatever the answer said.
+    let end = Instant::now() + Duration::from_secs(20);
+    while on_server(&mut other, "Trash", "Delete me").await.is_empty() {
+        assert!(Instant::now() < end, "the move never reached the server");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    // Neither put back in the Inbox nor said to have failed: it's done.
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        assert!(a.messages(FolderRole::Inbox).is_empty(), "put back in the Inbox");
+        while let Ok(e) = events.try_recv() {
+            assert!(!matches!(e, CoreEvent::ActionFailed { .. }), "said to have failed: {e:?}");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(a.subjects(FolderRole::Trash), ["Delete me"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_change_made_after_the_connection_went_quiet_goes_on_a_new_one() {
     let Some(mut s) = servers() else { return };
     let user = new_user("quiet");
@@ -650,6 +721,7 @@ async fn sent_mail_goes_out_and_into_sent_once() {
             html: "<p>Hello Jane</p>".into(),
             attachments: vec![],
             replying_to: None,
+            reaction: None,
             forwarding: None,
             forward_attachments: vec![],
             forward_messages: vec![],
@@ -708,6 +780,7 @@ async fn a_server_draft_opened_here_and_changed_goes_to_trash() {
         html: "<p>Hello Jane, more</p>".into(),
         attachments: vec![],
         replying_to: None,
+        reaction: None,
         forwarding: None,
         forward_attachments: vec![],
         forward_messages: vec![],
@@ -769,6 +842,7 @@ async fn deleting_a_draft_that_replaced_a_server_draft_leaves_that_in_trash() {
         html: "<p>Hello Jane, more</p>".into(),
         attachments: vec![],
         replying_to: None,
+        reaction: None,
         forwarding: None,
         forward_attachments: vec![],
         forward_messages: vec![],
@@ -934,11 +1008,13 @@ async fn a_renamed_folder_keeps_its_mail_and_takes_its_subfolders_along() {
 /// A relay to the test IMAP server that ends TLS itself (with the test server's certificate)
 /// and can play QQ Mail: take a keyword out of the STORE commands passing through (the server
 /// answers OK and doesn't keep it, though it lists `\*` among its permanent flags), and change
-/// what the server says (`rewrite`: a BODYSTRUCTURE without a media type).
+/// what the server says (`rewrite`: a BODYSTRUCTURE without a media type); or play Gmail,
+/// answering a UID MOVE the server made with "NO System Error (Failure)" (`refuse_moves`).
 struct DroppingRelay {
     port: u16,
     drop: Arc<std::sync::Mutex<Option<String>>>,
     rewrite: Arc<std::sync::Mutex<Option<(Vec<u8>, Vec<u8>)>>>,
+    refuse: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl DroppingRelay {
@@ -959,11 +1035,15 @@ impl DroppingRelay {
         let port = listener.local_addr().unwrap().port();
         let drop: Arc<std::sync::Mutex<Option<String>>> = Arc::default();
         let rewrite: Arc<std::sync::Mutex<Option<(Vec<u8>, Vec<u8>)>>> = Arc::default();
-        let (dropping, rewriting) = (drop.clone(), rewrite.clone());
+        let refuse: Arc<std::sync::atomic::AtomicBool> = Arc::default();
+        let (dropping, rewriting, refusing) = (drop.clone(), rewrite.clone(), refuse.clone());
         tokio::spawn(async move {
             while let Ok((client, _)) = listener.accept().await {
-                let (server_tls, client_tls, to, dropping, rewriting) =
-                    (server_tls.clone(), client_tls.clone(), to.clone(), dropping.clone(), rewriting.clone());
+                let (server_tls, client_tls, to, dropping, rewriting, refusing) =
+                    (server_tls.clone(), client_tls.clone(), to.clone(), dropping.clone(), rewriting.clone(), refusing.clone());
+                // The tag of a move to answer with NO, seen going to the server.
+                let moving: Arc<std::sync::Mutex<Option<String>>> = Arc::default();
+                let seen = moving.clone();
                 tokio::spawn(async move {
                     let Ok(client) = tokio_rustls::TlsAcceptor::from(server_tls).accept(client).await else { return };
                     let Ok(tcp) = tokio::net::TcpStream::connect((to.0.as_str(), to.1)).await else { return };
@@ -989,6 +1069,11 @@ impl DroppingRelay {
                                         line = line.replace(k, "");
                                     }
                                 }
+                                if refusing.load(std::sync::atomic::Ordering::SeqCst) {
+                                    if let Some(at) = line.find(" UID MOVE ") {
+                                        *seen.lock().unwrap() = Some(line[..at].to_string());
+                                    }
+                                }
                                 if sw.write_all(line.as_bytes()).await.is_err() {
                                     return;
                                 }
@@ -1010,6 +1095,13 @@ impl DroppingRelay {
                                     line.splice(i..i + from.len(), to.iter().copied());
                                 }
                             }
+                            let tag = moving.lock().unwrap().clone();
+                            if let Some(tag) = tag {
+                                if line.starts_with(format!("{tag} OK").as_bytes()) {
+                                    line = format!("{tag} NO System Error (Failure)\r\n").into_bytes();
+                                    *moving.lock().unwrap() = None;
+                                }
+                            }
                             if cw.write_all(&line).await.is_err() {
                                 return;
                             }
@@ -1018,7 +1110,11 @@ impl DroppingRelay {
                 });
             }
         });
-        DroppingRelay { port, drop, rewrite }
+        DroppingRelay { port, drop, rewrite, refuse }
+    }
+
+    fn refuse_moves(&self) {
+        self.refuse.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     fn rewrite(&self, from: &str, to: &str) {
@@ -1087,4 +1183,74 @@ async fn a_body_the_server_describes_without_a_type_comes_down_whole_and_the_oth
     until("the messages", 30, || a.messages(FolderRole::Inbox).len() == 5).await;
     let ids: Vec<i64> = a.messages(FolderRole::Inbox).iter().map(|m| m.id).collect();
     until("every body, the odd one's too", 60, || ids.iter().all(|&id| a.core.get_message(id).unwrap().is_some())).await;
+}
+
+// On one thread, so all the reading is counted (`memory_peak`).
+#[tokio::test(flavor = "current_thread")]
+async fn reading_a_large_folder_keeps_only_what_it_needs() {
+    let Some(s) = servers() else { return };
+    let user = new_user("large");
+    let mut c = other_client(&s, &user).await;
+    for n in 1..=100 {
+        let flags = if n % 2 == 0 { Some("(\\Seen \\Flagged)") } else { None };
+        append(&mut c, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, &format!("Large {n}"), n), flags).await;
+    }
+    // Doubled to 12,800 messages.
+    for _ in 0..7 {
+        c.session.select("INBOX").await.expect("SELECT");
+        c.session.uid_copy("1:*", "INBOX").await.expect("COPY");
+    }
+    let exists = c.select("INBOX").await.unwrap().exists;
+    assert_eq!(exists, 12_800);
+    // Every message's flags, as on a server without CONDSTORE on every pass: each answer read
+    // as it comes. Kept until the end, they took 80 MB at once, which glibc kept afterwards.
+    let (mb, flags) = memory_peak(c.fetch_flags("1:*", None)).await;
+    let flags = flags.unwrap();
+    assert_eq!(flags.len(), 12_800);
+    assert_eq!(flags.iter().filter(|f| f.flags != 0).count(), 6_400);
+    assert!(mb < 8.0, "{mb:.1} MB at once for the flags");
+    // A chunk of headers, the same way.
+    let (mb, headers) = memory_peak(c.fetch_headers_seq("1:5000")).await;
+    assert_eq!(headers.unwrap().len(), 5_000);
+    assert!(mb < 8.0, "{mb:.1} MB at once for the headers");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_condstore_a_folder_off_screen_has_its_flags_checked_less_often() {
+    let Some(mut s) = servers() else { return };
+    let user = new_user("no-condstore");
+    let mut other = other_client(&s, &user).await;
+    other.session.create("Projects").await.expect("CREATE");
+    append(&mut other, "INBOX", &raw_message("Jane Doe <jane@example.test>", &user, "In the Inbox", 1), None).await;
+    append(&mut other, "Projects", &raw_message("Jane Doe <jane@example.test>", &user, "In Projects", 2), None).await;
+    // A server that can't say which flags changed (as Office 365).
+    let relay = DroppingRelay::start(s.imap.clone()).await;
+    relay.rewrite(" CONDSTORE", "");
+    s.imap = (s.imap.0.clone(), relay.port);
+    let a = app(&s, &user).await;
+    folders_listed(&a).await;
+    let projects = || a.core.folders(a.account.id).unwrap().into_iter().find(|f| f.raw_name == "Projects");
+    until("Projects", 20, || projects().is_some()).await;
+    let projects = projects().unwrap();
+    let starred = |id: i64| a.core.list_messages(id, 0, 10).unwrap().messages.first().is_some_and(|m| m.flagged);
+    let inbox = a.folder(FolderRole::Inbox).id;
+    until("both messages", 30, || {
+        [inbox, projects.id].iter().all(|&id| !a.core.list_messages(id, 0, 10).unwrap().messages.is_empty())
+    })
+    .await;
+    // A check now, and every message's flags are checked once in each.
+    a.core.check_now().await;
+    // Starred elsewhere, in both.
+    for folder in ["INBOX", "Projects"] {
+        other.session.select(folder).await.unwrap();
+        other.session.uid_store("1:*", "+FLAGS (\\Flagged)").await.unwrap().try_collect::<Vec<_>>().await.unwrap();
+    }
+    a.core.check_now().await;
+    until("the star in the Inbox", 20, || starred(inbox)).await;
+    // Not in Projects yet: a folder no one said changed has them checked every 15 minutes.
+    a.core.check_now().await;
+    assert!(!starred(projects.id), "Projects' flags checked again within the 15 minutes");
+    // On screen, it has them checked at once.
+    a.core.open_folder(projects.id).unwrap();
+    until("the star in the folder on screen", 20, || starred(projects.id)).await;
 }

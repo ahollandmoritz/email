@@ -4,14 +4,18 @@ import { accountMenu, folderMenu, savedSearchMenu } from './ContextMenu';
 import { hint } from '../lib/shortcuts';
 import { createStore } from 'solid-js/store';
 import { api, errorMessage, type Account, type Folder, type FolderRole, type SyncStatus } from '../api';
-import { checkNow, checking, folderById, foldersByAccount, moveAccount, selectedFolderId, selectFolder, syncByAccount, accounts, mainView, setMainView, accountName, accountTitle, mutedAccount } from '../state';
+import { checkNow, checking, folderById, foldersByAccount, moveAccount, selectedFolderId, selectFolder, syncByAccount, accounts, mainView, setMainView, accountName, accountTitle, mutedAccount, chatsAccount, setChatsAccount } from '../state';
+import { accountsWithChats, chats, chatsToChoose, unreadChats } from '../lib/chats';
+import { ChatList } from './ChatList';
 import { AccountDot } from './FolderSwitcher';
 import { cancelExport, exportLabel, exportNow } from '../lib/exports';
 import { fmtNum, loadPref, savePref } from '../lib/format';
-import { AlertIcon, BellOffIcon, CheckIcon, ChevronIcon, FolderIcon, LockIcon, MailIcon, PeopleIcon, RefreshIcon, RoleIcon, SidebarIcon, TagIcon } from './Icons';
+import { AlertIcon, BellOffIcon, ChatIcon, ChatsIcon, CheckIcon, ChevronIcon, FolderIcon, LockIcon, MailIcon, PeopleIcon, RefreshIcon, RoleIcon, SidebarIcon, TagIcon } from './Icons';
 import { tagInfo } from '../lib/tags';
 import { SavedSearchIcon } from './SaveSearch';
 import { ContactSources } from './ContactSources';
+import { ContactList } from './ContactsView';
+import { sourcesToChoose } from '../lib/contactSources';
 import { PasswordDialog } from './PasswordPrompt';
 import { restartToUpdate, updateStatus } from '../lib/updates';
 import { showToast } from './Toast';
@@ -901,25 +905,39 @@ function AccountSection(props: { account: Account; index: number }) {
 }
 
 export function Sidebar(props: { flyout?: boolean }) {
-  // Mail or the address book: the sidebar lists the mailboxes' folders, or whose contacts.
+  // Mail, Chats or the address book: the sidebar lists the mailboxes' folders, the accounts with
+  // chats, or whose contacts.
   const contacts = () => mainView() === 'contacts';
+  const inChats = () => mainView() === 'chats';
+  const title = () => (contacts() ? t('sidebar.contacts') : inChats() ? t('chat.chats') : t('sidebar.mailboxes'));
   return (
-    <nav class="sidebar" classList={{ flyout: !!props.flyout }} aria-label={contacts() ? t('sidebar.contacts') : t('sidebar.mailboxes')}>
+    <nav class="sidebar" classList={{ flyout: !!props.flyout }} aria-label={title()}>
       <div class="sidebar-top" data-tauri-drag-region={DRAG}>
+        {/* First, where the rail has it (left of the title, at the rail button's place), so
+            folding and unfolding leave it under the pointer, and the buttons keep their order. */}
+        <button
+          class="icon-btn sidebar-toggle"
+          onClick={() => toggleSidebar()}
+          title={`${props.flyout ? t('sidebar.keepOpen') : t('sidebar.collapse')} (${hint('rail')})`}
+          aria-label={props.flyout ? t('sidebar.keepOpen') : t('sidebar.collapse')}
+        >
+          <SidebarIcon size={17} fold={!props.flyout} />
+        </button>
         <span class="sidebar-title" data-tauri-drag-region={DRAG}>
-          {contacts() ? t('sidebar.contacts') : t('sidebar.mailboxes')}
+          {title()}
         </span>
         <span class="sidebar-top-btns">
           <button
             class="icon-btn"
-            classList={{ on: !contacts() }}
+            classList={{ on: mainView() === 'mail' }}
             onClick={() => setMainView('mail')}
             title={t('sidebar.mail')}
             aria-label={t('sidebar.mail')}
-            aria-pressed={!contacts()}
+            aria-pressed={mainView() === 'mail'}
           >
             <MailIcon />
           </button>
+          <ChatsButton class="icon-btn" />
           <button
             class="icon-btn"
             classList={{ on: contacts() }}
@@ -930,17 +948,11 @@ export function Sidebar(props: { flyout?: boolean }) {
           >
             <PeopleIcon />
           </button>
-          <button
-            class="icon-btn"
-            onClick={() => toggleSidebar()}
-            title={`${props.flyout ? t('sidebar.keepOpen') : t('sidebar.collapse')} (${hint('rail')})`}
-            aria-label={props.flyout ? t('sidebar.keepOpen') : t('sidebar.collapse')}
-          >
-            <SidebarIcon />
-          </button>
         </span>
       </div>
       <div class="sidebar-scroll">
+        {/* Chats: their accounts to choose from, or with one, the chat list itself. */}
+        <Show when={!inChats()} fallback={<Show when={chatsToChoose()} fallback={<ChatList aside />}><ChatAccounts /></Show>}>
         <Show
           when={contacts()}
           fallback={
@@ -957,10 +969,71 @@ export function Sidebar(props: { flyout?: boolean }) {
             </>
           }
         >
-          <ContactSources class="ct-sources-sidebar" />
+          {/* Nothing to choose: the address book's list, not a lone "All contacts". */}
+          <Show when={sourcesToChoose()} fallback={<ContactList aside />}>
+            <ContactSources class="ct-sources-sidebar" />
+          </Show>
+        </Show>
         </Show>
       </div>
       <SyncFooter />
     </nav>
+  );
+}
+
+/** Chats (#131): the button for every conversation shown as a chat, beside Mail (only once there
+ *  are some), with how many have unread mail; in the sidebar's top or on the rail. */
+export function ChatsButton(props: { class: string; size?: number }) {
+  const on = () => mainView() === 'chats';
+  const n = () => unreadChats();
+  const label = () => (n() > 0 ? `${t('chat.chats')}, ${t('chat.unreadChats', { n: fmtNum(n()) })}` : t('chat.chats'));
+  return (
+    <Show when={chats().length > 0 || on()}>
+      <button
+        class={props.class}
+        classList={{ on: on() }}
+        onClick={() => setMainView(on() ? 'mail' : 'chats')}
+        title={t('chat.chatsTitle')}
+        aria-label={label()}
+        aria-pressed={on()}
+      >
+        <ChatIcon size={props.size} />
+        <Show when={n() > 0}>
+          <span class="rail-badge" aria-hidden="true">
+            {n() > 99 ? '99+' : n()}
+          </span>
+        </Show>
+      </button>
+    </Show>
+  );
+}
+
+/** In Chats, in place of the folders: every account's chats, or one account's (with more than
+ *  one account that has some), with how many have unread mail. */
+function ChatAccounts() {
+  const withChats = accountsWithChats;
+  return (
+    <div class="folders chat-accounts" role="list">
+      <button class="folder" classList={{ selected: chatsAccount() == null }} onClick={() => setChatsAccount(null)}>
+        <span class="folder-icon">
+          <ChatsIcon size={16} />
+        </span>
+        <span class="folder-name">{t('chat.allChats')}</span>
+        <Badge n={unreadChats()} />
+      </button>
+      <Show when={withChats().length > 1}>
+        <For each={withChats()}>
+          {(a) => (
+            <button class="folder" classList={{ selected: chatsAccount() === a.id }} onClick={() => setChatsAccount(a.id)}>
+              <span class="folder-icon">
+                <AccountDot account={a} size={14} />
+              </span>
+              <span class="folder-name">{accountName(a)}</span>
+              <Badge n={unreadChats(a.id)} muted={mutedAccount(a.id)} />
+            </button>
+          )}
+        </For>
+      </Show>
+    </div>
   );
 }

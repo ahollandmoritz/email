@@ -71,6 +71,7 @@ export const COMMANDS: CommandSection[] = [
       c('reply', t('shortcuts.reply')),
       c('reply-all', t('shortcuts.replyAll')),
       c('forward', t('shortcuts.forward')),
+      c('forward-attachment', t('shortcuts.forwardAttachment')),
       c('archive', t('shortcuts.archive')),
       c('delete', t('shortcuts.delete')),
       c('move', t('shortcuts.move')),
@@ -151,6 +152,8 @@ const PRESET_KEYS: Record<PresetId, Record<string, Key[]>> = {
     reply: ['r'],
     'reply-all': ['a'],
     forward: ['f'],
+    // Neither client has a key for it: Thunderbird's Forward with Shift, in both
+    'forward-attachment': ['Mod+Shift+L'],
     archive: ['e'],
     delete: ['#'],
     move: ['v'],
@@ -179,6 +182,7 @@ const PRESET_KEYS: Record<PresetId, Record<string, Key[]>> = {
     reply: ['Mod+R'],
     'reply-all': ['Mod+Shift+R'],
     forward: ['Mod+L'],
+    'forward-attachment': ['Mod+Shift+L'],
     archive: ['a'],
     // Thunderbird's two: Backspace is the Mac keyboard's ⌫, which deletes in the sender panel too
     delete: ['Delete', 'Backspace'],
@@ -215,6 +219,16 @@ const PREF = 'ui.keys';
 const [overrides, save] = localSetting<Record<string, Key[]>>(PREF, (raw) =>
   raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, Key[]>) : {},
 );
+
+/** The user has changed some keys (choosing another preset starts them over). */
+export const ownKeys = (): boolean => Object.keys(overrides()).length > 0;
+
+/** A preset's own first key for a command, as shown ('' when it has none): the setup questions
+ *  show each preset's keys, whichever is chosen. */
+export function presetHint(p: PresetId, id: string): string {
+  const k = PRESET_KEYS[p][id]?.[0];
+  return k ? label(k).join(platform === 'macos' ? '' : '+') : '';
+}
 
 /** Keys the user gave to some command: the preset's binding of them gives way. */
 const claimed = createRoot(() => createMemo(() => new Set(Object.values(overrides()).flat())));
@@ -352,6 +366,12 @@ export function allKeys(id: string): Key[] {
 }
 
 /** Short text for tooltips, e.g. hint('archive') → "E", hint('delete') → "# / Delete". */
+/** A command's first key, as a menu shows it beside its item ('' when it has none). */
+export function menuKey(id: string): string {
+  const k = allKeys(id)[0];
+  return k ? label(k).join(platform === 'macos' ? '' : '+') : '';
+}
+
 export function hint(id: string): string {
   return allKeys(id)
     .map((k) => label(k).join(platform === 'macos' ? '' : '+'))

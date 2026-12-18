@@ -268,6 +268,12 @@ export const en = {
       isDefault: 'Email opens email links (mailto:).',
       anotherComputer: 'Another computer',
       settings: 'Settings',
+      setupQuestions: 'Setup questions',
+      askAgain: 'Ask them again',
+      askAgainNote: 'The questions asked when Email was new here: its look, its keys, sender pictures and this computer.',
+      newAccounts: 'New accounts',
+      askNewAccounts: 'Ask how to set up each account added',
+      askNewAccountsNote: 'Its nickname and marker, its notifications and, for Gmail, its contacts.',
     },
     notifications: {
       newMail: 'New mail',
@@ -283,6 +289,7 @@ export const en = {
       version: 'Version',
       updates: 'Updates',
       builtHere: 'This copy doesn’t update itself: it was built on this computer, or before updates were turned on. Copies installed from the GitHub releases now do.',
+      flatpak: 'This copy is a Flatpak, so it doesn’t update itself: install the next one from the latest release the same way (flatpak install --user --reinstall Email_*.flatpak).',
       checkNow: 'Check now',
       restart: 'Restart to update',
       update: {
@@ -600,10 +607,13 @@ export const en = {
     replyAll: 'Reply all',
     forward: 'Forward',
     forwardAttachments: 'Forward as attachments',
+    forwardAttachment: 'Forward as attachment',
     /** Over a conversation: what Reply, Reply all and Forward answer. */
     replyLatest: 'Reply to the latest message (from {name})',
     replyAllLatest: 'Reply all to the latest message (from {name})',
     forwardLatest: 'Forward the latest message (from {name})',
+    /** The Forward button's tooltip, under its name: {shift} is ⇧ or Shift. */
+    shiftForAttachment: '{shift}-click: as an attachment',
     /** {action} is `reply`, `replyAll` or `forward`. */
     noMessage: '{action}: no message to answer here',
     archive: 'Archive',
@@ -876,6 +886,7 @@ export const en = {
     reply: 'Reply',
     replyAll: 'Reply all',
     forward: 'Forward',
+    forwardAttachment: 'Forward as attachment',
     archive: 'Archive',
     delete: 'Delete',
     move: 'Move to…',
@@ -1105,10 +1116,59 @@ export const en = {
     hiddenIn: { one: '{count} message in {where}', other: '{count} messages in {where}' },
     show: 'Show',
     hide: { one: 'Hide {count} message from {where}', other: 'Hide {count} messages from {where}' },
+    /** The replied arrow on a card, when the user's reply to it is in Sent (not shown here). */
+    showReplies: { one: 'Your reply is in Sent: show it here', other: 'Your {count} replies are in Sent: show them here' },
+    hideReplies: { one: 'Hide your reply', other: 'Hide your {count} replies' },
+    /** In the header: every message the conversation has elsewhere, shown or hidden at once. */
+    showAllHidden: { one: '{count} more', other: '{count} more' },
+    hideAllHidden: 'Hide',
     /** A folder that's gone. */
     anotherFolder: 'another folder',
     /** Folders named in a row: "Archive, Sent and Trash". */
     andLast: '{list} and {last}',
+  },
+  // A conversation as a chat (#131)
+  chat: {
+    switch: 'Chat',
+    onTitle: 'Show this conversation as a chat',
+    offTitle: 'Show this conversation as messages again',
+    suggestTitle: 'This conversation reads like a chat: show it as one',
+    today: 'Today',
+    replyTo: 'Reply to {name}…',
+    replyAll: 'Reply to everyone…',
+    /** A bubble's menu: answer it (or the part of it selected), quoted over the box. */
+    reply: 'Reply',
+    /** Over the box, the bubble (or part) being answered. */
+    answering: 'Replying to {name}',
+    stopAnswering: 'Don’t reply to this',
+    /** A bubble's menu: react to it with an emoji (sent as a reaction, a short reply elsewhere). */
+    react: 'React',
+    reactMore: 'More emoji',
+    /** A reaction under a bubble, on hover: "Jane Doe, You reacted with 👍". */
+    reactedBy: '{names} reacted with {emoji}',
+    you: 'You',
+    box: 'Your reply',
+    send: 'Send (Enter)',
+    showAll: 'Show the whole message',
+    showLess: 'Show less',
+    from: 'Replying from {account}',
+    /** A message's folder, under it, when it isn't in the one the chat was opened from. */
+    inFolder: 'In {folder}',
+    /** On a bubble's reactions, under who sent which. */
+    showReactions: 'Click to show them as messages',
+    hideReactions: 'Click to hide them again',
+    /** The sidebar's view of every conversation shown as a chat, in every account. */
+    chats: 'Chats',
+    /** Its button's tooltip: the conversations stay in their folders too. */
+    chatsTitle: 'Chats: your conversations shown as chats, from every account',
+    /** Its button's count, for screen readers. */
+    unreadChats: '{n} with unread messages',
+    allChats: 'All chats',
+    /** A picture in a chat, shown over the window (for screen readers). */
+    picture: 'Picture',
+    /** Before the newest message in a chat's row: who wrote it. */
+    lastFrom: '{name}:',
+    noChats: 'No chats here. Turn on Chat in a conversation to find it here too: it stays where it is.',
   },
   /** The strip with the sender at the top of a message, once its header has scrolled away. */
   whoStrip: {
@@ -1688,6 +1748,10 @@ export const en = {
   frame: {
     resizeSidebar: 'Resize sidebar',
     resizeList: 'Resize message list',
+    /** The same handle in the address book. */
+    resizeContacts: 'Resize contact list',
+    /** And in Chats. */
+    resizeChats: 'Resize chat list',
     /** A toast's link, for a file just saved. */
     showInFolder: 'Show in folder',
     /** Closes a toast. */
@@ -1780,13 +1844,54 @@ export const en = {
     /** The toast once it's on. */
     done: 'Tags and snooze are on for {email}',
   },
+  /** The setup questions, asked once when Email is new here (Onboarding.tsx). */
+  onboarding: {
+    title: 'Set up Email',
+    /** Which question of how many. */
+    count: '{n} of {total}',
+    next: 'Next',
+    back: 'Back',
+    done: 'Done',
+    /** Closes them: none is asked again (Settings › General asks them all again). */
+    skip: 'Skip',
+    theme: {
+      title: 'How should Email look?',
+      intro: 'Choose a theme. Messages stay on white, as they were written.',
+    },
+    keys: {
+      title: 'Which keys are you used to?',
+      intro: 'There’s a key for everything. Start from the keys of a mail app you know; you can change any of them in Settings › Keyboard.',
+      /** Under each set of keys: its own keys for these. */
+      example: '{archive} archives, {remove} deletes, {next} and {prev} go to the next and previous message',
+      own: 'Choosing the other set starts the keys you changed over.',
+      conversations: 'Group messages into conversations',
+      conversationsNote: 'A message and its replies as one row, read together.',
+    },
+    pictures: {
+      title: 'Pictures beside each message?',
+      intro: 'They help tell senders apart at a glance. Each choice says what it looks up; Off is the most private.',
+    },
+    computer: {
+      title: 'On this computer',
+      intro: 'Open Email when you log in, so new mail is noticed, and have email links open in it.',
+    },
+    /** Asked about each account added. */
+    account: {
+      label: 'Set up an account',
+      title: 'Set up {email}',
+      intro: 'How this account shows, and how it tells you about new mail. Its page in Settings › Accounts has these and more.',
+      looks: 'How it shows',
+      notifications: 'New mail',
+      contacts: 'Contacts',
+      /** Turns this off for accounts added later (Settings › General turns it on again). */
+      dontAsk: 'Don’t ask for new accounts',
+    },
+  },
   /** The address book: its contacts, the one chosen, and whose contacts it lists. */
   addressBook: {
     title: 'Address book',
     newContact: 'New contact',
-    backToMail: 'Back to mail',
     /** {key} is the shortcut that opens and closes it. */
-    backToMailTitle: 'Back to mail (Esc · {key})',
     search: 'Search names, addresses, companies…',
     searchLabel: 'Search the address book',
     /** The list, for screen readers. */

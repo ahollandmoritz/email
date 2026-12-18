@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, Match, onCleanup, onMount, Show, Switch } from 'solid-js';
+import { createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, Show, Switch, untrack } from 'solid-js';
 import { startUpdateChecks } from './lib/updates';
 import type { Account, ListSort } from './api';
 import {
@@ -24,12 +24,15 @@ import {
   selectedMessageId,
   selectedSummary,
   selectedThread,
+  keepForMail,
+  keptForMail,
   addingAccount,
   setAddingAccount,
   senderPane,
   setSenderPane,
   mainView,
   setMainView,
+  selectThread,
   setViewSort,
   searchFilter,
   searchSortNow,
@@ -61,11 +64,16 @@ import { Sidebar } from './components/Sidebar';
 import { MessageList, type SearchSpec } from './components/MessageList';
 import { Reader } from './components/Reader';
 import { ConversationReader } from './components/Conversation';
+import { ChatList, setChatOpener } from './components/ChatList';
+import { chatsToChoose, lastOpenChat, watchChats } from './lib/chats';
 import { Resizer } from './components/Resizer';
 import { SenderPane } from './components/SenderPane';
-import { ContactsView } from './components/ContactsView';
+import { ContactCard, ContactList, ContactsSession } from './components/ContactsView';
+import { sourcesToChoose } from './lib/contactSources';
 import { CompactHost } from './components/Compact';
 import { GraphOfferHost, offerGraph } from './components/GraphOffer';
+import { AccountSetupHost, OnboardingHost } from './components/Onboarding';
+import { askAboutAccount } from './lib/onboarding';
 import { AddAccountModal, Onboarding } from './components/AddAccount';
 import { ContextMenuHost, markFolderRead } from './components/ContextMenu';
 import { MessageDragGhost } from './components/MessageDragGhost';
@@ -78,12 +86,33 @@ import { DRAG, platform } from './lib/platform';
 import { t } from './locales';
 
 const SIDEBAR = { min: 180, max: 420, def: 236 };
-const LIST = { min: 300, max: 760, def: 400 };
+/** The list pane's width, each view its own (the edge is far from the buttons that switch
+ *  views, so moving it hides nothing just clicked): mail's under its old key. */
+const LIST = {
+  mail: { min: 300, max: 760, def: 400, key: 'ui.listWidth' },
+  contacts: { min: 240, max: 560, def: 320, key: 'ui.listWidth.contacts' },
+  chats: { min: 240, max: 560, def: 340, key: 'ui.listWidth.chats' },
+};
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 export function App() {
   const [sidebarW, setSidebarW] = createSignal(clamp(loadPref('ui.sidebarWidth', SIDEBAR.def), SIDEBAR.min, SIDEBAR.max));
-  const [listW, setListW] = createSignal(clamp(loadPref('ui.listWidth', LIST.def), LIST.min, LIST.max));
+  const listOf = () => LIST[mainView()];
+  const [listWs, setListWs] = createSignal({
+    mail: clamp(loadPref(LIST.mail.key, LIST.mail.def), LIST.mail.min, LIST.mail.max),
+    contacts: clamp(loadPref(LIST.contacts.key, LIST.contacts.def), LIST.contacts.min, LIST.contacts.max),
+    chats: clamp(loadPref(LIST.chats.key, LIST.chats.def), LIST.chats.min, LIST.chats.max),
+  });
+  const listW = () => listWs()[mainView()];
+  const setListW = (w: number) => {
+    const l = listOf();
+    setListWs({ ...listWs(), [mainView()]: clamp(w, l.min, l.max) });
+  };
+  const contacts = () => mainView() === 'contacts';
+  // The address book with no one's contacts to choose between: its list in the sidebar's place
+  // (`ContactList`'s `aside`), the list pane folded away, the contact taking the rest.
+  // Chats too, with all of them in one account.
+  const listAside = () => sidebarMode() === 'full' && ((contacts() && !sourcesToChoose()) || (mainView() === 'chats' && !chatsToChoose()));
   let readerEl: HTMLElement | undefined;
 
   onMount(() => {
@@ -92,13 +121,36 @@ export function App() {
     initExports();
     startGoogleSync();
     startUpdateChecks();
+    watchChats();
+    setChatOpener(openReader);
   });
+  // Chats is a list of its own over the folder's: what's selected in one isn't in the other.
+  // Coming to Chats opens the chat last open there; back in Mail, what was selected there is.
+  createEffect(
+    on(
+      () => mainView() === 'chats',
+      (inChats) => {
+        if (inChats) {
+          keepForMail(untrack(selectedThread));
+          selectThread(untrack(lastOpenChat));
+        } else selectThread(keptForMail());
+      },
+      { defer: true },
+    ),
+  );
+  // A search is of the mail: from Chats, back to it.
+  createEffect(() => {
+    if (searchKey() != null && untrack(mainView) === 'chats') setMainView('mail');
+  });
+
+  // The folders slid out over the list are Mail's: another view closes them.
+  createEffect(on(mainView, () => setFlyout(false), { defer: true }));
 
   // Ctrl/⌘+1: full ↔ rail · Ctrl/⌘+Shift+1: folder flyout · Ctrl/⌘+G: folder switcher ·
   // Ctrl/⌘+,: settings — plus any single keys given to these in Settings.
   onMount(() => {
     const flyoutKey = () => {
-      if (sidebarMode() === 'rail') setFlyout(flyout() ? false : 'keyboard');
+      if (sidebarMode() === 'rail' && mainView() === 'mail') setFlyout(flyout() ? false : 'keyboard');
     };
     const onKey = (e: KeyboardEvent) => {
       if (document.querySelector('.modal-backdrop')) return;
@@ -112,7 +164,7 @@ export function App() {
       // Ctrl/⌘+F: find in the open message, from anywhere; the search field when none is open.
       if (ready && (platform === 'macos' ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
-        if (mainView() === 'mail' && !multiPicked() && bodyShown()) openFind();
+        if (mainView() !== 'contacts' && !multiPicked() && bodyShown()) openFind();
         else focusSearch();
         return;
       }
@@ -265,12 +317,16 @@ export function App() {
     const k = searchKey();
     return k ? (JSON.parse(k) as SearchSpec) : null;
   });
-  const conversationReader = () => threaded() && !searchActive();
+  const conversationReader = () => mainView() === 'chats' || (threaded() && !searchActive());
 
   const added = (a: Account) => {
     setAddingAccount(false);
     // A Microsoft account: then whether to keep tags and snooze too (a sign-in of their own).
-    void onAccountAdded(a).then(() => offerGraph(a, 'added'));
+    // Then how to set it up (its name, marker, notifications…), once that's answered.
+    void onAccountAdded(a).then(() => {
+      offerGraph(a, 'added');
+      askAboutAccount(a.id);
+    });
   };
 
   const openReader = () => {
@@ -315,8 +371,8 @@ export function App() {
       <Match when={true}>
         <div
           class="app"
-          classList={{ 'rail-mode': sidebarMode() === 'rail', 'with-sender': senderPane() }}
-          style={{ '--sidebar-w': `${sidebarMode() === 'rail' ? RAIL_W : sidebarW()}px`, '--list-w': `${listW()}px` }}
+          classList={{ 'rail-mode': sidebarMode() === 'rail', 'with-sender': senderPane() && !contacts(), 'view-contacts': contacts(), 'list-aside': listAside() }}
+          style={{ '--sidebar-w': `${sidebarMode() === 'rail' ? RAIL_W : sidebarW()}px`, '--list-w': `${listAside() ? 0 : listW()}px` }}
         >
           <div class="pane pane-sidebar">
             <Show
@@ -344,7 +400,7 @@ export function App() {
               <SearchBar />
               <div class="list-stack">
                 {/* The folder list stays mounted (just hidden) during search so clearing restores it exactly. */}
-                <div class="list-layer folder-layer" classList={{ hidden: searchKey() != null }}>
+                <div class="list-layer folder-layer" classList={{ hidden: searchKey() != null || mainView() === 'chats' || contacts() }}>
                   <Show
                     when={folder()}
                     keyed
@@ -362,9 +418,14 @@ export function App() {
                     )}
                   </Show>
                 </div>
+                <Show when={mainView() === 'chats' && !listAside()}>
+                  <div class="list-layer chats-layer">
+                    <ChatList />
+                  </div>
+                </Show>
                 <Show when={searchKey() != null && folder()}>
                   {(f) => (
-                    <div class="list-layer search-layer">
+                    <div class="list-layer search-layer" classList={{ hidden: mainView() === 'chats' || contacts() }}>
                       <MessageList
                         folder={f()}
                         threaded={false}
@@ -375,12 +436,19 @@ export function App() {
                   )}
                 </Show>
               </div>
+              {/* The address book's list, over the mail's (kept as it is underneath), its search
+                  field included: the mail's is for mail. */}
+              <Show when={contacts() && !listAside()}>
+                <div class="list-layer contacts-list-layer">
+                  <ContactList />
+                </div>
+              </Show>
             </div>
             <Resizer
-              label={t('frame.resizeList')}
+              label={contacts() ? t('frame.resizeContacts') : mainView() === 'chats' ? t('frame.resizeChats') : t('frame.resizeList')}
               width={listW}
-              onResize={(w) => setListW(clamp(w, LIST.min, LIST.max))}
-              onDone={() => savePref('ui.listWidth', listW())}
+              onResize={setListW}
+              onDone={() => savePref(listOf().key, listW())}
             />
           </div>
           <div class="pane pane-reader">
@@ -394,21 +462,25 @@ export function App() {
             >
               <MultiPane search={searchActive() ? { folderId: searchSpec()?.folderId ?? null } : undefined} />
             </Show>
-            <Show when={findOpen() && !multiPicked()}>
+            <Show when={findOpen() && !multiPicked() && !contacts()}>
               <FindBar />
             </Show>
             <AttachmentToast />
+            {/* The contact chosen, over the message (kept as it is underneath). */}
+            <Show when={contacts()}>
+              <div class="reader-layer contacts-card-layer">
+                <ContactCard />
+              </div>
+            </Show>
           </div>
-          <Show when={senderPane()}>
+          <Show when={senderPane() && !contacts()}>
             <div class="pane pane-sender">
               <SenderPane />
             </div>
           </Show>
-          {/* Over the mail (kept as it is underneath), beside the sidebar. */}
-          <Show when={mainView() === 'contacts'}>
-            <div class="contacts-layer">
-              <ContactsView />
-            </div>
+          {/* What opening the address book shows, Esc, and so on: wherever its list is. */}
+          <Show when={contacts()}>
+            <ContactsSession />
           </Show>
           <ViewMenuPopover />
           <ManageTagsHost />
@@ -423,6 +495,8 @@ export function App() {
           <SettingsHost />
           <CompactHost />
           <GraphOfferHost />
+          <OnboardingHost />
+          <AccountSetupHost />
           <FolderSwitcherHost />
           <Show when={addingAccount()}>
             <AddAccountModal onAdded={added} onClose={() => setAddingAccount(false)} />

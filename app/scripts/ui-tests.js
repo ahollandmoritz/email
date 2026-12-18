@@ -1014,6 +1014,29 @@ describe('reader', () => {
     }
   });
 
+  test('a layout for a phone held sideways (a query on the frame\'s height) settles: the message doesn\'t flip between its layouts', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&picture' });
+    try {
+      await page.locator('.folder-layer .row', { hasText: 'a layout for a phone held sideways' }).first().click();
+      const frame = page.frameLocator('.card-frame').first();
+      await frame.locator('h1').first().waitFor();
+      await page.waitForTimeout(500);
+      // Its height, ten times over a second: the same each time.
+      const heights = [];
+      for (let i = 0; i < 10; i++) {
+        heights.push(await page.locator('.card-frame').first().evaluate((f) => f.offsetHeight));
+        await page.waitForTimeout(100);
+      }
+      assert.equal(new Set(heights).size, 1, `the frame's height: ${heights}`);
+      // As upright: the frame is as tall as the message, never wider than tall for it.
+      assert.ok(await frame.locator('.upright').isVisible());
+      assert.ok(!(await frame.locator('.sideways').isVisible()));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('in a conversation, a picture at its actual size widens its card; the pane scrolls sideways', async () => {
     const { page, errors, close } = await open({ threaded: true, query: '&picture' });
     try {
@@ -1094,6 +1117,146 @@ describe('a busy sync', () => {
       } finally {
         await page.evaluate(() => window.__stopBusySync());
       }
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe('the setup questions', () => {
+  test('each choice applies as it’s made; Done closes them, and they aren’t asked again', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&onboarding' });
+    try {
+      const dialog = page.locator('.setup-questions');
+      await dialog.waitFor();
+      assert.match(await dialog.locator('.ob-count').textContent(), /1 of 4/);
+      // The theme: applied at once.
+      await dialog.locator('.st-theme', { hasText: 'Dark' }).first().click();
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.scheme), 'dark');
+      // Back stays in its place, hidden, on the first question: Next doesn't move.
+      const nextBox = await dialog.locator('.btn.primary').boundingBox();
+      await dialog.locator('.btn.primary').click();
+      assert.deepEqual(await dialog.locator('.btn.primary').boundingBox(), nextBox);
+      // The keys: each set shows its own.
+      const thunderbird = dialog.locator('.st-level', { hasText: 'Thunderbird' });
+      assert.match(await thunderbird.textContent(), /A archives/);
+      await thunderbird.locator('input').check();
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('ui.keyPreset'))), 'thunderbird');
+      await dialog.locator('.btn.primary').click();
+      // Sender pictures, then this computer: Done.
+      await dialog.locator('.st-level', { hasText: 'Your contacts’ photos' }).locator('input').check();
+      await dialog.locator('.btn.primary').click();
+      await dialog.locator('.btn.primary', { hasText: 'Done' }).click();
+      await dialog.waitFor({ state: 'detached' });
+      // Started again: not asked.
+      await page.reload();
+      await page.locator('.folder-layer .row').first().waitFor();
+      await page.waitForTimeout(2500);
+      assert.equal(await dialog.count(), 0);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.scheme), 'dark');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('an account added: its name, marker and notifications asked; Don’t ask for new accounts stops it', async () => {
+    const { page, errors, close } = await open({
+      threaded: false,
+      query: '&onboarding',
+      // (The questions of the first start answered already.)
+      init: () => localStorage.setItem('onboarding.answered', JSON.stringify(['theme', 'keys', 'pictures', 'computer'])),
+    });
+    try {
+      const add = async (email) => {
+        await page.keyboard.press('ControlOrMeta+,');
+        await page.locator('.settings .st-nav-item', { hasText: 'Accounts' }).click().catch(() => {});
+        await page.getByRole('button', { name: '+ Add account' }).click();
+        await page.fill('input[placeholder="you@example.com"]', email);
+        await page.locator('input[type="password"]').first().fill('pw');
+        await page.getByRole('button', { name: 'Add Account' }).click();
+        await page.waitForSelector(`.sidebar .account-name:has-text("${email}")`, { timeout: 15000 });
+      };
+      await add('ann@mail.example.net');
+      const dialog = page.locator('.account-setup');
+      await dialog.waitFor();
+      assert.match(await dialog.locator('h2').textContent(), /Set up ann@mail\.example\.net/);
+      // Its nickname, saved as on its Settings page.
+      await dialog.locator('input[aria-label="Nickname"]').fill('Ann');
+      await dialog.locator('input[aria-label="Nickname"]').press('Tab');
+      await page.waitForSelector('.sidebar .account-name:has-text("Ann")');
+      assert.equal(await dialog.locator('input[name="notify-new-mail"]').count(), 1);
+      await dialog.locator('.ob-skip').click();
+      await dialog.waitFor({ state: 'detached' });
+      // The next account isn't asked about.
+      await add('bob@mail.example.net');
+      await page.waitForTimeout(1500);
+      assert.equal(await dialog.count(), 0);
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'General' }).click();
+      const ask = page.locator('.st-level', { hasText: 'Ask how to set up each account added' }).locator('input');
+      assert.equal(await ask.isChecked(), false);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Skip closes them for good; Settings › General asks them again', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&onboarding' });
+    try {
+      const dialog = page.locator('.setup-questions');
+      await dialog.waitFor();
+      await dialog.locator('.btn.primary').click();
+      await dialog.locator('.ob-skip').click();
+      await dialog.waitFor({ state: 'detached' });
+      await page.reload();
+      await page.locator('.folder-layer .row').first().waitFor();
+      await page.waitForTimeout(2500);
+      assert.equal(await dialog.count(), 0);
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'General' }).click();
+      await page.getByRole('button', { name: 'Ask them again' }).click();
+      await dialog.waitFor();
+      assert.match(await dialog.locator('.ob-count').textContent(), /1 of 4/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe('a busy sync, archiving', () => {
+  test('a message archived while a slow read is under way doesn’t come back for a moment', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.locator('.folder-layer .row').first().click();
+      const id = await page.locator('.folder-layer .row.selected').getAttribute('data-id');
+      // Reads take 300 ms and the Inbox is reported changed every 50 ms: a read from before the
+      // archive is always under way.
+      await page.evaluate(() => window.__busySync(300, 50));
+      try {
+        await page.waitForTimeout(400);
+        // Watched from before the key: gone, then back.
+        await page.evaluate((id) => {
+          window.__cameBack = false;
+          let gone = false;
+          new MutationObserver(() => {
+            const there = !!document.querySelector(`.folder-layer .row[data-id="${id}"]`);
+            if (!there) gone = true;
+            else if (gone) window.__cameBack = true;
+          }).observe(document.querySelector('.folder-layer'), { childList: true, subtree: true });
+        }, id);
+        await page.keyboard.press('e');
+        await page.locator(`.folder-layer .row[data-id="${id}"]`).waitFor({ state: 'detached' });
+        await page.waitForTimeout(1500);
+        assert.equal(await page.evaluate(() => window.__cameBack), false, 'the archived row came back for a moment');
+      } finally {
+        await page.evaluate(() => window.__stopBusySync());
+      }
+      await page.waitForTimeout(500);
+      assert.equal(await page.locator(`.folder-layer .row[data-id="${id}"]`).count(), 0);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -1346,30 +1509,105 @@ describe('conversation keyboard', () => {
             .map((c) => (c.classList.contains('reveal-row') ? c.querySelector('.reveal-text')?.textContent?.trim() ?? 'hide' : c.classList.contains('card-slot') ? 'card' : null))
             .filter(Boolean),
         );
-      // a conversation with a reply in Sent between two messages
+      // a conversation with hidden messages between two shown ones (not the user's replies in
+      // Sent: those are behind a tab under their card)
       const rows = page.locator('.folder-layer .row');
       let found = null;
-      for (let i = 0; i < 8 && !found; i++) {
+      let at = -1;
+      for (let i = 0; i < 10 && !found; i++) {
         await rows.nth(i).click();
         await page.waitForSelector('.conv-scroll .card-slot');
         await page.waitForTimeout(250);
         const l = await layout();
-        const at = l.indexOf('1 message in Sent');
-        if (at > 0 && l[at - 1] === 'card' && l[at + 1] === 'card') found = l;
+        at = l.findIndex((x, k) => /^\d+ messages? in /.test(x) && l[k - 1] === 'card' && l[k + 1] === 'card');
+        if (at > 0) found = l;
       }
-      assert.ok(found, 'a reply in Sent between two messages');
-      const before = found.slice(0, found.indexOf('1 message in Sent')).filter((x) => x === 'card').length;
+      assert.ok(found, 'hidden messages between two others');
+      const text = found[at];
+      const where = text.replace(/^\d+ messages? in /, '').split(/, | and /);
+      const before = found.slice(0, at).filter((x) => x === 'card').length;
       const cards = found.filter((x) => x === 'card').length;
-      await page.locator('.reveal-row', { hasText: '1 message in Sent' }).getByRole('button', { name: 'Show' }).click();
+      await page.locator('.reveal-row', { hasText: text }).getByRole('button', { name: 'Show' }).click();
       await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length > c, cards);
       // It comes in where its row was: after the same cards.
       const tags = await page.locator('.conv-scroll .card-slot').evaluateAll((slots) => slots.map((s) => (s.querySelector('.cm-folder')?.textContent ?? '').trim()));
-      assert.equal(tags[before], 'Sent', `the Sent reply is card ${before + 1}: ${tags}`);
+      assert.ok(where.includes(tags[before]), `a message in ${where} is card ${before + 1}: ${tags}`);
       // Hide is where the row was, right above it; and brings the row back.
-      assert.equal((await layout())[found.indexOf('1 message in Sent')], 'hide');
+      assert.equal((await layout())[at], 'hide');
       await page.locator('.reveal-row[data-reveal="hide"] .conv-nav').click();
       await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length === c, cards);
       assert.deepEqual(await layout(), found);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('your replies in Sent are behind a tab under the card they answer, by mouse or keyboard; the header shows them all', async () => {
+    const { page, errors, close } = await open({ threaded: true });
+    try {
+      // a conversation with the user's reply in Sent after one of its messages
+      const rows = page.locator('.folder-layer .row');
+      const tab = page.locator('.conv-scroll .cm-seam').first();
+      for (let i = 0; i < 10 && !(await tab.count()); i++) {
+        await rows.nth(i).click();
+        await page.waitForSelector('.conv-scroll .card-slot');
+        await page.waitForTimeout(250);
+      }
+      assert.ok(await tab.count(), 'a reply in Sent after a message');
+      // No row of their own: just the tab, saying what it does, taking no room.
+      assert.equal(await page.locator('.reveal-row', { hasText: 'in Sent' }).count(), 0);
+      assert.match(await tab.getAttribute('aria-label'), /^Your (reply is|\d+ replies are) in Sent: show/);
+      const slot = tab.locator('xpath=..');
+      assert.equal(await slot.evaluate((s) => s.offsetHeight), await slot.locator('.card-msg').evaluate((c) => c.offsetHeight));
+      const slots = page.locator('.conv-scroll .card-slot');
+      const cards = await slots.count();
+      const card = Number(await tab.evaluate((b) => b.closest('.card-slot').dataset.mid));
+      const top = await tab.evaluate((b) => b.getBoundingClientRect().top);
+      // Clicked: the reply under that card, no Hide row; the tab where it was, pressed.
+      await tab.click();
+      await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length > c, cards);
+      const ids = await slots.evaluateAll((ss) => ss.map((x) => Number(x.dataset.mid)));
+      const next = slots.nth(ids.indexOf(card) + 1);
+      assert.equal((await next.locator('.cm-folder').textContent()).trim(), 'Sent');
+      assert.equal(await next.locator('.card-msg.expanded').count(), 1, 'open, to be read');
+      assert.equal(await page.locator('.reveal-row[data-reveal="hide"]').count(), 0);
+      assert.equal(await tab.getAttribute('aria-pressed'), 'true');
+      assert.equal(await tab.evaluate((b) => b.getBoundingClientRect().top), top, 'it stays where it was');
+      // A bar beside it in the right margin, as a change bar (taking no room: the card is as wide
+      // as the slot, the next one 8px under it).
+      const bar = await next.evaluate((x) => {
+        const o = x.getBoundingClientRect();
+        const b = getComputedStyle(x, '::before');
+        const c = x.querySelector('.card-msg').getBoundingClientRect();
+        return { on: b.content !== 'none', width: b.width, pastCard: o.right - parseFloat(b.right) - parseFloat(b.width) > c.right, card: [c.left - o.left, o.right - c.right], gap: x.nextElementSibling ? x.nextElementSibling.getBoundingClientRect().top - o.bottom : 8 };
+      });
+      assert.deepEqual(bar, { on: true, width: '3px', pastCard: true, card: [0, 0], gap: 8 });
+      await tab.click();
+      await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length === c, cards);
+      assert.equal(await page.locator('.conv-scroll .card-slot.in-fold').count(), 0);
+      // The keyboard: the tab is on the way down, after its card; Enter shows, and hides.
+      await page.locator('.conv-scroll .conv-nav').first().focus();
+      const onTab = () => page.evaluate(() => document.activeElement?.classList.contains('cm-seam') ?? false);
+      for (let i = 0; i < 20 && !(await onTab()); i++) await page.keyboard.press('ArrowDown');
+      assert.ok(await onTab(), 'reached with the tab keys');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length > c, cards);
+      assert.ok(await onTab(), 'the focus stays on it');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length === c, cards);
+      // The header: everything elsewhere at once, and back; its width doesn't change.
+      const all = page.locator('.conv-head .conv-all');
+      assert.match(await all.innerText(), /^\d+ more/);
+      const width = await all.evaluate((b) => b.getBoundingClientRect().width);
+      await all.click();
+      await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length > c, cards);
+      assert.equal(await page.locator('.reveal-row[data-reveal="show"]').count(), 0, 'nothing hidden');
+      assert.equal(await tab.getAttribute('aria-pressed'), 'true');
+      assert.equal(await all.evaluate((b) => b.getBoundingClientRect().width), width);
+      assert.equal(await all.locator('span:not(.gone)').innerText(), 'Hide');
+      await all.click();
+      await page.waitForFunction((c) => document.querySelectorAll('.conv-scroll .card-slot').length === c, cards);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -3069,6 +3307,39 @@ describe('settings in every window', () => {
 });
 
 describe('mac title band', () => {
+  test('the sidebar button stays where it is as the sidebar folds and unfolds; on a Mac, under the traffic lights', async () => {
+    for (const query of ['', '&mac']) {
+      const { page, errors, close } = await open({ threaded: false, query });
+      try {
+        const centre = async (sel) => {
+          const b = await page.locator(sel).first().boundingBox();
+          return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
+        };
+        const open_ = await centre('.sidebar-toggle');
+        await page.locator('.sidebar-toggle').click();
+        await page.waitForSelector('.app.rail-mode');
+        await page.waitForTimeout(300);
+        const folded = await centre('.rail-top .rail-btn');
+        assert.deepEqual(open_, folded, `the same place, folded or not${query}`);
+        if (query) {
+          // The band the traffic lights sit in (as far down as the search row beside it) is theirs.
+          const band = await page.locator('.search-bar').first().boundingBox();
+          await page.locator('.rail-top .rail-btn').first().click();
+          await page.waitForSelector('.app:not(.rail-mode)');
+          await page.waitForTimeout(300);
+          for (const b of await page.locator('.sidebar-top button').all()) {
+            assert.ok((await b.boundingBox()).y >= band.y + band.height, 'no button beside the lights');
+          }
+          // The title has room in the row again, as on Linux.
+          assert.equal(await page.locator('.sidebar-top .sidebar-title').evaluate((e) => getComputedStyle(e).visibility), 'visible');
+        }
+        assert.deepEqual(errors, []);
+      } finally {
+        await close();
+      }
+    }
+  });
+
   test('with the sidebar folded, the rail top is the colour of the search row beside it', async () => {
     const { page, errors, close } = await open({ threaded: false, query: '&mac' });
     try {
@@ -4600,6 +4871,44 @@ describe('unsubscribe', () => {
       return [...window.__headerSeen].filter((s) => !s.startsWith('-'));
     });
 
+  /** Where the shown label's text ends (not its box: the labels share the room of the longest). */
+  const textEnd = (within) =>
+    within.evaluate((c) => {
+      const r = document.createRange();
+      r.selectNodeContents(c.querySelector('.unsub-labels > .on'));
+      const b = r.getBoundingClientRect();
+      return { right: Math.round(b.right), top: Math.round(b.top) };
+    });
+  const rightOf = (loc) => loc.evaluate((e) => Math.round(e.getBoundingClientRect().right));
+
+  test('it ends the line: the sender\'s in the reader, under the card\'s buttons in a conversation', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&newsletters' });
+    try {
+      await row(page, 'Example Weekly').click();
+      await hasTextWithin(button(page).locator('.on'), 'Unsubscribe', 4000, 'the button');
+      const line = await rightOf(page.locator('.reader-head .reader-from-line'));
+      const text = await textEnd(page.locator('.reader-head'));
+      assert.ok(line - text.right >= 0 && line - text.right <= 4, `in the reader, at the line's end: ${line} ${JSON.stringify(text)}`);
+    } finally {
+      await close();
+    }
+    const conv = await open({ threaded: true, query: '&newsletters' });
+    try {
+      await row(conv.page, 'Example Weekly').click();
+      const card = conv.page.locator('.card-msg.expanded').last();
+      await hasTextWithin(card.locator('.unsub-btn .on'), 'Unsubscribe', 4000, 'the button');
+      const more = await rightOf(card.locator('.card-acts .act-btn').last());
+      const text = await textEnd(card);
+      assert.ok(Math.abs(more - text.right) <= 6, `in a card, under its last button: ${more} ${JSON.stringify(text)}`);
+      const date = await card.locator('.cm-head-date').evaluate((e) => Math.round(e.getBoundingClientRect().bottom));
+      assert.ok(text.top >= date, `under the date and the buttons: ${date} ${JSON.stringify(text)}`);
+      assert.equal(await card.locator('.reader-from-line .unsub-slot').count(), 0, 'not on the sender\'s line');
+      assert.deepEqual([...errors, ...conv.errors], []);
+    } finally {
+      await conv.close();
+    }
+  });
+
   test('a newsletter has it beside its sender; a personal message and one in Spam have none; nothing in the header moves', async () => {
     const { page, errors, close } = await open({ threaded: false, query: '&newsletters' });
     try {
@@ -4927,6 +5236,14 @@ describe('making and deleting folders', () => {
       await prompt(page).locator('input').fill('receipts');
       await prompt(page).getByRole('button', { name: 'Create' }).click();
       await hasText(prompt(page).locator('.form-error'), 'There\'s already a folder called “Receipts” there.', 'a name taken');
+      // A name Gmail keeps for itself: said why, before anything reaches the server.
+      await prompt(page).locator('input').fill('Chats');
+      await prompt(page).getByRole('button', { name: 'Create' }).click();
+      await hasText(
+        prompt(page).locator('.form-error'),
+        'Gmail keeps the name “Chats” for its own use, so a label can\'t have it (Gmail would show it as “[Imap]/Chats”). Choose another name, such as “My Chats”.',
+        'a name of Gmail\'s',
+      );
       await prompt(page).locator('input').fill('Tax 2026');
       await prompt(page).locator('input').press('Enter');
       await prompt(page).waitFor({ state: 'detached' });
@@ -5482,6 +5799,33 @@ describe('sender pane', () => {
       // Off again, remembered.
       await page.keyboard.press('ControlOrMeta+2');
       assert.equal(await page.locator('.sender-pane').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Select all, then Delete: asked first, as with ⌘/Ctrl+A; the keys stay with the panel', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.fill('.search-field input', 'from:lumengoods');
+      await page.waitForSelector('.search-layer .row');
+      await page.waitForTimeout(400);
+      await page.locator('.search-layer .row').first().click();
+      await page.keyboard.press('ControlOrMeta+2');
+      await page.locator('.sp-row').first().waitFor();
+      await page.locator('.sp-select-all').click();
+      await page.waitForFunction(() => document.querySelectorAll('.sp-row.on').length > 1);
+      // (All of them: more rows than were loaded.)
+      const ids = await page.locator('.sp-row').evaluateAll((rows) => rows.map((r) => r.dataset.id));
+      assert.ok(await page.evaluate(() => !!document.activeElement?.closest('.sender-pane')), `the keys stay in the panel: ${await page.evaluate(() => document.activeElement?.className)}`);
+      await page.keyboard.press('Delete');
+      const ask = page.locator('.modal.confirm');
+      await ask.waitFor({ timeout: 3000 });
+      assert.match(await ask.textContent(), /Delete [\d,]+ messages from /);
+      await ask.locator('button', { hasText: 'Cancel' }).click();
+      await page.waitForTimeout(300);
+      assert.deepEqual(await page.locator('.sp-row').evaluateAll((rows) => rows.map((r) => r.dataset.id)), ids, 'nothing deleted');
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -6154,7 +6498,7 @@ describe('google contacts', () => {
       await page.keyboard.press('Escape');
       // In the address book: theirs marked; a new one can be saved in Google.
       await page.keyboard.press('ControlOrMeta+Shift+b').catch(() => {});
-      if ((await page.locator('.contacts').count()) === 0) await page.locator('.sidebar [aria-label="Address book"]').click();
+      if ((await page.locator('.ct-list').count()) === 0) await page.locator('.sidebar [aria-label="Address book"]').click();
       await page.locator('.ct-row', { hasText: 'Olivia Hart' }).waitFor();
       await page.locator('.ct-row', { hasText: 'Olivia Hart' }).click();
       assert.match(await page.locator('.ct-where-text').textContent(), /Google Contacts/);
@@ -6236,6 +6580,121 @@ describe('contact groups', () => {
     }
   });
 
+  test('a list\'s first group header is there before the groups are counted, so the rows don\'t move down when they are', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.evaluate(() => localStorage.setItem('mock.groupsDelay', '1500'));
+      await page.reload();
+      const first = page.locator('.folder-layer .row[data-id]').first();
+      await first.waitFor();
+      const head = page.locator('.folder-layer .group-head').first();
+      // Before the counts: a header in the first group's place, named after it, doing nothing.
+      assert.match(await head.getAttribute('class'), /\bstand-in\b/);
+      assert.equal(await head.locator('.group-label').innerText(), 'TODAY');
+      const top = (await first.boundingBox()).y;
+      await page.waitForFunction(() => !document.querySelector('.folder-layer .group-head.stand-in'));
+      // Counted: the same header and the rows where they were.
+      assert.equal(await head.locator('.group-label').innerText(), 'TODAY');
+      assert.equal((await first.boundingBox()).y, top);
+      await page.evaluate(() => localStorage.removeItem('mock.groupsDelay'));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('the address book is a view of its own: its list in the list pane, the contact in the reader pane, each with its own list width', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.evaluate(() => {
+        localStorage.setItem('mock.cards', JSON.stringify([{ id: 1, name: 'Jane Doe', emails: ['jane@example.com'], phones: [], company: '', notes: '' }]));
+        localStorage.setItem('mock.google', JSON.stringify({ clientId: 'x.apps.googleusercontent.com', links: [{ accountId: 1, googleEmail: 'john.doe@example.com', synced: 1, error: null, count: 0, groups: [] }] }));
+      });
+      await page.reload();
+      await page.locator('.folder-layer .row').first().waitFor();
+      const box = (sel) => page.locator(sel).boundingBox();
+      const mailList = await box('.pane-list');
+      await page.locator('.sidebar [aria-label="Address book"]').click();
+      await page.locator('.ct-row', { hasText: 'Jane Doe' }).waitFor();
+      await page.waitForTimeout(250); // (the columns slide to its width)
+      // In the panes, not over them; no mail search field or Find bar meanwhile.
+      const list = await box('.pane-list');
+      const ct = await box('.ct-list');
+      assert.equal(Math.round(ct.x), Math.round(list.x));
+      assert.equal(Math.round(ct.width), Math.round(list.width) - 1, 'inside the pane\'s border');
+      assert.ok((await box('.ct-detail')).x >= list.x + list.width - 1, 'the contact in the reader pane');
+      assert.equal(await page.locator('.search-bar').evaluate((e) => getComputedStyle(e).visibility), 'hidden');
+      // Its own width: 320 to start, whatever the mail's; resizing it leaves the mail's alone.
+      assert.equal(Math.round(list.width), 320);
+      const handle = page.locator('[aria-label="Resize contact list"]');
+      const h = await handle.boundingBox();
+      await page.mouse.move(h.x + h.width / 2, h.y + 200);
+      await page.mouse.down();
+      await page.mouse.move(h.x + h.width / 2 + 60, h.y + 200, { steps: 4 });
+      await page.mouse.up();
+      await page.waitForTimeout(250);
+      assert.equal(Math.round((await box('.pane-list')).width), 380);
+      await page.locator('.sidebar [aria-label="Mail"]').click();
+      await page.locator('.ct-list').waitFor({ state: 'detached' });
+      await page.waitForTimeout(250);
+      assert.equal(Math.round((await box('.pane-list')).width), Math.round(mailList.width));
+      // Each kept for next time.
+      await page.reload();
+      await page.locator('.folder-layer .row').first().waitFor();
+      await page.locator('.sidebar [aria-label="Address book"]').click();
+      await page.locator('.ct-list').waitFor();
+      await page.waitForTimeout(250);
+      assert.equal(Math.round((await box('.pane-list')).width), 380);
+      // The view too: the app opens on the one it was left on.
+      await page.reload();
+      await page.locator('.ct-row', { hasText: 'Jane Doe' }).waitFor();
+      assert.equal(await page.locator('.sidebar [aria-label="Address book"]').getAttribute('aria-pressed'), 'true');
+      await page.locator('.sidebar [aria-label="Mail"]').click();
+      await page.locator('.ct-list').waitFor({ state: 'detached' });
+      await page.reload();
+      await page.locator('.folder-layer .row').first().waitFor();
+      assert.equal(await page.locator('.ct-list').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('with no Google account linked, the address book\'s list is in the sidebar, not a lone "All contacts"', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.evaluate(() => {
+        const card = (id, name) => ({ id, name, emails: [`${name.split(' ')[0].toLowerCase()}@example.com`], phones: [], company: '', notes: '' });
+        localStorage.setItem('mock.cards', JSON.stringify([card(1, 'Jane Doe'), card(2, 'Jim Doe')]));
+        localStorage.removeItem('mock.google');
+      });
+      await page.reload();
+      await page.locator('.sidebar [aria-label="Address book"]').click();
+      // Nothing to choose: the first column holds the list, the contact takes the rest.
+      const side = page.locator('.sidebar .ct-list-side');
+      await side.locator('.ct-row', { hasText: 'Jim Doe' }).waitFor();
+      assert.equal(await page.locator('.ct-sources').count(), 0, 'no lone All contacts');
+      assert.equal(await page.locator('.contacts-list-layer').count(), 0, 'not twice');
+      await page.waitForTimeout(250); // (the columns slide)
+      assert.equal(Math.round((await page.locator('.pane-list').boundingBox()).width), 0, 'the list pane folded away');
+      await side.locator('.ct-row', { hasText: 'Jim Doe' }).click();
+      await page.locator('.ct-detail .ct-big').waitFor();
+      assert.equal(await page.locator('.ct-detail .ct-big').inputValue(), 'Jim Doe');
+      await side.locator('.ct-search').fill('jane');
+      assert.deepEqual(await side.locator('.ct-row .ct-name').allTextContents(), ['Jane Doe']);
+      await side.locator('[aria-label="New contact"]').click();
+      await page.locator('.ct-detail .ct-big').waitFor();
+      assert.equal(await page.locator('.ct-detail .ct-big').inputValue(), '');
+      // With the sidebar as a rail: the list in its own column again, and nothing on the rail.
+      await page.locator('.sidebar [aria-label="Collapse sidebar"]').click();
+      await page.locator('.contacts-list-layer .ct-row').first().waitFor();
+      assert.equal(await page.locator('.rail .ct-sources-rail').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('the address book by Google account and group, with each contact\'s groups on its row', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
@@ -6265,7 +6724,7 @@ describe('contact groups', () => {
       // (One way in: the shortcut and the button both toggle it.)
       const openContacts = async () => {
         await page.locator('.sidebar [aria-label="Address book"]').click();
-        await page.locator('.contacts').waitFor();
+        await page.locator('.ct-list').waitFor();
       };
       await page.reload();
       await openContacts();
@@ -6274,7 +6733,7 @@ describe('contact groups', () => {
       await sources.waitFor();
       assert.equal(await page.locator('.sidebar .acct-section, .sidebar [role="tree"]').count(), 0, 'no folders');
       assert.equal(await page.locator('.sidebar-title').textContent(), 'Contacts');
-      assert.equal(await page.locator('.contacts .ct-sources').count(), 0, 'not twice');
+      assert.equal(await page.locator('.ct-list .ct-sources').count(), 0, 'not twice');
       const rows = async () => (await page.locator('.ct-row .ct-name').allTextContents()).map((t) => t.replace(/G$/, '').trim());
       const source = (name) => sources.locator('.ct-source', { hasText: name });
       // Everyone, each with their groups (Starred first; My Contacts not shown).
@@ -6306,13 +6765,29 @@ describe('contact groups', () => {
       assert.deepEqual(await rows(), ['Olivia Hart']);
       // Back to mail with the Mail button: the folders again.
       await page.locator('.sidebar [aria-label="Mail"]').click();
-      await page.locator('.contacts').waitFor({ state: 'detached' });
+      await page.locator('.ct-list').waitFor({ state: 'detached' });
       assert.equal(await page.locator('.sidebar .ct-sources').count(), 0);
       assert.equal(await page.locator('.sidebar-title').textContent(), 'Mailboxes');
-      // With the sidebar as a rail, the address book has the column itself.
+      // No ×: the Mail button is the way back.
+      await openContacts();
+      assert.equal(await page.locator('.ct-list [aria-label="Back to mail"]').count(), 0);
+      // With the sidebar as a rail: the same switch at its top, and whose contacts as its icons
+      // (no column of the address book's own, no folders button: those are Mail's).
       await page.locator('.sidebar [aria-label="Collapse sidebar"]').click();
-      await page.locator('[aria-label="Address book"]').first().click();
-      await page.locator('.contacts .ct-sources').waitFor();
+      const rail = page.locator('.rail');
+      await rail.locator('.ct-sources-rail').waitFor();
+      assert.equal(await page.locator('.ct-list .ct-sources').count(), 0);
+      assert.equal(await rail.locator('[aria-label="Show all folders"]').count(), 0);
+      assert.equal(await rail.locator('[aria-label="Address book"]').getAttribute('aria-pressed'), 'true');
+      await rail.locator('.ct-source-rail[aria-label^="Familie"]').click();
+      assert.deepEqual(await rows(), ['Noah Becker']);
+      assert.equal(await rail.locator('.ct-source-rail.selected').getAttribute('aria-label'), 'Familie · 1 total');
+      // Mail: its folders on the rail again, and the button for all of them.
+      await rail.locator('[aria-label="Mail"]').click();
+      await page.locator('.ct-list').waitFor({ state: 'detached' });
+      await rail.locator('[aria-label="Show all folders"]').waitFor();
+      assert.equal(await rail.locator('.ct-sources-rail').count(), 0);
+      assert.equal(await rail.locator('[aria-label="Mail"]').getAttribute('aria-pressed'), 'true');
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -6665,11 +7140,12 @@ describe('language', () => {
       await page.waitForSelector('.folder-layer .row');
       // The address book.
       await page.locator('.sidebar [aria-label="Adressebog"]').click();
-      assert.equal((await page.locator('.contacts .ct-title').textContent()).trim(), 'Adressebog');
-      await page.locator('.contacts input[placeholder="Søg i navne, adresser, firmaer…"]').waitFor();
-      await page.locator('.contacts [aria-label="Ny kontakt"]').click();
-      await page.locator('.contacts input[aria-label="Navn"]').waitFor();
-      await page.locator('.contacts .ct-field', { hasText: 'Firma' }).waitFor();
+      // (No Google account linked: its list is in the sidebar, under the sidebar's title.)
+      assert.equal((await page.locator('.sidebar-title').textContent()).trim(), 'Kontakter');
+      await page.locator('.ct-list input[placeholder="Søg i navne, adresser, firmaer…"]').waitFor();
+      await page.locator('.ct-list [aria-label="Ny kontakt"]').click();
+      await page.locator('.ct-detail input[aria-label="Navn"]').waitFor();
+      await page.locator('.ct-detail .ct-field', { hasText: 'Firma' }).waitFor();
       await page.getByRole('button', { name: '+ Tilføj et telefonnummer' }).waitFor();
       assert.equal(await page.getByRole('button', { name: 'Gem', exact: true }).count(), 1);
       await page.keyboard.press('Escape');
@@ -6887,6 +7363,36 @@ describe('updates', () => {
       // The sidebar offers the restart too.
       await page.locator('.sf-update').click();
       await page.waitForFunction(() => window.__updateInstalled === '0.1.999');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a Flatpak says it’s updated by installing the next one', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&flatpak' });
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'Troubleshooting' }).click();
+      const updates = page.locator('.st-field', { hasText: 'Updates' });
+      await updates.getByText(/is a Flatpak/).waitFor();
+      assert.match(await updates.textContent(), /flatpak install --user --reinstall/);
+      assert.doesNotMatch(await updates.textContent(), /built on this computer/);
+      assert.equal(await page.locator('.sf-update').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a Flatpak sends you to the system’s settings to make it the mail app', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&flatpak' });
+    try {
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'General' }).click();
+      const field = page.locator('.st-field', { hasText: 'Default mail app' });
+      await field.getByText('Set it in your system’s settings.').waitFor();
+      assert.equal(await field.getByRole('button', { name: /default/i }).count(), 0);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -7123,17 +7629,23 @@ describe('ai apps', () => {
     const { page, errors, context, close } = await open({ threaded: false });
     try {
       await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
-      const labels = async () => (await page.locator('.ctx-menu .vm-item').allTextContents()).map((t) => t.trim());
+      const labels = async () => (await page.locator('.ctx-menu .vm-item .vm-label').allTextContents()).map((t) => t.trim());
+      /** A row's own items: after the action bar's, which end with Tag…. */
+      const rowLabels = async () => {
+        await page.locator('.ctx-menu').waitFor();
+        const all = await labels();
+        return all.slice(all.indexOf('Tag…') + 1);
+      };
       const row = page.locator('.folder-layer .row').first();
       await row.click({ button: 'right' });
-      assert.deepEqual(await labels(), ['Show source…'], 'MCP off: nothing to paste it into');
+      assert.deepEqual(await rowLabels(), ['Show source…'], 'MCP off: nothing to paste it into');
       await page.keyboard.press('Escape');
       await page.keyboard.press('ControlOrMeta+,');
       await page.locator('.st-nav-item', { hasText: 'AI apps' }).click();
       await page.locator('.mcp-master input').check();
       await page.keyboard.press('Escape');
       await row.click({ button: 'right' });
-      assert.deepEqual(await labels(), ['Copy message ID', 'Show source…']);
+      assert.deepEqual(await rowLabels(), ['Copy message ID', 'Show source…']);
       await page.locator('.ctx-menu .vm-item', { hasText: 'Copy message ID' }).click();
       await page.locator('.toast', { hasText: 'Message ID copied' }).waitFor();
       const copied = await page.evaluate(() => navigator.clipboard.readText());
@@ -7154,7 +7666,7 @@ describe('ai apps', () => {
       await page.locator('.mcp-master input').uncheck();
       await page.keyboard.press('Escape');
       await row.click({ button: 'right' });
-      assert.deepEqual(await labels(), ['Show source…']);
+      assert.deepEqual(await rowLabels(), ['Show source…']);
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -7325,6 +7837,24 @@ describe('several messages', () => {
     }
   });
 
+  test('after a click and an arrow, ⇧-arrows start from the row moved to, not the one clicked', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const id = (i) => page.locator('.folder-layer .row').nth(i).getAttribute('data-id');
+      const [two, one] = [await id(2), await id(1)];
+      await page.locator('.folder-layer .row').nth(3).click();
+      await page.keyboard.press('ArrowUp');
+      await page.locator(`.folder-layer .row.selected[data-id="${two}"]`).waitFor();
+      await page.keyboard.press('Shift+ArrowUp');
+      await hasText(page.locator('.multi-pane .reader-subject'), '2 messages selected', 'the row moved to and the next: not the one clicked too');
+      const picked = await page.locator('.folder-layer .row[aria-selected="true"]').evaluateAll((els) => els.map((e) => e.dataset.id).sort());
+      assert.deepEqual(picked, [one, two].sort());
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('⌘/Ctrl+A picks the whole folder, conversations too; ⇧-arrows extend', async () => {
     const { page, errors, close } = await open({ threaded: true });
     try {
@@ -7358,6 +7888,185 @@ describe('several messages', () => {
       assert.equal(await w.locator('.cmp-att-msg').count(), 2);
       assert.match(await w.locator('.cmp-att-msg .cmp-att-name').first().textContent(), /\.eml$/);
       assert.equal(await w.locator('#cmp-subject').inputValue(), 'Fwd: 2 messages');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe("a row's menu", () => {
+  const rows = (page) => page.locator('.folder-layer .row');
+  // (By their labels: an item's key is beside it.)
+  const menuItems = async (page) => (await page.locator('.ctx-menu .vm-item .vm-label').allTextContents()).map((t) => t.trim());
+  const item = (page, name) => page.locator('.ctx-menu .vm-item', { has: page.locator('.vm-label', { hasText: new RegExp(`^${name}$`) }) });
+  const openId = (page) => page.locator('.folder-layer .row.selected').getAttribute('data-id');
+
+  test("near the window's bottom, the menu opens upward, ending at the pointer", async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await rows(page).first().waitFor();
+      const list = await page.locator('.folder-layer').boundingBox();
+      const y = list.y + list.height - 20;
+      await page.mouse.click(list.x + 60, y, { button: 'right' });
+      // Measured once it has opened (it scales up from its corner as it does).
+      await page.locator('.ctx-menu').evaluate((m) => Promise.all(m.getAnimations({ subtree: true }).map((a) => a.finished)));
+      const box = await page.locator('.ctx-menu').boundingBox();
+      assert.ok(Math.abs(box.y + box.height - y) < 2, `the menu ends at the pointer: ${box.y + box.height} vs ${y}`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('the menu opens at once, the core asked meanwhile; what is chosen waits for its answer', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      await page.evaluate(() => localStorage.setItem('mock.selectionDelay', '1200'));
+      await page.reload();
+      await rows(page).nth(0).click();
+      const b = rows(page).nth(2);
+      const bId = await b.getAttribute('data-id');
+      const t0 = Date.now();
+      await b.click({ button: 'right' });
+      await page.locator('.ctx-menu').waitFor();
+      assert.ok(Date.now() - t0 < 600, `the menu, before the core's answer: ${Date.now() - t0} ms`);
+      assert.match((await menuItems(page))[8], /^Mark as (un)?read$/, 'its items from the row');
+      // Chosen at once: done when the answer comes, on that row.
+      await item(page, 'Archive').click();
+      await page.locator(`.folder-layer .row[data-id="${bId}"]`).waitFor({ state: 'detached' });
+      await page.locator('.toast', { hasText: 'Archived' }).waitFor();
+      await page.evaluate(() => localStorage.removeItem('mock.selectionDelay'));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test("right-click a row that isn't open: the action bar's buttons, for that row; the open one stays open", async () => {
+    const { page, errors, close } = await open({ threaded: false, platform: 'linux' });
+    try {
+      await rows(page).nth(0).click();
+      const a = await openId(page);
+      const subject = (await page.locator('.reader .reader-subject').textContent()).trim();
+      const b = rows(page).nth(2);
+      const bId = await b.getAttribute('data-id');
+      await b.click({ button: 'right' });
+      await page.locator('.ctx-menu').waitFor();
+      const items = await menuItems(page);
+      assert.deepEqual(items.slice(0, 8), ['Reply', 'Reply all', 'Forward', 'Forward as attachment', 'Archive', 'Delete', 'Move to…', 'Spam']);
+      assert.match(items[8], /^Mark as (un)?read$/);
+      assert.match(items[9], /^(Un)?[Ss]tar$/);
+      assert.deepEqual(items.slice(10, 12), ['Snooze…', 'Tag…']);
+      assert.equal(items.at(-1), 'Show source…', "the row's own items after them");
+      assert.equal(await page.locator('.ctx-menu .vm-sep').count(), 3, 'a line between the groups');
+      // Each with its key at the right, as the shortcut sheet has it (as Linux shows it: ⌘⇧L on a Mac).
+      assert.equal(await item(page, 'Forward as attachment').locator('kbd').innerText(), 'Ctrl+Shift+L');
+      assert.ok((await item(page, 'Archive').locator('kbd').innerText()).length > 0, 'Archive has its key');
+      assert.equal(await page.locator('.ctx-menu .vm-item', { hasText: 'Show source' }).locator('kbd').count(), 0, "the row's own items have none");
+      const ring = (row) => row.locator('.row-inner').evaluate((e) => getComputedStyle(e).boxShadow);
+      assert.notEqual(await ring(b), 'none', 'the row it is for is ringed');
+      assert.equal(await openId(page), a, 'nothing else opens');
+      await page.keyboard.press('Escape');
+      await page.waitForFunction((id) => getComputedStyle(document.querySelector(`.folder-layer .row[data-id="${id}"] .row-inner`)).boxShadow === 'none', bId);
+      await b.click({ button: 'right' });
+      await item(page, 'Archive').click();
+      await page.locator(`.folder-layer .row[data-id="${bId}"]`).waitFor({ state: 'detached' });
+      await page.locator('.toast', { hasText: 'Archived' }).waitFor();
+      assert.equal(await openId(page), a, 'the open one is still open');
+      assert.equal((await page.locator('.reader .reader-subject').textContent()).trim(), subject);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test("a row's Tag… still open, the row right-clicked again: the menu takes its place", async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const row = rows(page).nth(1);
+      await row.click({ button: 'right' });
+      await item(page, 'Tag…').click();
+      await page.locator('.tag-menu').waitFor();
+      await row.click({ button: 'right' });
+      await page.locator('.ctx-menu').waitFor();
+      await page.locator('.tag-menu').waitFor({ state: 'detached' });
+      // And opened again from it, it's there.
+      await item(page, 'Tag…').click();
+      await page.locator('.tag-menu').waitFor();
+      assert.equal(await page.locator('.ctx-menu').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Forward as attachment: from a row\'s menu, ⇧⌘/Ctrl+L on the open message, and ⇧-click on Forward', async () => {
+    const { page, errors, context, close } = await open({ threaded: false });
+    try {
+      const forwarded = async (start) => {
+        const popup = context.waitForEvent('page');
+        await start();
+        const w = await popup;
+        w.on('pageerror', (e) => errors.push(e.message));
+        await w.locator('.cmp-att-msg').first().waitFor();
+        assert.equal(await w.locator('.cmp-att-msg').count(), 1, 'one message attached');
+        const subject = await w.locator('#cmp-subject').inputValue();
+        assert.match(subject, /^Fwd: /);
+        assert.equal((await w.locator('.cmp-att-msg .cmp-att-name').textContent()).trim(), `${subject.slice(5)}.eml`);
+        assert.equal(await w.locator('.cmp-quote').count(), 0, 'not quoted below as well');
+        await w.close();
+      };
+      await rows(page).nth(1).click({ button: 'right' });
+      await forwarded(() => item(page, 'Forward as attachment').click());
+      await rows(page).nth(0).click();
+      await page.locator('.reader .reader-subject').waitFor();
+      await forwarded(() => page.keyboard.press('ControlOrMeta+Shift+L'));
+      // ⇧-click on the bar's Forward, as its tooltip says.
+      const fwd = page.locator('.reader-band [aria-label="Forward"]');
+      assert.match(await fwd.getAttribute('title'), /\n(⇧|Shift)-click: as an attachment \((⌘⇧L|Ctrl\+Shift\+L)\)$/);
+      await forwarded(() => fwd.click({ modifiers: ['Shift'] }));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test("conversations: right-click one that isn't open, Archive: it goes, the open one stays", async () => {
+    const { page, errors, close } = await open({ threaded: true });
+    try {
+      await rows(page).nth(0).click();
+      const a = await openId(page);
+      await page.locator('.reader .reader-subject').waitFor();
+      const b = rows(page).nth(2);
+      const bId = await b.getAttribute('data-id');
+      await b.click({ button: 'right' });
+      await page.locator('.ctx-menu').waitFor();
+      assert.deepEqual((await menuItems(page)).slice(0, 4), ['Reply', 'Reply all', 'Forward', 'Forward as attachment']);
+      await item(page, 'Archive').click();
+      await page.locator(`.folder-layer .row[data-id="${bId}"]`).waitFor({ state: 'detached' });
+      await page.locator('.toast', { hasText: /^Archived/ }).waitFor();
+      assert.equal(await openId(page), a, 'the open one is still open');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('right-click one of several picked: the menu is for all of them', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      const ids = [await rows(page).nth(0).getAttribute('data-id'), await rows(page).nth(1).getAttribute('data-id')];
+      await rows(page).nth(0).click();
+      await rows(page).nth(1).click({ modifiers: ['ControlOrMeta'] });
+      await hasText(page.locator('.multi-pane .reader-subject'), '2 messages selected', 'two picked');
+      await rows(page).nth(1).click({ button: 'right' });
+      await page.locator('.ctx-menu').waitFor();
+      const items = await menuItems(page);
+      assert.deepEqual(items.slice(0, 2), ['Forward as attachments', 'Archive'], 'no Reply for several');
+      await item(page, 'Archive').click();
+      for (const id of ids) await page.locator(`.folder-layer .row[data-id="${id}"]`).waitFor({ state: 'detached' });
+      await page.locator('.toast', { hasText: 'Archived 2 messages' }).waitFor();
       assert.deepEqual(errors, []);
     } finally {
       await close();
@@ -7672,6 +8381,30 @@ describe('favorite folders', () => {
     }
   });
 
+  test('folding the sidebar into the rail keeps its top buttons in the same order', async () => {
+    const { page, errors, close } = await open({ threaded: false });
+    try {
+      // The sidebar button, Mail, the address book: left to right there, top to bottom on the rail.
+      const kinds = (labels) => labels.map((l) => (/sidebar/i.test(l) ? 'sidebar' : l));
+      const sidebar = await page.locator('.sidebar-top button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
+      assert.deepEqual(kinds(sidebar), ['sidebar', 'Mail', 'Address book']);
+      // And the sidebar button where the rail's is, so it stays under the pointer either way.
+      const centre = async (sel) => {
+        const b = await page.locator(sel).boundingBox();
+        return [Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)];
+      };
+      const before = await centre('.sidebar [aria-label="Collapse sidebar"]');
+      await page.locator('.sidebar [aria-label="Collapse sidebar"]').click();
+      await page.waitForTimeout(250); // (the columns slide)
+      const rail = await page.locator('.rail-top button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
+      assert.deepEqual(kinds(rail), kinds(sidebar));
+      assert.deepEqual(await centre('.rail [aria-label="Expand sidebar"]'), before);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('the rail shows pinned folders above the account markers', async () => {
     const { page, errors, close } = await open({ threaded: false });
     try {
@@ -7875,12 +8608,12 @@ describe('address book', () => {
       await page.locator('.folder-layer .row').first().click();
       await page.locator('.pane-reader .reader-subject').waitFor();
       await page.locator('button[aria-label="Address book"]').click();
-      await page.locator('.contacts').waitFor();
+      await page.locator('.ct-list').waitFor();
       await page.locator('button[aria-label="New contact"]').click();
       await page.locator('.ct-big').fill('Nobody Atall');
       await page.locator('input[aria-label="Email 1"]').fill('nobody@nowhere.example');
-      await page.locator('.contacts button', { hasText: 'Show mail' }).click();
-      await page.locator('.contacts').waitFor({ state: 'detached' });
+      await page.locator('.ct-detail button', { hasText: 'Show mail' }).click();
+      await page.locator('.ct-list').waitFor({ state: 'detached' });
       await hasText(page.locator('.search-layer .list-empty-title'), 'No results', 'no results');
       await page.locator('.reader-empty').waitFor();
       assert.equal(await page.locator('.pane-reader .reader-subject, .pane-reader .conv-view').count(), 0, 'nothing from before the search');
@@ -7888,10 +8621,10 @@ describe('address book', () => {
       // From the address book, Mail brings back the folders, and a folder its mail.
       await page.keyboard.press('Escape');
       await page.locator('button[aria-label="Address book"]').click();
-      await page.locator('.contacts').waitFor();
+      await page.locator('.ct-list').waitFor();
       assert.equal(await page.locator('.sidebar button.folder').count(), 0, 'the sidebar lists contacts');
       await page.locator('.sidebar button[aria-label="Mail"]').click();
-      await page.locator('.contacts').waitFor({ state: 'detached' });
+      await page.locator('.ct-list').waitFor({ state: 'detached' });
       await page.locator('.sidebar button.folder').nth(1).click();
       assert.equal(await page.locator('button[aria-label="Address book"]').getAttribute('aria-pressed'), 'false');
       assert.deepEqual(errors, []);
@@ -7907,14 +8640,14 @@ describe('address book', () => {
       const from = (await page.locator('.folder-layer .row.selected .row-from').textContent()).trim();
       await page.keyboard.press('ControlOrMeta+2');
       await page.locator('.sp-card', { hasText: 'Add to contacts' }).click();
-      await page.locator('.contacts').waitFor();
+      await page.locator('.ct-list').waitFor();
       assert.equal(await page.locator('.ct-big').inputValue(), from, 'prefilled with the sender');
       await page.locator('.ct-big').fill(`${from} (work)`);
       await page.locator('.ct-field', { hasText: 'Company' }).locator('input').fill('Acme');
       await page.locator('.ct-actions button', { hasText: 'Save' }).click();
       await hasText(page.locator('.ct-row .ct-name').first(), `${from} (work)`, 'listed');
       await page.keyboard.press('Escape');
-      await page.locator('.contacts').waitFor({ state: 'detached' });
+      await page.locator('.ct-list').waitFor({ state: 'detached' });
       await hasText(page.locator('.sp-card'), 'In contacts', 'the panel knows them now');
 
       const popup = context.waitForEvent('page');
@@ -7957,8 +8690,7 @@ describe('contact pictures', () => {
       // Pictures off: the rows go back to text only, like the mail list.
       await page.evaluate(() => localStorage.setItem('ui.senderPictures', 'false'));
       await page.reload();
-      await page.waitForSelector('.folder-layer .row');
-      await page.locator('button[aria-label="Address book"]').click();
+      // (The app opens on the address book again: it was left on it.)
       await page.locator('.ct-row', { hasText: 'Olivia Hart' }).waitFor();
       assert.equal(await page.locator('.ct-row .avatar').count(), 0, 'no avatars with pictures off');
       assert.deepEqual(errors, []);
@@ -8430,6 +9162,7 @@ describe('answering inline', () => {
   });
 });
 
+
 describe('swiping a row sideways', () => {
   /** Two fingers (a trackpad) or one on a Magic Mouse: a run of horizontal wheel events over the
    *  row, as many pixels as `total` (a negative number is the other way). */
@@ -8839,6 +9572,1376 @@ describe('swiping a row sideways', () => {
       await page.waitForTimeout(800);
       const after = await ids();
       assert.equal(before.filter((i) => !after.includes(i)).length, 2, `two rows went, one for each swipe (${before} → ${after})`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+describe('a conversation as a chat', () => {
+  /** The bubbles' texts, in order, and whose each one is. */
+  const bubbles = (page) =>
+    page.locator('.chat-row').evaluateAll((rows) => rows.map((r) => [r.classList.contains('mine') ? 'me' : 'them', r.querySelector('.chat-bubble').innerText.trim()]));
+  const openChat = async (page, subject) => {
+    await page.locator('.row', { hasText: subject }).first().click();
+    await page.locator('.conv-head .chat-switch').click();
+    await page.locator('.chat-row').first().waitFor();
+    await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+    // Older ones come in above, a few at a time, until the chat is filled: until they stop.
+    for (let last = -1, k = await page.locator('.chat-row').count(); k !== last; ) {
+      last = k;
+      await page.waitForTimeout(300);
+      k = await page.locator('.chat-row').count();
+    }
+  };
+
+  test('each message shows only what it adds, whatever quoted it; the switch suggests it, and it is remembered', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await page.locator('.row', { hasText: 'Saturday' }).first().click();
+      // It reads like a chat: the switch says so, but nothing changes by itself.
+      const sw = page.locator('.conv-head .chat-switch');
+      await page.locator('.conv-head .chat-switch.suggest').waitFor();
+      assert.equal(await page.locator('.chat').count(), 0);
+      await sw.click();
+      await page.locator('.chat-row').nth(6).waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      // Gmail's quote (John's), a plain-text program's "> " (Jane's), Outlook's header block: all
+      // left out, and so is the "Jane" Jane ends every message with.
+      assert.deepEqual(await bubbles(page), [
+        ['them', 'Hi John,\n\nAre you still up for the farmers market on Saturday? It’s the apple festival this weekend.'],
+        ['me', 'Absolutely! What time were you thinking?'],
+        ['them', 'How about 9, before it gets crowded?'],
+        ['me', '9 works. I’ll bring the big basket 🧺'],
+        ['them', 'Also, do you mind if we stop by the bakery after? I promised Mom a loaf of their sourdough. This is the one:'],
+        ['me', 'Not at all. Get two, one’s for us 😄'],
+        ['them', 'Deal. See you at 9 by the fountain! Here’s the map: https://maps.example.com/market'],
+      ]);
+      // Its attachment under its bubble; the link a link.
+      await page.locator('.chat-row').nth(4).locator('.att-chip, .chip', { hasText: 'sourdough.jpg' }).first().waitFor();
+      assert.equal(await page.locator('.chat-row').nth(6).locator('a[href="https://maps.example.com/market"]').count(), 1);
+      // The whole message, and back.
+      const second = page.locator('.chat-row').nth(1);
+      await second.hover();
+      await second.locator('.chat-more').click();
+      await second.locator('.chat-bubble', { hasText: 'wrote:' }).waitFor();
+      await second.locator('.chat-more').click();
+      await second.locator('.chat-bubble', { hasText: 'wrote:' }).waitFor({ state: 'detached' });
+      // Remembered for this conversation.
+      await page.reload();
+      await page.locator('.row', { hasText: 'Saturday' }).first().click();
+      await page.locator('.chat-row').nth(6).waitFor();
+      assert.equal(await sw.getAttribute('aria-checked'), 'true');
+      // Off: the messages as cards again.
+      await sw.click();
+      await page.locator('.conv-cards .card-msg').first().waitFor();
+      assert.equal(await page.locator('.chat').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Chats: every conversation shown as a chat, from the sidebar, with how many have unread mail; they stay in their folders', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      const button = page.locator('.sidebar-top-btns button[aria-label^="Chats"]');
+      // None yet: no button.
+      await page.locator('.row', { hasText: 'Saturday' }).first().waitFor();
+      assert.equal(await button.count(), 0);
+      await openChat(page, 'Saturday');
+      await button.waitFor();
+      await openChat(page, 'Hike on Sunday?');
+      // Chats: the list over the folder's, the newest first, each with its subject (no "Re:")
+      // and people; the sidebar's all of them.
+      await button.click();
+      assert.equal(await button.getAttribute('aria-pressed'), 'true');
+      const rows = page.locator('.chat-list-row');
+      await page.waitForFunction(() => document.querySelectorAll('.chat-list-row').length === 2);
+      assert.equal(await page.locator('.folder-layer').evaluate((e) => getComputedStyle(e).visibility), 'hidden');
+      assert.deepEqual((await rows.locator('.chat-list-subject').allInnerTexts()).sort(), ['Hike on Sunday?', 'Saturday']);
+      // Each: its subject first, then the others in it (never the user, however their name is
+      // written), then the newest message, with who wrote it when there are several others.
+      const saturday = rows.filter({ hasText: 'Saturday' });
+      assert.match(await saturday.locator('.chat-list-text').innerText(), /^Saturday\n/);
+      assert.equal(await saturday.locator('.chat-list-people').innerText(), 'Jane Doe');
+      assert.equal(await saturday.locator('.chat-list-pics .avatar').count(), 1);
+      const hike = rows.filter({ hasText: 'Hike' });
+      const people = await hike.locator('.chat-list-people').innerText();
+      assert.doesNotMatch(people, /John/);
+      assert.deepEqual(people.split(', ').sort(), ['Jane Doe', 'Jim Doe']);
+      assert.equal(await hike.locator('.chat-list-pics.group').count(), 1, 'two of the others');
+      assert.match(await hike.locator('.chat-list-snippet').innerText(), /^(Jane|Jim): /);
+      // All in one account, so no account to choose: the list is in the sidebar's place, the
+      // list pane folded away, and the rail would show nothing of Chats' own.
+      assert.equal(await page.locator('.sidebar .chat-list-side').count(), 1);
+      assert.equal(await page.locator('.sidebar .chat-accounts').count(), 0);
+      await page.waitForTimeout(250); // (the columns slide)
+      assert.equal(Math.round((await page.locator('.pane-list').boundingBox()).width), 0);
+      // Opened: as a chat.
+      await rows.filter({ hasText: 'Saturday' }).click();
+      await page.locator('.chat .chat-row').first().waitFor();
+      // A reply coming in: the button counts the chat (from Mail too), and the Inbox still has it.
+      await page.locator('.sidebar-top-btns button[aria-label="Mail"]').click();
+      await page.locator('.folder-layer .row', { hasText: 'Saturday' }).first().waitFor();
+      // Back in Mail, what was selected there is again (Hike, opened last before Chats), not
+      // the chat opened in Chats.
+      await page.locator('.folder-layer .row.selected', { hasText: 'Hike on Sunday?' }).waitFor();
+      assert.equal(await page.locator('.folder-layer .row.selected').count(), 1);
+      // A sync pass that finds nothing new doesn't read the list again: it says "folders
+      // changed" each time, and with many folders that kept the list being read.
+      const reads = await page.evaluate(() => window.__chatListReads());
+      for (let i = 0; i < 5; i++) {
+        await page.evaluate(() => window.__countsChecked());
+        await page.waitForTimeout(100);
+      }
+      await page.waitForTimeout(400);
+      assert.equal(await page.evaluate(() => window.__chatListReads()), reads);
+      await page.evaluate(() => window.__chatArrival('Saturday', 'Running late, ten minutes'));
+      await button.locator('.rail-badge', { hasText: '1' }).waitFor();
+      assert.match(await button.getAttribute('aria-label'), /^Chats, 1 with unread messages$/);
+      await page.locator('.folder-layer .row.unread', { hasText: 'Saturday' }).first().waitFor();
+      // Kept by the server: still chats after a reload.
+      await page.reload();
+      await button.waitFor();
+      await button.click();
+      await page.waitForFunction(() => document.querySelectorAll('.chat-list-row').length === 2);
+      // The chat last open in Chats opens again on coming back, after a restart too.
+      await page.locator('.chat-list-row.selected', { hasText: 'Saturday' }).waitFor();
+      await page.locator('.chat .chat-row').first().waitFor();
+      // Left on Chats, the app opens on it again, with that chat; Mail still has its own.
+      await page.reload();
+      await page.locator('.chat-list-row.selected', { hasText: 'Saturday' }).waitFor();
+      assert.equal(await button.getAttribute('aria-pressed'), 'true');
+      await page.locator('.conv-head', { hasText: 'Saturday' }).waitFor();
+      await page.locator('.sidebar-top-btns button[aria-label="Mail"]').click();
+      await page.locator('.folder-layer .row.selected', { hasText: 'Hike on Sunday?' }).waitFor();
+      await button.click();
+      await page.locator('.chat-list-row.selected', { hasText: 'Saturday' }).waitFor();
+      // Off: no longer in Chats, still in its folder.
+      await page.locator('.chat-list-row', { hasText: 'Hike' }).click();
+      const sw = page.locator('.conv-head .chat-switch');
+      await page.locator('.conv-head', { hasText: 'Hike' }).waitFor();
+      await page.locator('.chat .chat-row').first().waitFor();
+      await page.waitForFunction(() => document.querySelector('.conv-head .chat-switch')?.getAttribute('aria-checked') === 'true');
+      await sw.click();
+      // Still listed while it's open (the switch can turn it back on); gone once another is chosen.
+      await page.locator('.conv-view .card-slot').first().waitFor();
+      await page.waitForTimeout(500);
+      assert.equal(await page.locator('.chat-list-row').count(), 2);
+      await page.locator('.chat-list-row', { hasText: 'Saturday' }).click();
+      await page.waitForFunction(() => document.querySelectorAll('.chat-list-row').length === 1);
+      await page.locator('.sidebar-top-btns button[aria-label="Mail"]').click();
+      await page.locator('.folder-layer .row', { hasText: 'Hike on Sunday?' }).first().waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Chats: a chat turned off there stays listed while it is open, so it can be turned back on; when the account chosen has none left, all chats again', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      // A chat in each of two accounts.
+      await page.locator('.row', { hasText: 'Saturday' }).first().waitFor();
+      await openChat(page, 'Saturday');
+      const second = page.locator('.sidebar .account').nth(1);
+      await second.locator('.folder', { hasText: 'Inbox' }).first().click();
+      await page.locator('.folder-layer .row').first().click();
+      await page.locator('.conv-head .chat-switch').click();
+      await page.locator('.chat-row').first().waitFor();
+      // Chats: both accounts to choose from; the second one's only.
+      await page.locator('.sidebar-top-btns button[aria-label^="Chats"]').click();
+      const accounts = page.locator('.sidebar .chat-accounts .folder');
+      await page.waitForFunction(() => document.querySelectorAll('.sidebar .chat-accounts .folder').length === 3);
+      await accounts.nth(2).click();
+      await page.waitForFunction(() => document.querySelectorAll('.chat-list-row').length === 1);
+      // Its chat turned off: shown as cards, and still listed, its account too, while it's open.
+      const row = page.locator('.chat-list-row').first();
+      const subject = (await row.locator('.chat-list-subject').innerText()).trim();
+      await row.click();
+      await page.locator('.chat-row').first().waitFor();
+      await page.locator('.conv-head .chat-switch').click();
+      await page.locator('.conv-view .card-slot').first().waitFor();
+      await page.waitForTimeout(500); // (the list reloaded)
+      assert.equal(await page.locator('.chat-list-row').count(), 1);
+      assert.equal(await page.locator('.chat-list-row.selected .chat-list-subject').innerText(), subject);
+      assert.equal(await accounts.count(), 3);
+      // On again: a chat, as it was.
+      await page.locator('.conv-head .chat-switch').click();
+      await page.locator('.chat-row').first().waitFor();
+      assert.equal(await page.locator('.chat-list-row').count(), 1);
+      // Off, and Chats left: it's gone. Chats are left in one account only, so the list is in the
+      // sidebar, and it's all of them again, not still that account's (none).
+      await page.locator('.conv-head .chat-switch').click();
+      await page.locator('.conv-view .card-slot').first().waitFor();
+      await page.locator('.sidebar-top-btns button[aria-label="Mail"]').click();
+      await page.locator('.sidebar-top-btns button[aria-label^="Chats"]').click();
+      await page.locator('.sidebar .chat-list-side .chat-list-row', { hasText: 'Saturday' }).waitFor();
+      assert.equal(await page.locator('.chat-list-row').count(), 1);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('signatures that aren\'t learned go: one under a sign-off and the sender\'s name, and one in a signature container; a quote header without colons too', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      const got = await bubbles(page);
+      assert.deepEqual(
+        got.map(([who, text]) => [who, text.replace(/\s+/g, ' ')]),
+        [
+          ['them', 'Hi John, The seed library opens on Thursday. Could you bring the tomato seeds?'],
+          ['me', 'Sure, I’ll bring two packets.'],
+          ['them', 'Perfect, thanks!'],
+          // eM Client's quote header (no colons, under a rule) goes with the quote; the P.S. stays.
+          ['them', 'One more thing. P.S. The library is in the old barn.'],
+        ],
+      );
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a reply of only an emoji is a reaction on the bubble it answers; clicked, they show as messages, and the badge stays put', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      const chips = (text) => page.locator('.chat-row', { hasText: text }).locator('.chat-reacts');
+      await chips('Get two').waitFor();
+      // Not bubbles of their own: Jane's ❤️ (signed, as all hers) on John's, John's 👍 on her
+      // last, which answered John's before her ❤️.
+      const texts = (await bubbles(page)).map(([, text]) => text);
+      assert.equal(texts.length, 7);
+      assert.ok(!texts.some((x) => /^(❤️|👍)$/.test(x)), texts.join(' | '));
+      assert.equal((await chips('Get two').innerText()).trim(), '❤️');
+      assert.match(await chips('Get two').locator('.chat-react').getAttribute('title'), /^Jane Doe reacted with ❤️\nClick to show them as messages$/);
+      assert.equal((await chips('by the fountain').innerText()).trim(), '👍');
+      assert.equal(await chips('by the fountain').locator('.chat-react.own').count(), 1);
+      // Over the bubble's corner, taking no room.
+      assert.equal(await chips('Get two').evaluate((e) => getComputedStyle(e.closest('.chat-reacts-at')).position), 'absolute');
+      // The box still answers Jane's last message, not a reaction.
+      assert.equal(await page.locator('.chat-box textarea').getAttribute('placeholder'), 'Reply to Jane…');
+      // Clicked: the reaction as a message too, where it came; the chips where they were.
+      const before = await chips('Get two').evaluate((e) => e.getBoundingClientRect().top);
+      await chips('Get two').click();
+      await page.locator('.chat-row:not(.mine) .chat-bubble', { hasText: /^❤️$/ }).waitFor();
+      assert.equal(await chips('Get two').getAttribute('aria-pressed'), 'true');
+      assert.ok(Math.abs((await chips('Get two').evaluate((e) => e.getBoundingClientRect().top)) - before) < 1);
+      assert.equal((await bubbles(page)).length, 8);
+      await chips('Get two').click();
+      await page.locator('.chat-bubble', { hasText: /^❤️$/ }).waitFor({ state: 'detached' });
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a reaction coming in while the chat is open goes straight onto its bubble, never a bubble first', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      const rows = await page.locator('.chat-row').count();
+      // Every change to the chat watched: a bubble for it at any moment would add a row.
+      await page.evaluate((n) => {
+        window.__rowsSeen = n;
+        new MutationObserver(() => {
+          window.__rowsSeen = Math.max(window.__rowsSeen, document.querySelectorAll('.chat-row').length);
+        }).observe(document.querySelector('.chat-log'), { childList: true, subtree: true });
+      }, rows);
+      // Jane's 👏 to Jim's last, its body not downloaded yet as it arrives.
+      assert.ok(await page.evaluate(() => window.__chatArrival('Seed library', '👏\n\nJane')));
+      const chips = page.locator('.chat-row', { hasText: 'One more thing' }).locator('.chat-reacts');
+      await chips.waitFor();
+      assert.equal((await chips.innerText()).trim(), '👏');
+      await page.waitForTimeout(300);
+      assert.equal(await page.evaluate(() => window.__rowsSeen), rows, 'shown as a bubble on the way');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('what the box answers stays the message it answered when writing began, though a newer one comes in', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      const read = Number(await page.locator('.chat-row', { hasText: 'by the fountain' }).getAttribute('data-mid'));
+      const box = page.locator('.chat-box textarea');
+      await box.click();
+      await page.keyboard.type('👍');
+      // Jane writes again meanwhile.
+      const newer = await page.evaluate(() => window.__chatArrival('Saturday', 'Oh, and bring cash for the bakery!\n\nJane'));
+      await page.locator('.chat-row', { hasText: 'bring cash' }).waitFor();
+      const lastSent = () =>
+        page.evaluate(() => {
+          const all = Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft);
+          return all[all.length - 1];
+        });
+      await box.press('Enter');
+      // A reaction once its copy is in: its Undo beside the reactions on the bubble it answers.
+      await page.locator(`.chat-row[data-mid="${read}"] .chat-react-undo`).waitFor();
+      // The 👍 answers what was read when it was written, not what came in meanwhile.
+      assert.equal((await lastSent()).replyingTo, read);
+      // The box empty again: the next reply answers the newest.
+      await box.click();
+      await page.keyboard.type('Will do');
+      await box.press('Enter');
+      await page.waitForFunction((n) => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length >= n, 2);
+      assert.equal((await lastSent()).replyingTo, newer);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a long chat reads only what fills it, newest first; scrolled up, older ones come in above, what was in sight staying put', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await page.setViewportSize({ width: 1400, height: 700 });
+      await openChat(page, 'Book club');
+      const scroll = page.locator('.chat-scroll');
+      const rows = page.locator('.chat-row');
+      // Settled: as many as fill the chat and a screen more, not all 30, the newest at the end.
+      await page.waitForFunction(() => {
+        const el = document.querySelector('.chat-scroll');
+        return el.scrollHeight >= el.clientHeight * 2 && !document.querySelector('.chat-bubble.loading');
+      });
+      await page.waitForTimeout(300);
+      const n = await rows.count();
+      assert.ok(n >= 5 && n < 30, `${n} bubbles`);
+      assert.match(await rows.last().innerText(), /Book club note 30:/);
+      // Read: those shown, and the one before the oldest (what it's compared with); not the rest.
+      const read = await page.evaluate(() => window.__bodiesRead().length);
+      assert.ok(read <= n + 2, `${read} bodies read for ${n} bubbles`);
+      // Each still shows only what it adds.
+      assert.equal(await page.locator('.chat-quote').count(), 0);
+      // Scrolled to the top: older ones come in above, the bubble that was at the top staying
+      // where it was on screen.
+      const top = await rows.first().getAttribute('data-mid');
+      const before = await scroll.evaluate((el, id) => {
+        el.scrollTop = 0;
+        return document.querySelector(`.chat-row[data-mid="${id}"]`).getBoundingClientRect().top;
+      }, top);
+      await page.waitForFunction((k) => document.querySelectorAll('.chat-row').length > k, n);
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      await page.waitForTimeout(200);
+      const after = await page.locator(`.chat-row[data-mid="${top}"]`).evaluate((e) => e.getBoundingClientRect().top);
+      assert.ok(Math.abs(after - before) < 2, `moved from ${before} to ${after}`);
+      // And so on, up to the first.
+      for (let i = 0; i < 10 && !(await page.locator('.chat-row', { hasText: 'Book club note 1:' }).count()); i++) {
+        await scroll.evaluate((el) => (el.scrollTop = 0));
+        await page.waitForTimeout(250);
+      }
+      assert.equal(await rows.count(), 30);
+      assert.equal(await page.locator('.chat-quote').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('scrolled back through a long chat, older ones take the room kept for them: the scroll is never set meanwhile, so a flick goes on', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await page.setViewportSize({ width: 1400, height: 700 });
+      await openChat(page, 'Book club');
+      const scroll = page.locator('.chat-scroll');
+      const rows = page.locator('.chat-row');
+      await page.waitForFunction(() => {
+        const el = document.querySelector('.chat-scroll');
+        return el.scrollHeight >= el.clientHeight * 2 && !document.querySelector('.chat-bubble.loading');
+      });
+      await page.waitForTimeout(300);
+      const n = await rows.count();
+      assert.ok(n < 30, `${n} bubbles`);
+      // Room is kept above for the rest, so the scroll bar is about as long as the whole chat.
+      const room = () => page.locator('.chat-before').evaluate((e) => e.offsetHeight);
+      assert.ok((await room()) > 0, 'room kept for the older ones');
+      // Every time the chat sets the scroll itself, counted (WebKitGTK stops a flick there).
+      await scroll.evaluate((el) => {
+        const d = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+        window.__scrollSets = 0;
+        Object.defineProperty(el, 'scrollTop', { configurable: true, get() { return d.get.call(this); }, set(v) { window.__scrollSets++; d.set.call(this, v); } });
+      });
+      // Where a bubble shown now is in the chat (not on screen, which the wheel moves).
+      const first = await rows.first().getAttribute('data-mid');
+      const at = () => page.locator(`.chat-row[data-mid="${first}"]`).evaluate((e) => e.getBoundingClientRect().top + e.closest('.chat-scroll').scrollTop);
+      const was = await at();
+      // Up with the wheel, as a user does, until older ones have come in above.
+      const box = await scroll.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      for (let i = 0; i < 40 && (await rows.count()) === n; i++) {
+        await page.mouse.wheel(0, -150);
+        await page.waitForTimeout(60);
+      }
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      await page.waitForTimeout(100);
+      assert.ok((await rows.count()) > n, 'older ones came in');
+      assert.equal(await page.evaluate(() => window.__scrollSets), 0, 'the scroll was never set');
+      assert.ok(Math.abs((await at()) - was) < 1, 'what was shown stayed where it was');
+      // All the way up: once all are in and the scrolling stops, the room left over above the
+      // view goes (what's in sight staying put), and what's left of it has no faint bubbles.
+      for (let i = 0; i < 200 && (await rows.count()) < 30; i++) {
+        await page.mouse.wheel(0, -300);
+        await page.waitForTimeout(60);
+      }
+      assert.equal(await rows.count(), 30);
+      await page.locator('.chat-before.done').waitFor();
+      await page.waitForFunction(() => document.querySelector('.chat-before').offsetHeight === 0 || document.querySelector('.chat-scroll').scrollTop === 0);
+      // Down a little, off it: the rest goes.
+      await page.mouse.wheel(0, 2000);
+      await page.waitForFunction(() => document.querySelector('.chat-before').offsetHeight === 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a long chat opened again reads no more than the first time, though its bodies are in at once', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await page.setViewportSize({ width: 1400, height: 700 });
+      await openChat(page, 'Book club');
+      await page.waitForTimeout(500);
+      const n = await page.locator('.chat-row').count();
+      const read = await page.evaluate(() => window.__bodiesRead().length);
+      // Another conversation, then back: it opens as a chat, as it was.
+      await page.locator('.row', { hasText: 'Saturday' }).first().click();
+      await page.locator('.chat-row').first().waitFor({ state: 'detached' });
+      await page.locator('.row', { hasText: 'Book club' }).first().click();
+      await page.locator('.chat-row').first().waitFor();
+      await page.waitForTimeout(500);
+      const again = await page.locator('.chat-row').count();
+      assert.ok(again < 30 && again <= n + 5, `${again} bubbles, ${n} the first time`);
+      const now = await page.evaluate(() => window.__bodiesRead().length);
+      assert.ok(now <= read + 5, `${now} bodies read, ${read} the first time`);
+      assert.match(await page.locator('.chat-row').last().innerText(), /Book club note 30:/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('older ones coming in slowly above: what was in sight stays put until they are all in', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await page.setViewportSize({ width: 1400, height: 700 });
+      await openChat(page, 'Book club');
+      await page.waitForTimeout(500);
+      const rows = page.locator('.chat-row');
+      const n = await rows.count();
+      // Over a second each, as a large message can take: the batch takes longer than 5 s.
+      await page.evaluate(() => window.__bodyDelay(1100));
+      const top = await rows.first().getAttribute('data-mid');
+      const [before] = await page.locator('.chat-scroll').evaluate((el, id) => {
+        el.scrollTop = 0;
+        return [document.querySelector(`.chat-row[data-mid="${id}"]`).getBoundingClientRect().top, el.scrollTop];
+      }, top);
+      await page.waitForFunction((k) => document.querySelectorAll('.chat-row').length >= k + 5, n, { timeout: 20000 });
+      // Until they've all come in (another batch, while what's above is less than a screen).
+      for (let last = -1, k = await rows.count(); k !== last; await page.waitForTimeout(2500)) [last, k] = [k, await rows.count()];
+      const after = await page.locator(`.chat-row[data-mid="${top}"]`).evaluate((e) => e.getBoundingClientRect().top);
+      assert.ok(Math.abs(after - before) < 2, `moved from ${before} to ${after}`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a reply from the chat quotes only the bubble it answers, not the history under it', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      await page.locator('.chat-row').nth(3).locator('.chat-p').first().waitFor();
+      const box = page.locator('.chat-box textarea');
+      await box.click();
+      await page.keyboard.type('Got it, see you there');
+      await box.press('Enter');
+      await page.locator('.chat .chat-undo').first().waitFor();
+      // (Queued: Undo is there before, as the core can take a moment.)
+      await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length > 0);
+      // As it goes out: the text, then the quote.
+      const html = await page.evaluate(() => {
+        const all = Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft.html + x.draft.quoteHtml);
+        return all[all.length - 1];
+      });
+      const doc = await page.evaluate((h) => {
+        const d = new DOMParser().parseFromString(h, 'text/html');
+        return {
+          attr: d.querySelector('.gmail_attr')?.textContent ?? '',
+          quote: [...(d.querySelector('div.gmail_quote > blockquote')?.children ?? [])].map((e) => e.outerHTML),
+        };
+      }, html);
+      assert.match(html, /^<p>Got it, see you there<\/p>/);
+      assert.match(doc.attr, /wrote:$/);
+      assert.deepEqual(doc.quote, ['<p>One more thing.</p>', '<p>P.S. The library is in the old barn.</p>']);
+      assert.doesNotMatch(html, /Original Message|two packets|tomato seeds/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Reply on a bubble: it shows over the box, and the reply answers it, quoting it; Undo brings it back', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      const first = page.locator('.chat-row').first();
+      await first.locator('.chat-p').first().waitFor();
+      const id = Number(await first.getAttribute('data-mid'));
+      await first.locator('.chat-bubble').click({ button: 'right' });
+      const items = await page.locator('.ctx-menu .vm-item').allInnerTexts();
+      assert.equal(items[0], 'Reply', 'first on the menu');
+      await page.locator('.ctx-menu .vm-item', { hasText: /^Reply$/ }).click();
+      // Over the box, the bubble answered; the box has the focus, and names whom it answers.
+      const answer = page.locator('.chat-answering .chat-answer-text');
+      await answer.waitFor();
+      await page.waitForTimeout(300);
+      // (The newest still in sight over it, as when files are added.)
+      const gap = await page.locator('.chat-scroll').evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+      assert.ok(gap <= 1, `scrolled ${gap}px off the bottom`);
+      assert.match(await answer.innerText(), /^Hi John,\s+The seed library opens on Thursday\. Could you bring the tomato seeds\?$/);
+      const box = page.locator('.chat-box textarea');
+      assert.equal(await box.evaluate((el) => el === document.activeElement), true);
+      assert.equal(await box.getAttribute('placeholder'), 'Reply to Jim…');
+      await page.keyboard.type('Yes, two packets');
+      await box.press('Enter');
+      await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length > 0);
+      // It answers that message (not the newest, Jim's P.S.), what it showed quoted over the
+      // answer and nothing under it: any mail program shows what it's for.
+      const draft = await page.evaluate(() => {
+        const all = Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft);
+        return all[all.length - 1];
+      });
+      assert.equal(draft.replyingTo, id);
+      // Gmail's quote, its bar in the style: other programs draw none for a bare <blockquote>.
+      assert.equal(draft.html, '<blockquote style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex"><p>Hi John,</p><p>The seed library opens on Thursday. Could you bring the tomato seeds?</p></blockquote><p>Yes, two packets</p>');
+      assert.equal(draft.quoteHtml, null);
+      assert.equal(await page.locator('.chat-answering').count(), 0, 'gone once sent');
+      // In the chat too: the quote over the answer, in the new bubble.
+      const mineNow = page.locator('.chat-row.mine').last();
+      await mineNow.locator('.chat-quote').waitFor();
+      assert.match(await mineNow.locator('.chat-quote').innerText(), /Could you bring the tomato seeds\?/);
+      assert.equal(await mineNow.locator('.chat-text').last().innerText(), 'Yes, two packets');
+      // Undo: the text and the bubble answered come back.
+      await mineNow.locator('.chat-meta').getByRole('button', { name: 'Undo' }).click();
+      await answer.waitFor();
+      assert.equal(await box.inputValue(), 'Yes, two packets');
+      // ×: the box answers the newest again.
+      await page.locator('.chat-answer .addr-x').click();
+      assert.equal(await page.locator('.chat-answering').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a reply to a reply quotes only what that one says, not what it quoted: one level, as shown', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      const first = page.locator('.chat-row').first();
+      await first.locator('.chat-p').first().waitFor();
+      const reply = async (bubble) => {
+        await bubble.click({ button: 'right' });
+        await page.locator('.ctx-menu .vm-item', { hasText: /^Reply$/ }).click();
+        await page.locator('.chat-answering .chat-answer-text').waitFor();
+      };
+      const sent = () =>
+        page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft.html));
+      await reply(first.locator('.chat-bubble'));
+      await page.keyboard.type('Yes, two packets');
+      await page.keyboard.press('Enter');
+      const mine = page.locator('.chat-row.mine').last();
+      await mine.locator('.chat-quote').waitFor();
+      // (Its copy in Sent: the bubble shown while it's sent has nothing on it to use yet.)
+      await page.locator('.chat-row.pending').waitFor({ state: 'detached' });
+      const before = (await sent()).length;
+      // Answering it: over the box, and in the reply, only "Yes, two packets", not Jim's message too.
+      await reply(mine.locator('.chat-bubble'));
+      assert.equal(await page.locator('.chat-answering .chat-answer-text').innerText(), 'Yes, two packets');
+      await page.keyboard.type('And the beans');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction((n) => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length > n, before);
+      const html = (await sent()).at(-1);
+      assert.equal(html, '<blockquote style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex"><p>Yes, two packets</p></blockquote><p>And the beans</p>');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a quote of a quote, from another mail program, shows each level inside the one before', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      const n = await page.locator('.chat-row').count();
+      await page.evaluate(() =>
+        window.__chatArrival('Seed library', '> > Shall we meet at the library at 10?\n> Make it 11, I have a call first.\n\n11 is fine for me.\n\nJane'),
+      );
+      await page.locator('.chat-row').nth(n).waitFor();
+      const bubble = page.locator('.chat-row').last().locator('.chat-bubble');
+      // Jim's line in Jane's quote, with its own bar; her answer under it, outside both.
+      const outer = bubble.locator(':scope > .chat-quote');
+      await outer.waitFor();
+      assert.equal(await outer.count(), 1);
+      assert.equal(await outer.locator(':scope > .chat-quote').innerText(), 'Shall we meet at the library at 10?');
+      assert.match(await outer.innerText(), /Make it 11, I have a call first\.$/);
+      assert.equal(await bubble.locator(':scope > .chat-text').innerText(), '11 is fine for me.');
+      const bars = await outer.evaluate((el) => [el, el.querySelector('.chat-quote')].map((q) => [getComputedStyle(q).borderLeftWidth, q.getBoundingClientRect().left]));
+      assert.equal(bars[1][0], '2px', 'the inner quote has a bar of its own');
+      assert.ok(bars[1][1] > bars[0][1], 'inside the outer one');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Reply in a bubble\'s hover actions answers it in the box too, not in a compose window', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      const first = page.locator('.chat-row').first();
+      await first.locator('.chat-p').first().waitFor();
+      await first.hover();
+      await first.locator('.chat-acts').getByRole('button', { name: 'Reply', exact: true }).click();
+      const answer = page.locator('.chat-answering .chat-answer-text');
+      await answer.waitFor();
+      assert.match(await answer.innerText(), /^Hi John,\s+The seed library opens on Thursday\. Could you bring the tomato seeds\?$/);
+      assert.equal(await page.locator('.chat-box textarea').evaluate((el) => el === document.activeElement), true);
+      assert.equal(await page.locator('.compose-window, .cmp-editor').count(), 0, 'no compose window');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Reply on a part selected in a bubble: only that part, over the box and in the quote; Esc takes it away', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      const first = page.locator('.chat-row').first();
+      await first.locator('.chat-p').first().waitFor();
+      // "the tomato seeds", selected in the bubble.
+      let at = await first.locator('.chat-bubble').evaluate((b) => {
+        const walk = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+          const i = n.textContent.indexOf('the tomato seeds');
+          if (i < 0) continue;
+          const r = document.createRange();
+          r.setStart(n, i);
+          r.setEnd(n, i + 'the tomato seeds'.length);
+          getSelection().removeAllRanges();
+          getSelection().addRange(r);
+          // On its first line: the middle of a selection that wraps (fonts differ from one
+          // system to another) can fall between its lines, off the words.
+          const at = r.getClientRects()[0];
+          return { x: at.left + at.width / 2, y: at.top + at.height / 2 };
+        }
+      });
+      // Right-clicked on the words selected (elsewhere would select something else).
+      await page.mouse.click(at.x, at.y, { button: 'right' });
+      await page.locator('.ctx-menu .vm-item', { hasText: /^Reply$/ }).click();
+      const answer = page.locator('.chat-answering .chat-answer-text');
+      assert.equal(await answer.innerText(), 'the tomato seeds');
+      // Esc: first the part answered goes, the box keeps the focus.
+      const box = page.locator('.chat-box textarea');
+      await box.press('Escape');
+      assert.equal(await page.locator('.chat-answering').count(), 0);
+      assert.equal(await box.evaluate((el) => el === document.activeElement), true);
+      // Chosen again and sent: the quote is that part alone.
+      at = await first.locator('.chat-bubble').evaluate((b) => {
+        const walk = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+          const i = n.textContent.indexOf('the tomato seeds');
+          if (i < 0) continue;
+          const r = document.createRange();
+          r.setStart(n, i);
+          r.setEnd(n, i + 'the tomato seeds'.length);
+          getSelection().removeAllRanges();
+          getSelection().addRange(r);
+          // On its first line: the middle of a selection that wraps (fonts differ from one
+          // system to another) can fall between its lines, off the words.
+          const at = r.getClientRects()[0];
+          return { x: at.left + at.width / 2, y: at.top + at.height / 2 };
+        }
+      });
+      // Right-clicked on the words selected (elsewhere would select something else).
+      await page.mouse.click(at.x, at.y, { button: 'right' });
+      await page.locator('.ctx-menu .vm-item', { hasText: /^Reply$/ }).click();
+      await page.keyboard.type('Sure');
+      await box.press('Enter');
+      const undo = page.locator('.chat-row').last().locator('.chat-meta').getByRole('button', { name: 'Undo' });
+      await undo.waitFor();
+      // (Queued: Undo is there before, as the core can take a moment.)
+      await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length > 0);
+      const html = await page.evaluate(() => {
+        const all = Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft.html);
+        return all[all.length - 1];
+      });
+      assert.equal(html, '<blockquote style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex"><p>the tomato seeds</p></blockquote><p>Sure</p>');
+      const mineNow = page.locator('.chat-row.mine').last();
+      await mineNow.locator('.chat-quote').waitFor();
+      assert.equal(await mineNow.locator('.chat-quote').innerText(), 'the tomato seeds');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a reaction shows on the message it reacts to, not as a bubble of its own', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      // Jim's ❤️ to John's reply: under that bubble, whose on hover; the bubbles as before.
+      const johns = page.locator('.chat-row', { hasText: 'Sure, I’ll bring two packets.' });
+      const chip = johns.locator('.chat-react');
+      await chip.waitFor();
+      assert.equal(await chip.innerText(), '❤️');
+      assert.match(await chip.getAttribute('title'), /^Jim Doe reacted with ❤️\n/);
+      assert.equal(await page.locator('.chat-row', { hasText: 'Reacted to your message' }).count(), 0, 'not a bubble');
+      assert.equal(await page.locator('.chat-react').count(), 1);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('React on a bubble: an emoji from the row goes as a reaction, quoting the bubble, and shows on it; Undo takes it back', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      const first = page.locator('.chat-row').first();
+      await first.locator('.chat-p').first().waitFor();
+      const id = Number(await first.getAttribute('data-mid'));
+      await first.locator('.chat-bubble').click({ button: 'right' });
+      assert.deepEqual((await page.locator('.ctx-menu .vm-item').allInnerTexts()).slice(0, 2), ['Reply', 'React']);
+      await page.locator('.ctx-menu .vm-item', { hasText: 'React' }).click();
+      const pop = page.locator('.chat-react-pop');
+      await pop.waitFor();
+      // The row stays inside the window.
+      const box = await pop.boundingBox();
+      const size = page.viewportSize();
+      assert.ok(box.y >= 0 && box.y + box.height <= size.height && box.x >= 0 && box.x + box.width <= size.width, JSON.stringify(box));
+      await pop.getByRole('button', { name: '👍' }).click();
+      await page.locator('.chat .chat-undo').first().waitFor();
+      assert.equal(await pop.count(), 0, 'closed once picked');
+      // What went out: a reply to that message, a reaction with 👍, quoting the bubble.
+      const sent = await page.evaluate(() => {
+        const all = Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}'));
+        return all[all.length - 1];
+      });
+      assert.equal(sent.reaction, '👍');
+      assert.equal(sent.draft.replyingTo, id);
+      // The bubble quoted over the reaction, as a reply to a chosen bubble has it (the core puts
+      // the emoji and "Reacted to your message." under it), and nothing quoted under it.
+      assert.equal(sent.draft.html, '<blockquote style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex"><p>Hi John,</p><p>The seed library opens on Thursday. Could you bring the tomato seeds?</p></blockquote>');
+      assert.equal(sent.draft.quoteHtml, null);
+      // On the bubble, as the user's own; not a bubble of its own.
+      const chip = first.locator('.chat-react.own');
+      await chip.waitFor();
+      assert.match(await chip.getAttribute('title'), /^You reacted with 👍\n/);
+      assert.equal(await page.locator('.chat-row', { hasText: 'Reacted to your message' }).count(), 0);
+      // Undo: beside it while it waits to go (no toast over the box), and it's gone again.
+      assert.equal(await page.locator('.toast', { hasText: 'Sending…' }).count(), 0);
+      await first.locator('.chat-reacts-at').getByRole('button', { name: 'Undo' }).click();
+      await page.waitForFunction(() => !document.querySelector('.chat-react.own'));
+      assert.equal(await first.locator('.chat-react-undo').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('React: + opens the emoji picker, and any emoji goes; Esc closes it', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Seed library');
+      const first = page.locator('.chat-row').first();
+      await first.locator('.chat-p').first().waitFor();
+      await first.locator('.chat-bubble').click({ button: 'right' });
+      await page.locator('.ctx-menu .vm-item', { hasText: 'React' }).click();
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('.chat-react-pop').count(), 0, 'Esc closes it');
+      await first.locator('.chat-bubble').click({ button: 'right' });
+      await page.locator('.ctx-menu .vm-item', { hasText: 'React' }).click();
+      await page.locator('.chat-react-pop').getByRole('button', { name: 'More emoji' }).click();
+      const picker = page.locator('.chat-react-pop .emoji-picker');
+      await picker.waitFor();
+      const box = await picker.boundingBox();
+      assert.ok(box.y >= 0 && box.y + box.height <= page.viewportSize().height, JSON.stringify(box));
+      await picker.locator('.emoji-search').fill('tada');
+      await picker.locator('.emoji-cell').first().click();
+      await first.locator('.chat-react.own').waitFor();
+      assert.equal(await first.locator('.chat-react.own').innerText(), '🎉');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('the whole message: its button stays where it was, and in sight while it scrolls', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await page.setViewportSize({ width: 1400, height: 300 });
+      await openChat(page, 'Saturday');
+      // John's first answer: older than what fills this short window, so it comes in scrolled up.
+      const row = page.locator('.chat-row', { hasText: 'What time were you thinking?' });
+      for (let i = 0; i < 20 && !(await row.count()); i++) {
+        await page.locator('.chat-scroll').evaluate((el) => (el.scrollTop = 0));
+        await page.waitForTimeout(100);
+      }
+      const more = row.locator('.chat-more');
+      await row.scrollIntoViewIfNeeded();
+      await row.hover();
+      const top = async () => (await more.boundingBox()).y;
+      const before = await top();
+      await more.click();
+      await row.locator('.chat-bubble', { hasText: 'wrote:' }).waitFor();
+      assert.ok(Math.abs((await top()) - before) < 2, 'opening it, the button stays put');
+      // Longer than the window: scrolled to its end, the button is still in sight.
+      const scroll = page.locator('.chat-scroll');
+      const box = await scroll.boundingBox();
+      const bubble = await row.locator('.chat-bubble').boundingBox();
+      assert.ok(bubble.height > box.height, `bubble ${bubble.height} vs ${box.height}`);
+      await scroll.evaluate((el, by) => (el.scrollTop += by), bubble.y + bubble.height - (box.y + box.height) + 4);
+      const at = await top();
+      assert.ok(at >= box.y && at + 24 <= box.y + box.height, `button at ${at}, view ${box.y}–${box.y + box.height}`);
+      // Closing it: still where it was.
+      await more.click();
+      await row.locator('.chat-bubble', { hasText: 'wrote:' }).waitFor({ state: 'detached' });
+      assert.ok(Math.abs((await top()) - at) < 2, 'closing it, the button stays put');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('emoji in the box: a pick goes in at the cursor, Enter in the search picks without sending, Esc goes back', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      const box = page.locator('.chat-box textarea');
+      const button = page.locator('.chat-box .chat-emoji .chat-emoji-btn');
+      const picker = page.locator('.chat-box .emoji-picker');
+      await box.click();
+      await page.keyboard.type('See you there!');
+      await page.keyboard.press('Home');
+      await button.click();
+      await picker.waitFor();
+      // Above the box, in the window.
+      const pb = await picker.boundingBox();
+      const bb = await box.boundingBox();
+      assert.ok(pb.y + pb.height <= bb.y && pb.y >= 0, `picker ${pb.y}+${pb.height}, box ${bb.y}`);
+      await page.keyboard.type('thumbs');
+      await page.keyboard.press('Enter');
+      await picker.waitFor({ state: 'detached' });
+      assert.equal(await box.inputValue(), '👍See you there!', 'at the cursor, and not sent');
+      assert.equal(await page.locator('.toast', { hasText: 'Sending…' }).count(), 0);
+      assert.ok(await box.evaluate((b) => document.activeElement === b), 'back in the box');
+      // Esc closes it, back in the box, the text as it was.
+      await button.click();
+      await picker.waitFor();
+      await page.keyboard.press('Escape');
+      await picker.waitFor({ state: 'detached' });
+      assert.ok(await box.evaluate((b) => document.activeElement === b), 'Esc: back in the box');
+      assert.equal(await box.inputValue(), '👍See you there!');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a bubble: React, Reply and ⋯ on hover (the user\'s own too), and ⋯ or right-click opens one menu', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      const rows = page.locator('.chat-row');
+      assert.equal(await rows.count(), 7);
+      const row = rows.nth(2);
+      const acts = row.locator('.chat-acts .card-acts');
+      // On every bubble, the user's own too.
+      assert.equal(await page.locator('.chat-row .chat-acts').count(), 7);
+      // Out of sight until the message is hovered; taking no room.
+      assert.equal(await acts.evaluate((e) => getComputedStyle(e).opacity), '0');
+      const width = (await row.locator('.chat-bubble').boundingBox()).width;
+      await row.locator('.chat-bubble').hover();
+      await page.waitForFunction((el) => getComputedStyle(el).opacity === '1', await acts.elementHandle());
+      assert.equal((await row.locator('.chat-bubble').boundingBox()).width, width);
+      assert.deepEqual(await acts.locator('button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label'))), ['React', 'Reply', 'More actions']);
+      // ⋯: the chat's own first, then what's done to one message, then Show source; short (what's
+      // done to the whole conversation is the header's), and no keys (in a chat they'd act on the
+      // conversation, not the bubble).
+      const menu = async () => {
+        await page.locator('.ctx-menu .vm-item').first().waitFor();
+        const items = await page.locator('.ctx-menu .vm-item').allInnerTexts();
+        await page.keyboard.press('Escape');
+        await page.locator('.ctx-menu').waitFor({ state: 'detached' });
+        return items.map((t) => t.trim());
+      };
+      await acts.getByRole('button', { name: 'More actions' }).click();
+      const byButton = await menu();
+      assert.deepEqual(byButton, ['Reply', 'React', 'Copy', 'Forward', 'Archive', 'Delete', 'Mark as unread', 'Star', 'Show source…']);
+      assert.equal(await page.locator('.ctx-menu kbd').count(), 0);
+      // Right-click: the same menu.
+      await row.locator('.chat-bubble').click({ button: 'right' });
+      assert.deepEqual(await menu(), byButton);
+      // Copy, with nothing selected: the bubble's whole text.
+      await page.evaluate(() => {
+        window.__copied = null;
+        navigator.clipboard.writeText = async (t) => void (window.__copied = t);
+      });
+      await row.locator('.chat-bubble').click({ button: 'right' });
+      await page.locator('.ctx-menu .vm-item', { hasText: /^Copy$/ }).click();
+      assert.equal(await page.evaluate(() => window.__copied), await row.locator('.chat-bubble').innerText());
+      // The user's own: no Archive (in Gmail, archiving one only in Sent does nothing).
+      await page.locator('.chat-row.mine .chat-bubble').first().click({ button: 'right' });
+      const own = await menu();
+      assert.ok(own.includes('Delete') && !own.includes('Archive'), String(own));
+      // Near the window's bottom, it opens upward from where it was clicked, not pushed far up.
+      const last = await page.locator('.chat-bubble').last().boundingBox();
+      const y = last.y + last.height / 2;
+      await page.mouse.click(last.x + 20, y, { button: 'right' });
+      // (Once its opening animation is over.)
+      await page.locator('.ctx-menu').evaluate((m) => Promise.all(m.getAnimations({ subtree: true }).map((a) => a.finished)));
+      const box = await page.locator('.ctx-menu').boundingBox();
+      assert.ok(Math.abs(box.y + box.height - y) < 2, `the menu ends at the pointer: ${box.y + box.height} vs ${y}`);
+      await page.keyboard.press('Escape');
+      await page.locator('.ctx-menu').waitFor({ state: 'detached' });
+      // Delete from the menu: that message goes (to Trash, which the chat leaves out); the others stay.
+      await row.locator('.chat-bubble').hover();
+      await acts.getByRole('button', { name: 'More actions' }).click();
+      await page.locator('.ctx-menu .vm-item', { hasText: /^Delete$/ }).click();
+      await page.waitForFunction(() => document.querySelectorAll('.chat-row').length === 6);
+      assert.ok(!(await page.locator('.chat-bubble', { hasText: 'How about 9, before it gets crowded?' }).count()));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a message archived on its own stays in the chat, marked with the folder it went to', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      const rows = page.locator('.chat-row');
+      assert.equal(await rows.count(), 7);
+      // In the Inbox, or the user's own in Sent: no marks.
+      assert.equal(await page.locator('.chat-where').count(), 0);
+      const row = rows.nth(2);
+      const top = (await row.locator('.chat-bubble').boundingBox()).y;
+      await row.locator('.chat-bubble').hover();
+      await row.locator('.chat-acts').getByRole('button', { name: 'More actions' }).click();
+      await page.locator('.ctx-menu .vm-item', { hasText: /^Archive$/ }).click();
+      await row.locator('.chat-where').waitFor();
+      assert.equal(await rows.count(), 7, 'still in the chat');
+      assert.equal((await row.locator('.chat-where').innerText()).trim(), await row.locator('.chat-where').evaluate((e) => e.title.replace(/^In /, '')));
+      assert.match(await row.locator('.chat-where').getAttribute('title'), /^In (Archive|All Mail)$/);
+      assert.equal((await row.locator('.chat-bubble').boundingBox()).y, top, 'the bubble clicked stays where it was');
+      assert.equal(await page.locator('.chat-where').count(), 1, 'only that one');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('files go with a reply: dropped on the chat, shown over the box, sent along; Undo brings them back', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      const drop = (name) =>
+        page.locator('.chat').evaluate((el, name) => {
+          const dt = new DataTransfer();
+          dt.items.add(new File(['x'.repeat(2048)], name, { type: 'application/pdf' }));
+          el.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, bubbles: true, cancelable: true }));
+          el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+        }, name);
+      await drop('market-list.pdf');
+      const chips = page.locator('.chat-files .cmp-att-name');
+      await chips.first().waitFor();
+      assert.deepEqual(await chips.allInnerTexts(), ['market-list.pdf']);
+      // Removed, and dropped again.
+      await page.getByRole('button', { name: 'Remove market-list.pdf' }).click();
+      await page.locator('.chat-files').waitFor({ state: 'detached' });
+      await drop('market-list.pdf');
+      await chips.first().waitFor();
+      // A file alone can be sent; the box was focused for a word with it.
+      await page.keyboard.type('The list');
+      await page.keyboard.press('Enter');
+      const undo = page.locator('.chat-row').last().locator('.chat-meta').getByRole('button', { name: 'Undo' });
+      await undo.waitFor();
+      await page.locator('.chat-files').waitFor({ state: 'detached' });
+      // Sent: the reply's bubble with its file under it.
+      const last = page.locator('.chat-row').last();
+      await page.locator('.chat-row').nth(7).waitFor();
+      await last.locator('.chat-bubble', { hasText: 'The list' }).waitFor();
+      await last.locator('.chat-att', { hasText: 'market-list.pdf' }).waitFor();
+      // Undo: the text and the file back in the box.
+      await undo.click();
+      await page.locator('.chat-row').nth(7).waitFor({ state: 'detached' });
+      assert.equal(await page.locator('.chat-box textarea').inputValue(), 'The list');
+      assert.deepEqual(await chips.allInnerTexts(), ['market-list.pdf']);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Undo is on a reply at once, before the core has queued it; taken back then, it never goes', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      const box = page.locator('.chat-box textarea');
+      const rows = await page.locator('.chat-row').count();
+      await box.click();
+      await page.keyboard.type('Never mind');
+      // The core busy: queuing the reply takes a while.
+      await page.evaluate(() => window.__replyDelay(1500));
+      await box.press('Enter');
+      const undo = page.locator('.chat-row').last().locator('.chat-meta').getByRole('button', { name: 'Undo' });
+      await undo.waitFor({ timeout: 500 });
+      await undo.click();
+      // At once: the bubble gone, the text back in the box.
+      await page.waitForFunction((n) => document.querySelectorAll('.chat-row').length === n, rows, { timeout: 500 });
+      assert.equal(await box.inputValue(), 'Never mind');
+      // Once it's queued, it's canceled: nothing waits to go, and no bubble comes back.
+      await page.waitForTimeout(2000);
+      assert.equal(await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length), 0);
+      assert.equal(await page.locator('.chat-row', { hasText: 'Never mind' }).count(), 0);
+      // Ctrl+Z in the empty box does the same; with text in it, it's the text's own undo.
+      await page.evaluate(() => window.__replyDelay(0));
+      await box.press('Enter');
+      await page.locator('.chat-row', { hasText: 'Never mind' }).waitFor();
+      await page.keyboard.press('Control+z');
+      await page.locator('.chat-row', { hasText: 'Never mind' }).waitFor({ state: 'detached' });
+      assert.equal(await box.inputValue(), 'Never mind');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a reply from the chat: sent, its time on the bubble and no toast; refused, why and Edit on the bubble, which puts it back in the box', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat', init: () => localStorage.setItem('send.undoSeconds', '5') });
+    try {
+      await openChat(page, 'Saturday');
+      const box = page.locator('.chat-box textarea');
+      await box.click();
+      await page.keyboard.type('On my way');
+      await box.press('Enter');
+      const meta = page.locator('.chat-row').last().locator('.chat-meta');
+      await meta.getByRole('button', { name: 'Undo' }).waitFor();
+      // Sent: "Sending…" becomes its time, and no "Message sent" over the box.
+      await meta.locator('time').waitFor({ timeout: 10000 });
+      await page.waitForTimeout(300);
+      assert.equal(await page.locator('.toast', { hasText: 'Message sent' }).count(), 0);
+      // Refused by the server: why, on the bubble, with Edit; no toast over the box.
+      await page.evaluate(() => window.__failSends('535 Authentication failed'));
+      await box.click();
+      await page.keyboard.type('Running late');
+      await box.press('Enter');
+      const failed = page.locator('.chat-row').last().locator('.chat-meta', { hasText: "Couldn't send" });
+      await failed.waitFor({ timeout: 10000 });
+      assert.match(await failed.innerText(), /^Couldn't send: 535 Authentication failed\s*·\s*Edit$/);
+      assert.equal(await page.locator('.toast', { hasText: "Couldn't send" }).count(), 0);
+      // Edit: taken back, its text in the box again.
+      await failed.getByRole('button', { name: 'Edit' }).click();
+      await page.locator('.chat-row', { hasText: 'Running late' }).waitFor({ state: 'detached' });
+      assert.equal(await box.inputValue(), 'Running late');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a reply still waiting to go when the chat is closed: Undo in a toast, the text back in a compose window', async () => {
+    const { page, errors, context, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      const box = page.locator('.chat-box textarea');
+      await box.click();
+      await page.keyboard.type('Running late');
+      await box.press('Enter');
+      // While the chat is open, Undo is on the bubble, and no toast covers the box.
+      await page.locator('.chat-row').last().locator('.chat-meta .chat-undo').waitFor();
+      assert.equal(await page.locator('.toast', { hasText: 'Sending…' }).count(), 0);
+      // The chat closed (the cards again): the toast offers it for the time left.
+      await page.locator('.conv-head .chat-switch').click();
+      await page.locator('.chat').waitFor({ state: 'detached' });
+      const toast = page.locator('.toast', { hasText: 'Sending…' });
+      await toast.waitFor();
+      const popup = context.waitForEvent('page');
+      await toast.getByRole('button', { name: 'Undo' }).click();
+      const w = await popup;
+      w.on('pageerror', (e) => errors.push(e.message));
+      const editor = w.locator('.cmp-editor .ProseMirror');
+      await editor.waitFor();
+      assert.match(await editor.innerText(), /^Running late/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('the box sends an ordinary reply: Enter sends, Shift+Enter is a new paragraph; Undo puts the text back', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      const box = page.locator('.chat-box textarea');
+      assert.equal(await box.getAttribute('placeholder'), 'Reply to Jane…');
+      // The account it goes from, marked as in the rail.
+      assert.match(await page.locator('.chat-box .chat-me').getAttribute('title'), /^Replying from .*john/i);
+      // Empty, it's one line, without scroll bars.
+      assert.deepEqual(await box.evaluate((b) => [b.scrollWidth <= b.clientWidth, b.scrollHeight <= b.clientHeight]), [true, true]);
+      // Opened at the newest (not where the cards would open).
+      await page.waitForFunction(() => {
+        const sc = document.querySelector('.chat-scroll');
+        return sc.scrollHeight - sc.scrollTop - sc.clientHeight < 2;
+      });
+      await box.click();
+      await page.keyboard.type('See you there!');
+      await page.keyboard.press('Shift+Enter');
+      await page.keyboard.type('I’ll bring coffee.');
+      await page.keyboard.press('Shift+Enter');
+      await page.keyboard.press('Shift+Enter');
+      await page.keyboard.type('Jane, too?');
+      // The box is empty at once, however long the reply takes to queue (the core can be busy).
+      await page.evaluate(() => window.__replyDelay(1500));
+      await page.keyboard.press('Enter');
+      assert.equal(await box.inputValue(), '', 'emptied at once');
+      // Sent as a reply to Jane's newest, with her message quoted under it (for any mail program).
+      // Undo beside its "Sending…", not in a toast over the box.
+      const meta = page.locator('.chat-row').last().locator('.chat-meta');
+      await meta.getByRole('button', { name: 'Undo' }).waitFor();
+      assert.match(await meta.innerText(), /^Sending…\s*·\s*Undo$/);
+      assert.equal(await page.locator('.toast', { hasText: 'Sending…' }).count(), 0);
+      await page.evaluate(() => window.__replyDelay(0));
+      const last = page.locator('.chat-row').last();
+      await page.locator('.chat-row').nth(7).waitFor();
+      assert.equal(await last.evaluate((r) => r.classList.contains('mine')), true);
+      // Two paragraphs, the first with its line break.
+      // A paragraph a line, as in the compose window.
+      assert.deepEqual(await last.locator('.chat-p').allInnerTexts(), ['See you there!', 'I’ll bring coffee.', 'Jane, too?']);
+      assert.equal(await box.inputValue(), '');
+      // In sight: the chat follows the newest.
+      await page.waitForFunction(() => {
+        const sc = document.querySelector('.chat-scroll');
+        return sc.scrollHeight - sc.scrollTop - sc.clientHeight < 2;
+      });
+      // Undo: the reply goes, and its text is back in the box.
+      await meta.getByRole('button', { name: 'Undo' }).click();
+      await page.locator('.chat-row').nth(7).waitFor({ state: 'detached' });
+      assert.equal(await box.inputValue(), 'See you there!\nI’ll bring coffee.\n\nJane, too?');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('the chat keeps following the newest as the box shrinks with something coming in under it', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      const atEnd = () =>
+        page.waitForFunction(() => {
+          const sc = document.querySelector('.chat-scroll');
+          return sc.scrollHeight - sc.scrollTop - sc.clientHeight < 2;
+        }, null, { timeout: 3000 });
+      await atEnd();
+      // Three lines: the box grows, the chat over it gets shorter and stays at its end.
+      await page.locator('.chat-box textarea').click();
+      await page.keyboard.type('One');
+      await page.keyboard.press('Shift+Enter');
+      await page.keyboard.type('Two');
+      await page.keyboard.press('Shift+Enter');
+      await page.keyboard.type('Three');
+      await atEnd();
+      // Emptied (as when it's sent), the box shrinks and the chat gets taller, which moves its
+      // scroll up; in the same moment something comes in under the newest (as the reply's bubble
+      // does). That move isn't the user leaving the end: the chat still follows.
+      await page.evaluate(async () => {
+        const box = document.querySelector('.chat-box textarea');
+        box.value = '';
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+        const more = document.createElement('div');
+        more.style.height = '200px';
+        document.querySelector('.chat-rows').append(more);
+      });
+      await atEnd();
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('what is sent is a bubble at once, greyed while it is being sent; its copy takes its place, nothing moving', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      const rows = page.locator('.chat-row');
+      const before = await rows.count();
+      // Queuing it waits a while (the core can be busy): the bubble doesn't.
+      await page.evaluate(() => window.__replyDelay(1500));
+      await page.evaluate(() => {
+        window.__blanked = false;
+        new MutationObserver(() => {
+          if (document.querySelector('.chat-row.mine .chat-bubble.loading')) window.__blanked = true;
+        }).observe(document.querySelector('.chat-scroll'), { subtree: true, childList: true, attributes: true });
+      });
+      await page.locator('.chat-box textarea').click();
+      await page.keyboard.type('On my way');
+      await page.keyboard.press('Enter');
+      const last = rows.last();
+      assert.equal(await rows.count(), before + 1, 'there at once');
+      assert.deepEqual(await last.evaluate((r) => [...r.classList].filter((c) => ['mine', 'sending', 'pending'].includes(c))), ['mine', 'sending', 'pending']);
+      assert.equal(await last.locator('.chat-bubble').innerText(), 'On my way');
+      assert.equal(await last.locator('.chat-bubble').evaluate((b) => getComputedStyle(b).opacity), '0.6');
+      assert.match(await last.locator('.chat-meta').innerText(), /Sending/);
+      await page.waitForTimeout(300); // (slid in)
+      const top = await last.locator('.chat-bubble').evaluate((b) => b.getBoundingClientRect().top);
+      // Its copy in Sent in its place: one bubble, never blank, where it was; still greyed until it's gone.
+      await page.locator('.chat .chat-undo').first().waitFor();
+      await page.locator('.chat-row.pending').waitFor({ state: 'detached' });
+      assert.equal(await rows.count(), before + 1);
+      assert.ok(Number(await last.getAttribute('data-mid')) > 0, 'the copy');
+      assert.equal(await last.locator('.chat-bubble').innerText(), 'On my way');
+      assert.equal(await last.evaluate((r) => r.classList.contains('sending')), true);
+      assert.equal(await last.evaluate((r) => r.classList.contains('came-in')), false, 'not sliding in again');
+      assert.ok(Math.abs((await last.locator('.chat-bubble').evaluate((b) => b.getBoundingClientRect().top)) - top) < 1, 'not moved');
+      assert.equal(await page.evaluate(() => window.__blanked), false, 'never blank');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a picture in a chat, clicked, shows over the window, never larger than it is; Esc, a click or × closes it', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Hike on Sunday?');
+      const pic = page.locator('.chat-row .chat-pic').first();
+      await pic.waitFor();
+      const src = await pic.getAttribute('src');
+      const scroll = page.locator('.chat-scroll');
+      const before = await scroll.evaluate((e) => e.scrollTop);
+      const shown = page.locator('.pic-view img');
+      const opened = async () => {
+        await pic.click();
+        await shown.waitFor();
+        assert.equal(await shown.getAttribute('src'), src);
+      };
+      await opened();
+      // Within the window, and at most its own size.
+      const [w, h, nw, nh] = await shown.evaluate((i) => [i.getBoundingClientRect().width, i.getBoundingClientRect().height, i.naturalWidth, i.naturalHeight]);
+      assert.ok(w <= nw && h <= nh, `${w}×${h} for a ${nw}×${nh} picture`);
+      const vp = page.viewportSize();
+      assert.ok(w <= vp.width && h <= vp.height);
+      await page.keyboard.press('Escape');
+      await shown.waitFor({ state: 'detached' });
+      await opened();
+      await page.locator('.pic-view-back').click({ position: { x: 10, y: 10 } });
+      await shown.waitFor({ state: 'detached' });
+      await opened();
+      await shown.click();
+      await shown.waitFor({ state: 'detached' });
+      await opened();
+      await page.locator('.pic-view-close').click();
+      await shown.waitFor({ state: 'detached' });
+      // The chat where it was.
+      assert.equal(await scroll.evaluate((e) => e.scrollTop), before);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a picture pasted into the box: a thumbnail over it, sent in the reply; Undo brings it back', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Saturday');
+      const box = page.locator('.chat-box textarea');
+      await box.click();
+      await page.keyboard.type('Here it is');
+      const paste = () =>
+        page.evaluate(async () => {
+          const c = document.createElement('canvas');
+          c.width = 40;
+          c.height = 30;
+          c.getContext('2d').fillRect(0, 0, 40, 30);
+          const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+          const dt = new DataTransfer();
+          dt.items.add(new File([blob], 'shot.png', { type: 'image/png' }));
+          document.querySelector('.chat-box textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+        });
+      // A thumbnail, not text in the box; × takes it out again.
+      await paste();
+      await page.locator('.chat-pasted img').waitFor();
+      assert.equal(await box.inputValue(), 'Here it is');
+      await page.locator('.chat-pasted .addr-x').click();
+      await page.locator('.chat-pasted').waitFor({ state: 'detached' });
+      // Sent: in the reply under its text, the box empty again.
+      await paste();
+      await page.locator('.chat-pasted img').waitFor();
+      await box.press('Enter');
+      await page.locator('.chat-pasted').waitFor({ state: 'detached' });
+      // (Out of the box at once; queued a moment later.)
+      const undo = page.locator('.chat-row').last().locator('.chat-meta').getByRole('button', { name: 'Undo' });
+      await undo.waitFor();
+      // (Queued: Undo is there before, as the core can take a moment.)
+      await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).length > 0);
+      const html = await page.evaluate(() => {
+        const all = Object.values(JSON.parse(localStorage.getItem('mock.outgoing') ?? '{}')).map((x) => x.draft.html);
+        return all[all.length - 1];
+      });
+      assert.match(html, /^<p>Here it is<\/p><p><img src="data:image\/png;base64,[^"]+" width="40" height="30"><\/p>/);
+      assert.equal(await box.inputValue(), '');
+      // Undo: the text and the picture are back in the box.
+      await undo.click();
+      await page.locator('.chat-pasted img').waitFor();
+      assert.equal(await box.inputValue(), 'Here it is');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('with more than one other person: their names over their bubbles, a run as one block, and the box answers everyone', async () => {
+    const { page, errors, close } = await open({ threaded: true, query: '&chat' });
+    try {
+      await openChat(page, 'Hike on Sunday?');
+      const names = await page.locator('.chat-row .chat-name').allInnerTexts();
+      assert.deepEqual(names, ['Jane Doe', 'Jim Doe']);
+      // John's from its HTML, two paragraphs, though its plain part runs them together.
+      assert.deepEqual(await page.locator('.chat-row.mine .chat-p').allInnerTexts(), ['Count me in too.', '7:30 at the trailhead? I’ll bring the map.']);
+      assert.equal(await page.locator('.chat-box textarea').getAttribute('placeholder'), 'Reply to everyone…');
+      assert.deepEqual((await bubbles(page)).map(([, text]) => text), [
+        'Anyone up for the ridge trail on Sunday? Weather looks perfect.',
+        'Oh, and can we start early? I need to be back by 2.',
+        'Count me in too.\n\n7:30 at the trailhead? I’ll bring the map.',
+        '7:30 it is. I’ll bring snacks.',
+      ]);
+      // Jane's two, minutes apart, are a run: one name, as wide as each other, rounded only at
+      // the run's top and bottom.
+      const run = page.locator('.chat-run', { hasText: 'start early' });
+      assert.equal(await run.locator('.chat-row').count(), 2);
+      const [a, b] = await run.locator('.chat-bubble').evaluateAll((els) =>
+        els.map((e) => {
+          const s = getComputedStyle(e);
+          return { width: e.getBoundingClientRect().width, top: s.borderTopLeftRadius, bottom: s.borderBottomRightRadius };
+        }),
+      );
+      assert.equal(a.width, b.width, 'the shorter one as wide as the longer');
+      assert.deepEqual([a.top, a.bottom, b.top, b.bottom], ['12px', '4px', '4px', '12px']);
+      // Jim's picture (an inline image) under his text; the others have none.
+      const pics = page.locator('.chat-row .chat-pic');
+      assert.equal(await pics.count(), 1);
+      assert.match(await pics.first().getAttribute('src'), /^data:image\//);
+      assert.equal(await page.locator('.chat-row').last().locator('.chat-pic').count(), 1);
       assert.deepEqual(errors, []);
     } finally {
       await close();

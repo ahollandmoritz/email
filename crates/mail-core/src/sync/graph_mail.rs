@@ -855,6 +855,7 @@ mod tests {
                 folder,
                 label_folders: &none,
                 first_in_pass: true,
+                flags_now: true,
                 epoch: self.store.local_epoch(),
                 report: &report,
             };
@@ -872,6 +873,7 @@ mod tests {
                 folder,
                 label_folders: &none,
                 first_in_pass: true,
+                flags_now: true,
                 epoch: self.store.local_epoch(),
                 report: &report,
             };

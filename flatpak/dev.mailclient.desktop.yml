@@ -1,0 +1,52 @@
+# The Flatpak (built by the flatpak job in .github/workflows/build.yml, for x86_64 and
+# aarch64), made from that architecture's Linux .deb, put on the GNOME runtime, which has the
+# WebKitGTK the app uses. CI copies the .deb here as email.deb first.
+#
+# Inside the sandbox:
+# - Passwords: the keychain is the Secret Service, over D-Bus (keyring's zbus store).
+# - Notifications (notify-rust) and their clicks: org.freedesktop.Notifications, also D-Bus.
+# - One copy at a time (tauri-plugin-single-instance) owns dev.mailclient.desktop.SingleInstance,
+#   which the app's own ID lets it, with no permission asked.
+# - Files: chosen through the desktop's file chooser (the portal), plus Downloads; one saved there
+#   is shown in the file manager over D-Bus (org.freedesktop.FileManager1).
+# - mailto: the desktop entry's MimeType; set as the default in the system's settings (the app's
+#   Settings button runs xdg-mime, which can't change it from inside).
+# - Updates come from a new .flatpak: the app's own updater is off in here (updater.rs).
+# - The mail is in ~/.var/app/dev.mailclient.desktop/, not ~/.local/share/dev.mailclient.desktop/.
+id: dev.mailclient.desktop
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: mail-app
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.freedesktop.Notifications
+  # Showing a saved attachment in the file manager (the opener's reveal_item_in_dir).
+  - --talk-name=org.freedesktop.FileManager1
+  - --filesystem=xdg-download
+modules:
+  - name: email
+    buildsystem: simple
+    sources:
+      - type: file
+        path: email.deb
+    build-commands:
+      - ar x email.deb
+      - tar -xf data.tar.*
+      - install -Dm755 usr/bin/mail-app /app/bin/mail-app
+      # Exported files are named by the app's ID: the desktop entry, its icon, the metainfo.
+      - sed -e 's/^Icon=.*/Icon=dev.mailclient.desktop/' usr/share/applications/Email.desktop > dev.mailclient.desktop.desktop
+      - install -Dm644 dev.mailclient.desktop.desktop /app/share/applications/dev.mailclient.desktop.desktop
+      - |
+        for d in usr/share/icons/hicolor/*/apps; do
+          size=$(basename "$(dirname "$d")"); size=${size%@2}
+          case "$size" in 32x32|64x64|128x128|256x256|512x512) ;; *) continue ;; esac
+          install -Dm644 "$d/mail-app.png" "/app/share/icons/hicolor/$size/apps/dev.mailclient.desktop.png"
+        done
+      - sed -e 's/Email\.desktop/dev.mailclient.desktop.desktop/' usr/share/metainfo/dev.mailclient.desktop.metainfo.xml > dev.mailclient.desktop.metainfo.xml
+      - install -Dm644 dev.mailclient.desktop.metainfo.xml /app/share/metainfo/dev.mailclient.desktop.metainfo.xml

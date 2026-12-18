@@ -12,6 +12,7 @@ pub mod compose;
 pub mod contacts;
 pub mod graph;
 pub mod mime;
+pub mod net;
 pub mod oauth;
 pub mod model;
 pub mod partial;
@@ -613,6 +614,7 @@ impl Core {
         imap::spawn_wake_detector();
         self.refresh_contacts();
         self.spawn_body_indexer();
+        spawn_memory_returner();
         for account in self.store.accounts()? {
             if let Err(e) = self.start_account(account.clone()) {
                 tracing::warn!(account = account.email, "not starting sync: {e:#}");
@@ -1249,6 +1251,9 @@ impl Core {
                 bail!("Gmail can't have labels under {}.", p.display_name);
             }
         }
+        if account.provider == Provider::Gmail && parent.is_none() && let Some(why) = folder_rules::gmail_reserved(name) {
+            bail!(why);
+        }
         if let Some(clash) = folder_rules::sibling_named(&folders, parent, name) {
             bail!("There's already a folder called “{}” there.", clash.path.last().cloned().unwrap_or_default());
         }
@@ -1367,6 +1372,12 @@ impl Core {
         }
         let parent_path = &f.path[..f.path.len().saturating_sub(1)];
         let parent = folders.iter().find(|p| p.path == parent_path);
+        if parent_path.is_empty()
+            && self.store.accounts()?.iter().any(|a| a.id == account_id && a.provider == Provider::Gmail)
+            && let Some(why) = folder_rules::gmail_reserved(name)
+        {
+            bail!(why);
+        }
         if let Some(clash) = folder_rules::sibling_named(&folders, parent, name).filter(|c| c.id != f.id) {
             bail!("There's already a folder called “{}” there.", clash.path.last().cloned().unwrap_or_default());
         }
@@ -1564,13 +1575,83 @@ impl Core {
             }
         }
         let message_ids = if kept.is_empty() { message_ids } else { &kept };
+        // A chat's mark on a message going to Trash or Spam: the conversation stays a chat.
+        let leaving = matches!(action, actions::Action::Trash | actions::Action::DeleteForever | actions::Action::Spam);
+        let mut chats = Vec::new();
+        if leaving {
+            for &id in message_ids {
+                if crate::tags::parse(&self.store.message_keywords(id)?).iter().any(|k| k == crate::tags::CHAT_KEYWORD) {
+                    chats.extend(self.store.message_thread_id(id)?);
+                }
+            }
+        }
         let result = queue_action(&self.store, &self.events, action, message_ids, folder_id)?;
         if result.op_id.is_some() {
             if let Some(s) = self.running.lock().unwrap().get(&account_id) {
                 s.wake_outbox();
             }
         }
+        for thread_id in chats {
+            if let Err(e) = self.keep_chat_mark(thread_id, message_ids) {
+                tracing::warn!("keeping a chat's mark: {e:#}");
+            }
+        }
         Ok(result)
+    }
+
+    /// A conversation is shown as a chat on every device (#131): the `$chat` keyword
+    /// (`tags::CHAT_KEYWORD`) on one of its messages, its newest outside Trash and Spam (and
+    /// moved to another should that one be deleted, `keep_chat_mark`). Off: from each that has it.
+    pub fn set_chat(&self, thread_id: i64, on: bool) -> Result<()> {
+        let marks = self.store.chat_marks(thread_id)?;
+        if on {
+            if !marks.is_empty() {
+                return Ok(());
+            }
+            let Some((id, folder)) = self.store.chat_mark_place(thread_id, &[])? else {
+                bail!("This conversation has no message outside Trash and Spam to show as a chat.");
+            };
+            return self.chat_keyword(id, folder, true);
+        }
+        for (id, folder) in marks {
+            self.chat_keyword(id, folder, false)?;
+        }
+        Ok(())
+    }
+
+    /// The marked message of a chat went to Trash or Spam (`gone`): the mark goes on another.
+    fn keep_chat_mark(&self, thread_id: i64, gone: &[i64]) -> Result<()> {
+        if !self.store.chat_marks(thread_id)?.is_empty() {
+            return Ok(());
+        }
+        match self.store.chat_mark_place(thread_id, gone)? {
+            Some((id, folder)) => self.chat_keyword(id, folder, true),
+            None => Ok(()),
+        }
+    }
+
+    fn chat_keyword(&self, id: i64, folder: i64, on: bool) -> Result<()> {
+        let action = actions::Action::SetKeyword { keyword: crate::tags::CHAT_KEYWORD.into(), on };
+        self.apply_action(action, &[id], folder).map(|_| ())
+    }
+
+    /// The conversations shown as chats (see `Store::list_chats`).
+    pub fn list_chats(&self, account_id: Option<i64>, extra: &[i64], offset: u32, limit: u32) -> Result<ThreadPage> {
+        self.store.list_chats(account_id, extra, offset, limit)
+    }
+
+    /// A new message's chat, for a notification that says it's one: None when its
+    /// conversation isn't shown as a chat (or only on this computer, `chat.threads`).
+    pub fn chat_note(&self, message_id: i64) -> Result<Option<ChatNote>> {
+        let Some(mut note) = self.store.chat_note(message_id)? else { return Ok(None) };
+        // What it adds, from its body (stored before it's announced): not the quote a chat's
+        // reply has above its answer. Without one, the start of its text.
+        if note.reaction.is_none()
+            && let Some(text) = self.store.body(message_id)?.and_then(|raw| crate::mime::chat_text(&raw))
+        {
+            note.text = Some(text);
+        }
+        Ok(Some(note))
     }
 
     /// The picture for a sender's address (a data: URL): their own when they're a Google
@@ -1928,6 +2009,12 @@ impl Core {
         };
         if let Some(orig) = req.replying_to.map(|id| self.store.threading_of(id)).transpose()?.flatten() {
             (msg.in_reply_to, msg.references) = compose::reply_threading(&orig);
+            // (Only a reply can be a reaction: it's to the message In-Reply-To names.) What other
+            // mail programs show goes under the quote the app sends as its body, as an answer.
+            msg.reaction = req.reaction.clone().filter(|_| msg.in_reply_to.is_some());
+            if let Some(e) = &msg.reaction {
+                msg.html = format!("{}{}", msg.html, compose::reaction_html(e));
+            }
         }
         Ok(msg)
     }
@@ -3008,6 +3095,7 @@ impl Core {
                     html: compose::text_to_html(&m.body),
                     attachments: Vec::new(),
                     replying_to: None,
+                    reaction: None,
                     forwarding: None,
                     forward_attachments: Vec::new(),
                     forward_messages: Vec::new(),
@@ -3388,6 +3476,20 @@ pub mod folder_rules {
         deletable(f)
     }
 
+    /// Why a label at the top of a Gmail account can't be called `name`: Gmail keeps the name
+    /// for its own folders. A label made over IMAP with one ("Chats") becomes "[Imap]/Chats",
+    /// and labeling mail with it by name does nothing.
+    pub fn gmail_reserved(name: &str) -> Option<String> {
+        const RESERVED: &[&str] = &[
+            "Inbox", "Sent", "Sent Mail", "Drafts", "Draft", "Spam", "Trash", "Bin", "Starred", "Important", "Chats",
+            "Chat", "All Mail", "Snoozed", "Scheduled", "Outbox",
+        ];
+        let name = name.trim();
+        RESERVED.iter().any(|r| r.eq_ignore_ascii_case(name)).then(|| {
+            format!("Gmail keeps the name “{name}” for its own use, so a label can't have it (Gmail would show it as “[Imap]/{name}”). Choose another name, such as “My {name}”.")
+        })
+    }
+
     /// Where a folder "at the top" goes: under INBOX on servers that keep every folder there
     /// (Courier and some Dovecot setups: INBOX.Work), else at the top (None).
     pub fn top_parent(folders: &[Folder]) -> Option<&Folder> {
@@ -3515,6 +3617,72 @@ pub mod folder_rules {
             assert_eq!(sibling_named(&fs, Some(&fs[1]), "CLIENTS").map(|f| f.id), Some(3));
             assert!(sibling_named(&fs, None, "Clients").is_none(), "only beside it");
         }
+
+        #[test]
+        fn gmail_keeps_some_names_for_itself() {
+            let why = gmail_reserved(" chats ").expect("Chats is Gmail's");
+            assert!(why.contains("“chats”") && why.contains("[Imap]/chats"), "{why}");
+            assert!(gmail_reserved("All Mail").is_some() && gmail_reserved("INBOX").is_some());
+            assert!(gmail_reserved("My Chats").is_none() && gmail_reserved("Chats 2026").is_none());
+        }
+    }
+}
+
+/// Gives the memory the app has freed back to the system. On Linux, glibc keeps most of what
+/// the sync's threads free, each in an arena of its own: the app grew to 8–11 GB in a few hours,
+/// with less than 0.5 GB of it in use. Once a buffer of a few MB has been freed, glibc gives
+/// smaller ones no mapping of their own any more, so they stay in those arenas when freed.
+pub fn give_back_free_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+/// [`give_back_free_memory`] once a minute, for the app's life: what's freed between two takes
+/// is a few hundred MB at most, and taking it back is quick.
+fn spawn_memory_returner() {
+    if !cfg!(all(target_os = "linux", target_env = "gnu")) {
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("free-memory".into()).spawn(|| {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            give_back_free_memory();
+        }
+    });
+    if let Err(e) = spawned {
+        tracing::warn!("freed memory not given back: {e}");
+    }
+}
+
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+mod memory_tests {
+    /// The memory resident now, in MB.
+    fn resident_mb() -> u64 {
+        let statm = std::fs::read_to_string("/proc/self/statm").unwrap();
+        let pages: u64 = statm.split_whitespace().nth(1).unwrap().parse().unwrap();
+        pages * unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64 / (1 << 20)
+    }
+
+    #[test]
+    fn memory_freed_on_another_thread_goes_back_to_the_system() {
+        // Like a sync thread: once a buffer of a few MB is freed, glibc stops giving pieces
+        // under that size their own mapping, which it would give back when they're freed.
+        // Then many pieces of a few hundred KB in that thread's own arena, all freed but the last.
+        std::thread::spawn(|| {
+            drop(std::hint::black_box(vec![1u8; 4 << 20]));
+            let pieces: Vec<Vec<u8>> = (0..1200).map(|i| vec![i as u8 | 1; 256 << 10]).collect();
+            let last = pieces.last().unwrap().clone();
+            drop(pieces);
+            let before = resident_mb();
+            super::give_back_free_memory();
+            let after = resident_mb();
+            assert!(before >= after + 150, "{before} MB before, {after} MB after");
+            assert_eq!(last.len(), 256 << 10);
+        })
+        .join()
+        .unwrap();
     }
 }
 
@@ -4310,6 +4478,99 @@ mod unsubscribe_tests {
         // A page: handed back for the window to open.
         let page = core.unsubscribe(signed, UnsubscribeMethod::Link).await.unwrap();
         assert_eq!(page.link.as_deref(), Some("https://example.com/u?id=1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod reaction_tests {
+    use super::*;
+    use crate::store::{HeaderRecord, ListedFolder};
+
+    /// A reaction's body, as other mail programs show it: the quote the app sends as its body,
+    /// then the emoji and "Reacted to your message." under it, as an answer to what's quoted.
+    #[test]
+    fn a_reactions_emoji_goes_under_the_quote() {
+        let dir = std::env::temp_dir().join(format!("mail-core-reaction-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let core = Core::open(&dir, Secrets::memory()).unwrap();
+        let acct = core.store.insert_account("john.doe@example.com", "John Doe", Provider::Gmail, "imap.gmail.com", 993).unwrap();
+        let lf = ListedFolder { raw_name: "INBOX".into(), path: vec!["INBOX".into()], role: Some(FolderRole::Inbox), selectable: true };
+        core.store.sync_folder_list(acct.id, &[lf]).unwrap();
+        let inbox = core.store.folders(acct.id).unwrap()[0].id;
+        let rec = HeaderRecord { uid: 1, subject: "Lunch".into(), from_addr: "jane.doe@example.net".into(), message_id: Some("<lunch@example.net>".into()), date: 1_800_000_000, ..Default::default() };
+        core.store.upsert_headers(acct.id, inbox, &[rec], &std::collections::HashMap::new()).unwrap();
+        let id = core.store.message_ids_for_uids(inbox, &[1]).unwrap()[0];
+        let req: SendRequest = serde_json::from_value(serde_json::json!({
+            "accountId": acct.id, "to": [{ "name": "Jane Doe", "addr": "jane.doe@example.net" }], "subject": "Re: Lunch",
+            "html": "<blockquote><p>Lunch?</p></blockquote>", "replyingTo": id, "reaction": "👍", "forwarding": null, "draft": null,
+        }))
+        .unwrap();
+        let msg = core.outgoing_of(&acct, &req).unwrap();
+        assert_eq!(msg.reaction.as_deref(), Some("👍"));
+        assert_eq!(msg.html, format!("<blockquote><p>Lunch?</p></blockquote>{}", compose::reaction_html("👍")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod chat_tests {
+    use super::*;
+    use crate::store::{HeaderRecord, ListedFolder};
+
+    /// A conversation shown as a chat: the mark on its newest message, so the chats list and the
+    /// conversation say so; deleting that message moves the mark; off takes it away.
+    #[test]
+    fn a_chat_is_a_conversations_mark_on_one_message() {
+        let dir = std::env::temp_dir().join(format!("mail-core-chat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let core = Core::open(&dir, Secrets::memory()).unwrap();
+        let acct = core.store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "imap.example.com", 993).unwrap();
+        let folder = |raw: &str, role| ListedFolder { raw_name: raw.into(), path: vec![raw.into()], role: Some(role), selectable: true };
+        core.store.sync_folder_list(acct.id, &[folder("INBOX", FolderRole::Inbox), folder("Trash", FolderRole::Trash)]).unwrap();
+        let folders = core.store.folders(acct.id).unwrap();
+        let inbox = folders.iter().find(|f| f.role == Some(FolderRole::Inbox)).unwrap().id;
+        let msg = |uid: u32, id: &str, re: Option<&str>, date: i64| HeaderRecord {
+            uid,
+            subject: "Lunch".into(),
+            from_addr: "jane.doe@example.net".into(),
+            message_id: Some(format!("{id}@example.net")),
+            in_reply_to: re.map(|r| format!("<{r}@example.net>")),
+            date,
+            ..Default::default()
+        };
+        let recs = [msg(1, "a", None, 1_800_000_000), msg(2, "b", Some("a"), 1_800_000_100), msg(3, "c", Some("b"), 1_800_000_200)];
+        core.store.upsert_headers(acct.id, inbox, &recs, &std::collections::HashMap::new()).unwrap();
+        let ids = core.store.message_ids_for_uids(inbox, &[1, 2, 3]).unwrap();
+        let thread = core.store.message_thread_id(ids[0]).unwrap().unwrap();
+        assert_eq!(core.store.message_thread_id(ids[2]).unwrap(), Some(thread), "one conversation");
+        let scope = ThreadScope { all_folders: true, include_trash: false };
+        assert!(core.list_chats(None, &[], 0, 50).unwrap().threads.is_empty());
+        assert!(!core.thread_messages(thread, inbox, scope).unwrap().chat);
+        assert_eq!(core.chat_note(ids[1]).unwrap(), None, "mail, as far as a notification goes");
+
+        core.set_chat(thread, true).unwrap();
+        assert_eq!(core.store.chat_marks(thread).unwrap(), [(ids[2], inbox)], "on its newest message only");
+        assert!(core.thread_messages(thread, inbox, scope).unwrap().chat);
+        let chats = core.list_chats(None, &[], 0, 50).unwrap();
+        assert_eq!(chats.threads.iter().map(|t| (t.id, t.folder_id, t.message_count)).collect::<Vec<_>>(), [(thread, inbox, 3)]);
+        assert!(chats.threads[0].tags.is_empty(), "not a tag");
+        assert!(core.list_chats(Some(acct.id + 1), &[], 0, 50).unwrap().threads.is_empty(), "another account's");
+        // A message in it is notified as a chat's, with the chat's subject.
+        assert_eq!(core.chat_note(ids[1]).unwrap().map(|n| n.subject), Some("Lunch".to_string()));
+        core.set_chat(thread, true).unwrap();
+        assert_eq!(core.store.chat_marks(thread).unwrap().len(), 1, "once");
+
+        // The marked message deleted: the newest of the rest has the mark.
+        core.apply_action(actions::Action::Trash, &[ids[2]], inbox).unwrap();
+        assert_eq!(core.store.chat_marks(thread).unwrap(), [(ids[1], inbox)]);
+        assert_eq!(core.list_chats(None, &[], 0, 50).unwrap().threads.len(), 1);
+
+        core.set_chat(thread, false).unwrap();
+        assert!(core.store.chat_marks(thread).unwrap().is_empty());
+        assert!(core.list_chats(None, &[], 0, 50).unwrap().threads.is_empty());
+        // Marked on this computer (a server that keeps no keywords): listed all the same.
+        assert_eq!(core.list_chats(None, &[thread], 0, 50).unwrap().threads.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -37,6 +37,9 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 zbus = { version = "6.2.1", default-features = false, features = ["proxy"] }
 futures-lite = "2.6.1"
 gtk = "0.18.2"
+# The page's process ending (lib.rs, `reload_when_page_ends`): the web view itself, already in
+# the build through Tauri.
+webkit2gtk = { version = "2.0.2", features = ["v2_20"] }
 gdkwayland-sys = "0.18.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]

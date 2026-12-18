@@ -275,6 +275,7 @@ export const zhCN = {
       version: '版本',
       updates: '更新',
       builtHere: '此副本不会自动更新：它是在这台电脑上构建的，或构建于开启更新之前。从 GitHub 发布页安装的副本现在会自动更新。',
+      flatpak: '此副本是 Flatpak，因此不会自动更新：请用同样的方式从最新发布页安装下一个版本（flatpak install --user --reinstall Email_*.flatpak）。',
       checkNow: '立即检查',
       restart: '重新启动以更新',
       update: {
@@ -540,9 +541,12 @@ export const zhCN = {
     replyAll: '全部回复',
     forward: '转发',
     forwardAttachments: '作为附件转发',
+    forwardAttachment: '作为附件转发',
     replyLatest: '回复最新的邮件（来自 {name}）',
     replyAllLatest: '全部回复最新的邮件（来自 {name}）',
     forwardLatest: '转发最新的邮件（来自 {name}）',
+    /** The Forward button's tooltip, under its name: {shift} is ⇧ or Shift. */
+    shiftForAttachment: '{shift}+点击：作为附件',
     noMessage: '{action}：这里没有可回复的邮件',
     archive: '归档',
     archiveConversation: '归档此会话',
@@ -781,6 +785,7 @@ export const zhCN = {
     reply: '回复',
     replyAll: '全部回复',
     forward: '转发',
+    forwardAttachment: '作为附件转发',
     archive: '归档',
     delete: '删除',
     move: '移动到…',
@@ -1525,8 +1530,6 @@ export const zhCN = {
   addressBook: {
     title: '通讯录',
     newContact: '新建联系人',
-    backToMail: '返回邮件',
-    backToMailTitle: '返回邮件（Esc · {key}）',
     search: '搜索姓名、地址、公司…',
     searchLabel: '搜索通讯录',
     contacts: '联系人',

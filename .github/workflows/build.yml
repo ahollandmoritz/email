@@ -72,6 +72,12 @@ jobs:
             platform: linux
             args: ""
             bundle: target/release/bundle
+          # The same three for ARM (aarch64: Raspberry Pi OS, Asahi, ARM laptops and VMs), on
+          # GitHub's ARM machines.
+          - os: ubuntu-22.04-arm
+            platform: linux-arm
+            args: ""
+            bundle: target/release/bundle
           - os: macos-latest
             platform: macos
             args: "--target universal-apple-darwin"
@@ -225,7 +231,7 @@ jobs:
 
       # Every build of main: its files on the "latest" pre-release, as plain downloads with
       # stable links (artifacts come zipped, need a login, expire, and their download service
-      # fails at times). Each platform replaces only its own files there. With the updater key,
+      # fails at times). Each platform replaces only its own files there (Linux's by architecture too). With the updater key,
       # also the update files: each installer's signature (.sig), and macOS's Email.app.tar.gz.
       - name: Publish to the latest release
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -247,16 +253,100 @@ jobs:
           for a in $(gh release view latest --json assets --jq '.assets[].name'); do
             case "$PLATFORM:$a" in
               macos:*.dmg | macos:*.app.tar.gz | macos:*.app.tar.gz.sig \
-              | linux:*.deb | linux:*.deb.sig | linux:*.rpm | linux:*.rpm.sig | linux:*.AppImage | linux:*.AppImage.sig \
+              | linux:*_amd64.deb | linux:*_amd64.deb.sig | linux:*.x86_64.rpm | linux:*.x86_64.rpm.sig | linux:*_amd64.AppImage | linux:*_amd64.AppImage.sig \
+              | linux-arm:*_arm64.deb | linux-arm:*_arm64.deb.sig | linux-arm:*.aarch64.rpm | linux-arm:*.aarch64.rpm.sig \
+              | linux-arm:*_aarch64.AppImage | linux-arm:*_aarch64.AppImage.sig \
               | windows:*.exe | windows:*.exe.sig | windows:*.msi | windows:*.msi.sig) gh release delete-asset latest "$a" --yes ;;
             esac
           done
           gh release upload latest "${files[@]}" --clobber
 
+  # A Flatpak for each architecture, made from the Linux job's .deb on the GNOME runtime
+  # (flatpak/dev.mailclient.desktop.yml), and published beside it. A failure here doesn't hold
+  # back the release job.
+  flatpak:
+    needs: bundle
+    # The Linux .deb is enough: not held back by another system's build failing. Not for pull
+    # requests (two more machines, and the GNOME runtime downloaded each time): for main, and
+    # for a run started by hand, which builds a branch's Flatpak without publishing it.
+    if: ${{ !cancelled() && needs.bundle.result != 'skipped' && github.event_name != 'pull_request' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Each built on its own kind of machine, from that machine's .deb.
+          - arch: x86_64
+            os: ubuntu-24.04
+            artifact: email-linux-[0-9]*
+          - arch: aarch64
+            os: ubuntu-24.04-arm
+            artifact: email-linux-arm-*
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ matrix.artifact }}
+          path: ${{ runner.temp }}/linux
+
+      - name: Flatpak tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          # Ubuntu 24.04 keeps unprivileged user namespaces from programs without an AppArmor
+          # profile; flatpak-builder's sandbox (bubblewrap) needs them.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+
+      - name: Build
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          deb=$(find "$RUNNER_TEMP/linux" -name '*.deb' | head -1)
+          if [ -z "$deb" ]; then echo "::error::No .deb from the Linux build"; exit 1; fi
+          echo "From $(basename "$deb")"
+          cp "$deb" flatpak/email.deb
+          # The version, from the .deb's name (Email_<version>_amd64.deb).
+          v=$(basename "$deb" | sed -E 's/^Email_([^_]+)_.*/\1/')
+          flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse --force-clean \
+            --repo="$RUNNER_TEMP/repo" "$RUNNER_TEMP/build" flatpak/dev.mailclient.desktop.yml
+          mkdir -p "$RUNNER_TEMP/out"
+          # Every library the program needs is in the runtime: else it would only fail when run.
+          missing=$(flatpak-builder --run "$RUNNER_TEMP/build" flatpak/dev.mailclient.desktop.yml \
+            ldd /app/bin/mail-app | grep 'not found' || true)
+          if [ -n "$missing" ]; then echo "::error::Not in the runtime: $missing"; exit 1; fi
+          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+            "$RUNNER_TEMP/repo" "$RUNNER_TEMP/out/Email_${v}_${ARCH}.flatpak" dev.mailclient.desktop
+          ls -la "$RUNNER_TEMP/out"
+          echo "APP_VERSION=$v" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        continue-on-error: true
+        with:
+          name: email-flatpak-${{ matrix.arch }}-${{ env.APP_VERSION }}
+          path: ${{ runner.temp }}/out/*.flatpak
+
+      - name: Publish to the latest release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          # (The bundle job made the release.) Only this architecture's.
+          for a in $(gh release view latest --json assets --jq '.assets[].name'); do
+            case "$a" in *_"$ARCH".flatpak) gh release delete-asset latest "$a" --yes ;; esac
+          done
+          gh release upload latest "$RUNNER_TEMP"/out/*.flatpak --clobber
+
   # The "latest" tag and notes follow the commit just published.
   release:
-    needs: bundle
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    # After the Flatpaks too (their links in the notes), but not held back by them.
+    needs: [bundle, flatpak]
+    if: ${{ !cancelled() && needs.bundle.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

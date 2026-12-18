@@ -278,6 +278,7 @@ export const da = {
       version: 'Version',
       updates: 'Opdateringer',
       builtHere: 'Denne kopi opdaterer ikke sig selv: den blev bygget på denne computer, eller før opdateringer blev slået til. Kopier installeret fra udgivelserne på GitHub gør det nu.',
+      flatpak: 'Denne kopi er en Flatpak, så den opdaterer ikke sig selv: installér den næste fra den seneste udgivelse på samme måde (flatpak install --user --reinstall Email_*.flatpak).',
       checkNow: 'Tjek nu',
       restart: 'Genstart for at opdatere',
       update: {
@@ -543,9 +544,12 @@ export const da = {
     replyAll: 'Svar alle',
     forward: 'Videresend',
     forwardAttachments: 'Videresend som vedhæftede filer',
+    forwardAttachment: 'Videresend som vedhæftet fil',
     replyLatest: 'Svar på den seneste besked (fra {name})',
     replyAllLatest: 'Svar alle på den seneste besked (fra {name})',
     forwardLatest: 'Videresend den seneste besked (fra {name})',
+    /** The Forward button's tooltip, under its name: {shift} is ⇧ or Shift. */
+    shiftForAttachment: '{shift}-klik: som vedhæftet fil',
     noMessage: '{action}: ingen besked at svare på her',
     archive: 'Arkivér',
     archiveConversation: 'Arkivér samtalen',
@@ -784,6 +788,7 @@ export const da = {
     reply: 'Svar',
     replyAll: 'Svar alle',
     forward: 'Videresend',
+    forwardAttachment: 'Videresend som vedhæftet fil',
     archive: 'Arkivér',
     delete: 'Slet',
     move: 'Flyt til…',
@@ -1558,8 +1563,6 @@ export const da = {
   addressBook: {
     title: 'Adressebog',
     newContact: 'Ny kontakt',
-    backToMail: 'Tilbage til mail',
-    backToMailTitle: 'Tilbage til mail (Esc · {key})',
     search: 'Søg i navne, adresser, firmaer…',
     searchLabel: 'Søg i adressebogen',
     contacts: 'Kontakter',

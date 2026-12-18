@@ -139,9 +139,12 @@ export function SenderPane() {
     revealMessage(m.folderId, m.id);
   }
 
-  /** Every one there is (more than the pane may have loaded). */
+  /** Every one there is (more than the pane may have loaded). The keys go to the panel's list:
+   *  the Select all button clicked goes as they're picked, and the keys with it (to the folder's
+   *  list, whose Delete would take its open message, not these, without asking). */
   async function pickEverything() {
     if (!who) return;
+    listEl.focus({ preventScroll: true });
     if (total() > rows().length) await load(who, total(), true);
     setPicked(new Set(rows().map((m) => m.id)));
   }
@@ -199,7 +202,7 @@ export function SenderPane() {
       void act({ kind: chosen.some((m) => m.unread) ? 'read' : 'unread' });
     } else if (cmd === 'star' && some) {
       void act({ kind: chosen.some((m) => !m.flagged) ? 'flag' : 'unflag' });
-    } else if (cmd === 'forward' && chosen.length > 1) {
+    } else if ((cmd === 'forward' || cmd === 'forward-attachment') && chosen.length > 1) {
       forward();
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || cmd === 'next' || cmd === 'prev') {
       stepTo(at + (e.key === 'ArrowDown' || cmd === 'next' ? 1 : -1), e.shiftKey);
@@ -234,16 +237,22 @@ export function SenderPane() {
     setBusy(true);
     const ops: number[] = [];
     let putBack: (() => void) | null = null;
+    let settled = () => {};
     let changed = false;
     try {
       // Deleting what's open here: the overview moves on to the next email, as its own Delete does.
       // Finding the next one failing (the conversation changed meanwhile) doesn't stop the
       // delete: the reader just doesn't move on.
-      if (action.kind === 'trash' || action.kind === 'archive' || action.kind === 'move' || action.kind === 'spam') putBack = await advancePastRemoved(moving).catch(() => null);
+      if (action.kind === 'trash' || action.kind === 'archive' || action.kind === 'move' || action.kind === 'spam') {
+        const adv = await advancePastRemoved(moving).catch(() => null);
+        putBack = adv?.putBack ?? null;
+        settled = adv?.settled ?? settled;
+      }
       // All at once: each can be undone only for a while after it's made (UNDO_WINDOW_MS), so
       // the first mustn't wait on the others.
       const started = Date.now();
       const results = await Promise.all([...byFolder].map(([folderId, ids]) => api.applyAction(action, ids, folderId)));
+      settled();
       for (const res of results) {
         if (res.opId != null) {
           changed = true;
@@ -287,9 +296,11 @@ export function SenderPane() {
         ms: undoLeft >= 1000 ? undoLeft : 5000,
       });
     } catch (e) {
+      settled();
       putBack?.();
       showToast({ kind: 'error', text: errorMessage(e) });
     } finally {
+      settled();
       setBusy(false);
     }
   }

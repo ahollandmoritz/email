@@ -20,6 +20,8 @@ export interface MenuItem {
   separatorBefore?: boolean;
   /** A choice: ticked when true (the items of a menu with any set leave room for the tick). */
   checked?: boolean;
+  /** Its key, shown at the right (`menuKey`). */
+  key?: string;
   run: () => void;
 }
 
@@ -43,6 +45,9 @@ export function openContextMenu(e: MouseEvent, items: MenuItem[], about?: Elemen
   target?.classList.add('menu-target');
   setMenu({ x: e.clientX, y: e.clientY, items });
 }
+
+/** A menu is open. */
+export const contextMenuOpen = () => menu() != null;
 
 export function closeContextMenu(): void {
   setMenu(null);
@@ -347,9 +352,9 @@ export function ContextMenuHost() {
     if (!m) return;
     // Inside the window: flip left / up when it would run off the edge.
     queueMicrotask(() => {
-      const r = el?.getBoundingClientRect();
-      const w = r?.width ?? 200;
-      const h = r?.height ?? 40;
+      // Its whole size: not as drawn, which is smaller while it opens (scaled up from its corner).
+      const w = el?.offsetWidth ?? 200;
+      const h = el?.offsetHeight ?? 40;
       setPos({
         left: m.x + w > window.innerWidth - 4 ? Math.max(4, m.x - w) : m.x,
         top: m.y + h > window.innerHeight - 4 ? Math.max(4, m.y - h) : m.y,
@@ -423,6 +428,9 @@ export function ContextMenuHost() {
                       </span>
                     </Show>
                     <span class="vm-label">{it.label}</span>
+                    <Show when={it.key}>
+                      <kbd>{it.key}</kbd>
+                    </Show>
                   </button>
                 </>
               )}

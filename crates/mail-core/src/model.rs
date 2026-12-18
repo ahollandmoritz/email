@@ -230,6 +230,11 @@ pub struct MessageSummary {
     pub from_vouched: bool,
     /// Its sender's check failed (#104, `messages.sender_auth`): forged, so the list marks it.
     pub sender_failed: bool,
+    /// A reaction (#131, `messages.reaction`): its emoji. Only in a conversation's messages.
+    pub reaction: Option<String>,
+    /// The message it replies to (its In-Reply-To), when that's in the conversation: a
+    /// reaction's message. Only in a conversation's messages.
+    pub replies_to: Option<i64>,
 }
 
 /// What the actions need about the messages behind several picked rows.
@@ -293,6 +298,11 @@ pub struct ThreadSummary {
     pub folder_id: i64,
     pub subject: String,
     pub participants: Vec<String>,
+    /// Everyone in it but the user, senders and recipients, each address once (its name from
+    /// the newest message that has one), the newest first, at most 8: a chat's members.
+    pub members: Vec<Addr>,
+    /// Who wrote the newest message.
+    pub latest_from: Addr,
     /// The address of the newest one from someone else (ours when all are ours): the
     /// conversation's picture.
     pub from_addr: String,
@@ -333,6 +343,9 @@ pub struct ThreadView {
     pub hidden_other: u32,
     /// Hidden messages that are only in Trash/Spam.
     pub hidden_trash: u32,
+    /// Shown as a chat: a message of it outside Trash and Spam is marked as one
+    /// (`tags::CHAT_KEYWORD`).
+    pub chat: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -659,6 +672,10 @@ pub struct SendRequest {
     pub attachments: Vec<String>,
     /// The message this replies to: threading headers, then \Answered once sent.
     pub replying_to: Option<i64>,
+    /// A reaction to `replying_to` (#131): this emoji goes in Gmail's format, `html` being what
+    /// other mail programs show.
+    #[serde(default)]
+    pub reaction: Option<String>,
     /// The message this forwards: `$Forwarded` once sent.
     pub forwarding: Option<i64>,
     /// Attachments of `forwarding` to send along (their `index`).
@@ -814,6 +831,17 @@ pub struct ExportStatus {
     pub account_id: i64,
     pub done: u32,
     pub total: u32,
+}
+
+/// A new message in a conversation shown as a chat (#131), as its notification needs it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatNote {
+    /// The chat's subject (its first message's).
+    pub subject: String,
+    /// What the message adds (its text without what it quotes), the start of it.
+    pub text: Option<String>,
+    /// The emoji, when it's a reaction.
+    pub reaction: Option<String>,
 }
 
 /// A message that just arrived, as far as a notification needs it.

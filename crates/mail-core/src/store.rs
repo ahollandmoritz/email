@@ -90,6 +90,8 @@ fn placed_summary(r: &rusqlite::Row) -> rusqlite::Result<MessageSummary> {
         elsewhere: None,
         from_vouched: r.get(15)?,
         sender_failed: r.get(16)?,
+        reaction: None,
+        replies_to: None,
     })
 }
 
@@ -175,7 +177,10 @@ CREATE TABLE IF NOT EXISTS messages (
     list_id         TEXT,
     -- its sender's check (#104, `sender_auth_of`): 0 unknown (no results its account's server
     -- wrote, or the user's own), 1 verified, 2 not verified, 3 failed; NULL no body yet
-    sender_auth     INTEGER
+    sender_auth     INTEGER,
+    -- a reaction to the message it replies to (#131, `mime::reaction_of`): its emoji; '' it isn't
+    -- one, NULL no body yet
+    reaction        TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS messages_gm ON messages(account_id, gm_msgid) WHERE gm_msgid IS NOT NULL;
 CREATE INDEX IF NOT EXISTS messages_nobody ON messages(account_id, has_body, date DESC);
@@ -188,6 +193,9 @@ CREATE INDEX IF NOT EXISTS messages_list ON messages(account_id, list_id) WHERE 
 CREATE INDEX IF NOT EXISTS messages_local ON messages(account_id) WHERE local_copy = 1;
 -- Messages stored without their attachments (counted for download progress without a scan).
 CREATE INDEX IF NOT EXISTS messages_omitted ON messages(account_id) WHERE omitted IS NOT NULL;
+-- the messages marked as a chat (#131, `tags::CHAT_KEYWORD`), for Chats (`list_chats`): without
+-- it, each read of the chats looked through every message
+CREATE INDEX IF NOT EXISTS messages_chat ON messages(thread_id) WHERE keywords LIKE '% $chat %';
 
 -- Message-IDs each message refers to (In-Reply-To + References), for threading.
 CREATE TABLE IF NOT EXISTS msgrefs (
@@ -688,6 +696,19 @@ const MIGRATIONS: &[(&str, fn(&Connection) -> Result<()>)] = &[
         }
         Ok(())
     }),
+    // a reaction's emoji (#131), so a conversation shows it on the message it reacts to (filled
+    // in as bodies are stored; one stored before shows as the reply it also is)
+    ("reactions", |db| {
+        let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name='reaction'")?.exists([])?;
+        if !has {
+            db.execute_batch("ALTER TABLE messages ADD COLUMN reaction TEXT;")?;
+        }
+        Ok(())
+    }),
+    // the messages marked as a chat, indexed: Chats read every message each time (see `SCHEMA`)
+    ("chat index", |db| {
+        Ok(db.execute_batch("CREATE INDEX IF NOT EXISTS messages_chat ON messages(thread_id) WHERE keywords LIKE '% $chat %';")?)
+    }),
 ];
 const SCHEMA_VERSION: i64 = BASE_VERSION + MIGRATIONS.len() as i64;
 /// Steps folded into `SCHEMA` when the base moved up: a database that recorded them has their
@@ -1113,6 +1134,112 @@ fn apply_gmail_labels(
     Ok(())
 }
 
+/// A conversation's row in a list, from its messages `scope` shows (`members` reads them; see
+/// `Member`), seen from `folder_id`, its newest `date`; `me`: the account's address, lowercase.
+/// None when the scope shows none of its messages.
+fn thread_summary(
+    members: &mut rusqlite::CachedStatement<'_>,
+    elsewhere: Option<&mut rusqlite::CachedStatement<'_>>,
+    thread_id: i64,
+    date: i64,
+    folder_id: i64,
+    scope: ThreadScope,
+    me: &str,
+) -> Result<Option<ThreadSummary>> {
+    let rows: Vec<Member> = members
+        .query_map(params![thread_id, folder_id, scope.all_folders, scope.include_trash], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let Some(first) = rows.first() else { return Ok(None) };
+    let latest = rows.last().unwrap();
+    // Each person once, by address: the name they last wrote under (one address can come with
+    // several, "Jane Doe" and "Jane M. Doe").
+    let mut participants: Vec<String> = Vec::new();
+    let mut seen_addrs = std::collections::HashSet::new();
+    for r in rows.iter().rev() {
+        let who = if r.2.is_empty() { r.3.clone() } else { r.2.clone() };
+        if !who.is_empty() && seen_addrs.insert(r.3.to_lowercase()) && !participants.contains(&who) {
+            participants.push(who);
+        }
+    }
+    participants.truncate(4);
+    // Everyone but the user, recipients too (one who hasn't written yet is in it all the same).
+    let mut members: Vec<Addr> = Vec::new();
+    let mut at = std::collections::HashMap::new();
+    at.insert(me.to_string(), usize::MAX);
+    for r in rows.iter().rev() {
+        let from = Addr { name: (!r.2.is_empty()).then(|| r.2.clone()), addr: r.3.clone() };
+        for a in std::iter::once(from).chain(crate::contacts::parse_list(&r.10)) {
+            if a.addr.is_empty() {
+                continue;
+            }
+            match at.get(&a.addr.to_lowercase()) {
+                Some(&i) if i != usize::MAX => {
+                    if members[i].name.is_none() {
+                        members[i].name = a.name;
+                    }
+                }
+                Some(_) => {}
+                None => {
+                    at.insert(a.addr.to_lowercase(), members.len());
+                    members.push(a);
+                }
+            }
+        }
+    }
+    members.truncate(8);
+    let mut seen_ids = std::collections::HashSet::new();
+    let count = rows.iter().filter(|r| r.7.as_ref().is_none_or(|m| seen_ids.insert(m.clone()))).count();
+    // Replied/forwarded describe the newest message from someone else.
+    let mine = |r: &Member| r.3.to_lowercase() == me;
+    let incoming = rows.iter().rposition(|r| !mine(r));
+    let answered = incoming.is_some_and(|i| rows[i].4 & flags::ANSWERED != 0 || rows[i + 1..].iter().any(mine));
+    let forwarded = incoming.is_some_and(|i| crate::tags::is_forwarded(&rows[i].8));
+    Ok(Some(ThreadSummary {
+        id: thread_id,
+        folder_id,
+        subject: first.1.clone(),
+        participants,
+        members,
+        latest_from: Addr { name: (!latest.2.is_empty()).then(|| latest.2.clone()), addr: latest.3.clone() },
+        from_addr: incoming.map(|i| rows[i].3.clone()).unwrap_or_else(|| latest.3.clone()),
+        from_vouched: incoming.map_or(latest.11, |i| rows[i].11),
+        to: crate::contacts::parse_list(&latest.10),
+        message_count: count as u32,
+        unread: rows.iter().any(|r| r.4 & flags::SEEN == 0),
+        flagged: rows.iter().any(|r| r.4 & flags::FLAGGED != 0),
+        has_attachments: rows.iter().any(|r| r.5),
+        date,
+        snippet: latest.6.clone(),
+        latest_message_id: latest.0,
+        tags: {
+            let mut t: Vec<String> = Vec::new();
+            for r in &rows {
+                for k in crate::tags::visible(&r.8) {
+                    if !t.contains(&k) {
+                        t.push(k);
+                    }
+                }
+            }
+            t
+        },
+        answered,
+        forwarded,
+        sending: latest.9 == Some(false),
+        send_failed: latest.9 == Some(true),
+        snoozed_until: rows.iter().filter_map(|r| crate::tags::snoozed_until(&r.8)).max(),
+        elsewhere: match elsewhere {
+            Some(q) => q.query_row(params![folder_id, thread_id], |r| r.get(0)).optional()?.flatten(),
+            None => None,
+        },
+    }))
+}
+
+/// A message `{m}` is somewhere outside Trash and Spam.
+const LIVE: &str = "EXISTS (SELECT 1 FROM entries le JOIN folders lf ON lf.id = le.folder_id
+                    WHERE le.message_id = {m}.id AND coalesce(lf.role, '') NOT IN ('trash', 'junk'))";
+
 /// Conversation scope filter over `messages m`; params ?2 = current folder, ?3 = all folders,
 /// ?4 = include Trash/Spam. See [`ThreadScope`].
 const SCOPE_FILTER: &str = "(
@@ -1121,6 +1248,19 @@ const SCOPE_FILTER: &str = "(
             WHERE e.message_id = m.id AND coalesce(f.role, '') NOT IN ('trash', 'junk')))
     OR (?4 AND EXISTS (SELECT 1 FROM entries e JOIN folders f ON f.id = e.folder_id
             WHERE e.message_id = m.id AND f.role IN ('trash', 'junk'))))";
+
+thread_local! {
+    /// Time this thread spent waiting for the read connection, and how often it took it,
+    /// since [`take_read_wait`].
+    static READ_WAIT: std::cell::Cell<(std::time::Duration, u32)> = const { std::cell::Cell::new((std::time::Duration::ZERO, 0)) };
+}
+
+/// How long this thread waited for the read connection, and how many times it took it, since
+/// the last call: a slow read logs it, to tell another read holding the connection from a slow
+/// query.
+pub fn take_read_wait() -> (std::time::Duration, u32) {
+    READ_WAIT.with(|w| w.replace((std::time::Duration::ZERO, 0)))
+}
 
 /// Writers (sync) and readers (UI) use separate connections so that WAL lets the UI read
 /// while a large header batch is being written.
@@ -1186,6 +1326,34 @@ pub struct Store {
     /// Bumped by every local change (an action applied or undone). A sync step that read the
     /// server before the change must not write its results over it: see [`SyncSuperseded`].
     local_epoch: AtomicU64,
+    /// Folders this app renamed or moved lately, until the server lists them by their new names
+    /// (see [`Self::behind_renames`]).
+    renamed: Mutex<Vec<Renamed>>,
+}
+
+/// A folder renamed here: `from` became `to` (raw names, `sep` the server's separator), `at`.
+struct Renamed {
+    account_id: i64,
+    from: String,
+    to: String,
+    sep: String,
+    at: std::time::Instant,
+}
+
+/// How long after a rename a listing by the old name is taken as the server not caught up yet:
+/// Gmail lists a renamed label by its old name for a moment, on another connection too.
+const RENAME_LAG: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// `raw`'s path from its raw name: decoded, split at `sep`.
+fn path_of(raw: &str, sep: &str) -> Vec<String> {
+    let decoded = crate::imap::decode_mutf7(raw);
+    if sep.is_empty() { vec![decoded] } else { decoded.split(sep).map(str::to_string).collect() }
+}
+
+/// `raw` is `from` or a folder under it: its name with `to` in place of `from`.
+fn renamed_under(raw: &str, from: &str, to: &str, sep: &str) -> Option<String> {
+    let under = !sep.is_empty() && raw.strip_prefix(from).is_some_and(|rest| rest.starts_with(sep));
+    (raw == from || under).then(|| format!("{to}{}", &raw[from.len()..]))
 }
 
 /// A sync step's server data predates a local change (the user acted while it ran), so writing
@@ -1357,6 +1525,7 @@ impl Store {
             bodies_read: Mutex::new(open(&dir.join("bodies.db"))?),
             dir: dir.to_path_buf(),
             local_epoch: AtomicU64::new(0),
+            renamed: Mutex::new(Vec::new()),
         };
         store.mark_stored_attachments()?;
         store.strip_unwanted_attachments()?;
@@ -1410,7 +1579,13 @@ impl Store {
     }
 
     fn rdb(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.read.lock().unwrap_or_else(|e| e.into_inner())
+        let started = std::time::Instant::now();
+        let db = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        READ_WAIT.with(|w| {
+            let (wait, n) = w.get();
+            w.set((wait + started.elapsed(), n + 1));
+        });
+        db
     }
 
     // ---- accounts -------------------------------------------------------------------------
@@ -1573,6 +1748,7 @@ impl Store {
     /// ids): a listing without it is a server glitch, not a mass deletion, so what's listed is
     /// updated but nothing is removed.
     pub fn sync_folder_list_from(&self, account_id: i64, listed: &[ListedFolder], complete: bool) -> Result<()> {
+        let listed = &self.behind_renames(account_id, listed)[..];
         let trustworthy = if complete {
             listed.iter().any(|f| f.role == Some(crate::model::FolderRole::Inbox))
         } else {
@@ -1655,6 +1831,35 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// A listing taken just after a rename of ours, by a server that still lists the folder by
+    /// its old name and not the new one (Gmail, for a moment): read with the new names, or the
+    /// folder would be dropped and made again, its mail downloaded again. Once the server lists
+    /// the new name (or `RENAME_LAG` has passed) the rename is forgotten, so a later listing by
+    /// the old name is another client's rename back.
+    fn behind_renames(&self, account_id: i64, listed: &[ListedFolder]) -> Vec<ListedFolder> {
+        let mut listed = listed.to_vec();
+        let mut renamed = self.renamed.lock().unwrap();
+        renamed.retain(|r| {
+            if r.account_id != account_id {
+                return r.at.elapsed() < RENAME_LAG;
+            }
+            if r.at.elapsed() >= RENAME_LAG || listed.iter().any(|f| f.raw_name == r.to) {
+                return false;
+            }
+            if listed.iter().any(|f| f.raw_name == r.from) {
+                tracing::info!(from = r.from, to = r.to, "the server still lists a renamed folder by its old name");
+                for f in &mut listed {
+                    if let Some(raw) = renamed_under(&f.raw_name, &r.from, &r.to, &r.sep) {
+                        f.path = path_of(&raw, &r.sep);
+                        f.raw_name = raw;
+                    }
+                }
+            }
+            true
+        });
+        listed
+    }
+
     /// A folder renamed on the server from `from` to `to` (raw names; `sep` the server's
     /// separator), its subfolders with it: their rows take the new names and paths, keeping their
     /// ids, messages and sync state.
@@ -1666,16 +1871,14 @@ impl Store {
             stmt.query_map([account_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
         };
         for (id, raw) in rows {
-            let under = !sep.is_empty() && raw.strip_prefix(from).is_some_and(|rest| rest.starts_with(sep));
-            if raw != from && !under {
-                continue;
-            }
-            let new_raw = format!("{to}{}", &raw[from.len()..]);
-            let decoded = crate::imap::decode_mutf7(&new_raw);
-            let path: Vec<String> = if sep.is_empty() { vec![decoded] } else { decoded.split(sep).map(str::to_string).collect() };
+            let Some(new_raw) = renamed_under(&raw, from, to, sep) else { continue };
+            let path = path_of(&new_raw, sep);
             tx.execute("UPDATE folders SET raw_name=?2, path=?3 WHERE id=?1", params![id, new_raw, serde_json::to_string(&path)?])?;
         }
         tx.commit()?;
+        let mut renamed = self.renamed.lock().unwrap();
+        renamed.retain(|r| r.account_id != account_id || r.to != from);
+        renamed.push(Renamed { account_id, from: from.into(), to: to.into(), sep: sep.into(), at: std::time::Instant::now() });
         Ok(())
     }
 
@@ -2098,7 +2301,10 @@ impl Store {
         changes: &[FlagChange],
         label_folders: &std::collections::HashMap<String, i64>,
     ) -> Result<Vec<i64>> {
-        let mut changed = std::collections::BTreeSet::from([folder_id]);
+        // Only folders where something changed: without CONDSTORE every message's flags come on
+        // every pass, mostly as they were, and a change reported for each folder each time keeps
+        // every window reloading.
+        let mut changed = std::collections::BTreeSet::new();
         let mut db = self.db_for_sync(epoch)?;
         let tx = db.transaction()?;
         {
@@ -2108,7 +2314,8 @@ impl Store {
             let mut find_remote = tx.prepare_cached(
                 "SELECT e.message_id, e.date FROM entries e WHERE e.folder_id=?1 AND e.remote_id=?2",
             )?;
-            let mut set = tx.prepare_cached("UPDATE messages SET flags=?2, keywords=?3 WHERE id=?1")?;
+            let mut set =
+                tx.prepare_cached("UPDATE messages SET flags=?2, keywords=?3 WHERE id=?1 AND (flags IS NOT ?2 OR keywords IS NOT ?3)")?;
             for c in changes {
                 let found: Option<(i64, i64)> = match &c.remote_id {
                     Some(r) => find_remote.query_row(params![folder_id, r], |r| Ok((r.get(0)?, r.get(1)?))).optional()?,
@@ -2117,7 +2324,9 @@ impl Store {
                 let Some((id, date)) = found else {
                     continue;
                 };
-                set.execute(params![id, c.flags, server_keywords(&tx, id, &c.keywords)?])?;
+                if set.execute(params![id, c.flags, server_keywords(&tx, id, &c.keywords)?])? > 0 {
+                    changed.insert(folder_id);
+                }
                 if let Some(labels) = &c.labels {
                     apply_gmail_labels(&tx, id, folder_id, date, labels, label_folders, &mut changed)?;
                 }
@@ -2296,6 +2505,8 @@ impl Store {
                 elsewhere: r.get(14)?,
                 from_vouched: r.get(15)?,
                 sender_failed: r.get(16)?,
+                reaction: None,
+                replies_to: None,
             })
         })?;
         Ok(MessagePage { total, messages: rows.collect::<rusqlite::Result<_>>()?, hidden_trash: 0 })
@@ -2347,66 +2558,112 @@ impl Store {
         ))?;
         let mut threads = Vec::with_capacity(page.len());
         for (thread_id, date) in page {
-            let rows: Vec<Member> = members
-                .query_map(params![thread_id, folder_id, scope.all_folders, scope.include_trash], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?))
-                })?
-                .collect::<rusqlite::Result<_>>()?;
-            let Some(first) = rows.first() else { continue };
-            let latest = rows.last().unwrap();
-            let mut participants: Vec<String> = Vec::new();
-            for r in rows.iter().rev() {
-                let who = if r.2.is_empty() { r.3.clone() } else { r.2.clone() };
-                if !who.is_empty() && !participants.contains(&who) {
-                    participants.push(who);
-                }
+            if let Some(t) = thread_summary(&mut members, elsewhere.as_mut(), thread_id, date, folder_id, scope, &me)? {
+                threads.push(t);
             }
-            participants.truncate(4);
-            let mut seen_ids = std::collections::HashSet::new();
-            let count = rows.iter().filter(|r| r.7.as_ref().is_none_or(|m| seen_ids.insert(m.clone()))).count();
-            // Replied/forwarded describe the newest message from someone else.
-            let mine = |r: &Member| r.3.to_lowercase() == me;
-            let incoming = rows.iter().rposition(|r| !mine(r));
-            let answered = incoming.is_some_and(|i| rows[i].4 & flags::ANSWERED != 0 || rows[i + 1..].iter().any(mine));
-            let forwarded = incoming.is_some_and(|i| crate::tags::is_forwarded(&rows[i].8));
-            threads.push(ThreadSummary {
-                id: thread_id,
-                folder_id,
-                subject: first.1.clone(),
-                participants,
-                from_addr: incoming.map(|i| rows[i].3.clone()).unwrap_or_else(|| latest.3.clone()),
-                from_vouched: incoming.map_or(latest.11, |i| rows[i].11),
-                to: crate::contacts::parse_list(&latest.10),
-                message_count: count as u32,
-                unread: rows.iter().any(|r| r.4 & flags::SEEN == 0),
-                flagged: rows.iter().any(|r| r.4 & flags::FLAGGED != 0),
-                has_attachments: rows.iter().any(|r| r.5),
-                date,
-                snippet: latest.6.clone(),
-                latest_message_id: latest.0,
-                tags: {
-                    let mut t: Vec<String> = Vec::new();
-                    for r in &rows {
-                        for k in crate::tags::visible(&r.8) {
-                            if !t.contains(&k) {
-                                t.push(k);
-                            }
-                        }
-                    }
-                    t
-                },
-                answered,
-                forwarded,
-                sending: latest.9 == Some(false),
-                send_failed: latest.9 == Some(true),
-                snoozed_until: rows.iter().filter_map(|r| crate::tags::snoozed_until(&r.8)).max(),
-                elsewhere: match elsewhere.as_mut() {
-                    Some(q) => q.query_row(params![folder_id, thread_id], |r| r.get(0)).optional()?.flatten(),
-                    None => None,
-                },
-            });
         }
         Ok(ThreadPage { total, threads })
+    }
+
+    /// The conversations shown as chats (#131), of `account_id` or every account, newest first:
+    /// those with a message marked as one (`tags::CHAT_KEYWORD`) outside Trash and Spam, and
+    /// `extra` (marked on this computer: their server keeps no keywords). Each with its messages
+    /// outside Trash and Spam, seen from the folder its newest one is in (the Inbox, if one is).
+    pub fn list_chats(&self, account_id: Option<i64>, extra: &[i64], offset: u32, limit: u32) -> Result<ThreadPage> {
+        let db = self.rdb();
+        let extra = serde_json::to_string(extra)?;
+        let from = format!(
+            "messages m WHERE (?1 IS NULL OR m.account_id = ?1) AND {live}
+               AND m.thread_id IN (SELECT c.thread_id FROM messages c WHERE c.keywords LIKE '% {k} %' AND {live_c}
+                                   UNION SELECT value FROM json_each(?2))",
+            k = crate::tags::CHAT_KEYWORD,
+            live = LIVE.replace("{m}", "m"),
+            live_c = LIVE.replace("{m}", "c"),
+        );
+        let page: Vec<(i64, i64)> = {
+            let mut stmt = db.prepare_cached(&format!(
+                "SELECT m.thread_id, max(m.date) AS d FROM {from}
+                 GROUP BY m.thread_id ORDER BY d DESC, m.thread_id DESC LIMIT ?3 OFFSET ?4"
+            ))?;
+            stmt.query_map(params![account_id, extra, limit, offset], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        // Counted only when this page may not hold them all (it nearly always does).
+        let total: u32 = if offset == 0 && (page.len() as u32) < limit {
+            page.len() as u32
+        } else {
+            db.query_row(&format!("SELECT count(DISTINCT m.thread_id) FROM {from}"), params![account_id, extra], |r| r.get(0))?
+        };
+        let mut place = db.prepare_cached(
+            "SELECT e.folder_id, lower(a.email) FROM messages m
+               JOIN entries e ON e.message_id = m.id JOIN folders f ON f.id = e.folder_id JOIN accounts a ON a.id = f.account_id
+             WHERE m.thread_id = ?1 AND coalesce(f.role, '') NOT IN ('trash', 'junk')
+             ORDER BY coalesce(f.role, '') = 'inbox' DESC, m.date DESC, m.id DESC LIMIT 1",
+        )?;
+        let mut members = db.prepare_cached(&format!(
+            "SELECT m.id, m.subject, m.from_name, m.from_addr, m.flags, m.has_attachments, m.snippet, m.message_id,
+                    m.keywords, (SELECT o.failed IS NOT NULL FROM outgoing o WHERE o.id = m.pending_send), m.to_addrs,
+                    m.from_vouched IS 1, m.sender_auth IS 3
+             FROM messages m WHERE m.thread_id=?1 AND {SCOPE_FILTER} ORDER BY m.date, m.id"
+        ))?;
+        let scope = ThreadScope { all_folders: true, include_trash: false };
+        let mut threads = Vec::with_capacity(page.len());
+        for (thread_id, date) in page {
+            let Some((folder_id, me)) = place.query_row([thread_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).optional()? else { continue };
+            if let Some(t) = thread_summary(&mut members, None, thread_id, date, folder_id, scope, &me)? {
+                threads.push(t);
+            }
+        }
+        Ok(ThreadPage { total, threads })
+    }
+
+    /// The conversation's messages marked as a chat (`tags::CHAT_KEYWORD`) outside Trash and
+    /// Spam, each with a folder it's in there.
+    pub fn chat_marks(&self, thread_id: i64) -> Result<Vec<(i64, i64)>> {
+        let db = self.rdb();
+        let mut stmt = db.prepare_cached(&format!(
+            "SELECT m.id, min(e.folder_id) FROM messages m JOIN entries e ON e.message_id = m.id JOIN folders f ON f.id = e.folder_id
+             WHERE m.thread_id = ?1 AND m.keywords LIKE '% {} %' AND coalesce(f.role, '') NOT IN ('trash', 'junk')
+             GROUP BY m.id ORDER BY m.id",
+            crate::tags::CHAT_KEYWORD,
+        ))?;
+        Ok(stmt.query_map([thread_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// A new message's chat, for its notification: None unless its conversation is shown as
+    /// one (has a `$chat` message outside Trash and Spam).
+    pub fn chat_note(&self, message_id: i64) -> Result<Option<ChatNote>> {
+        let db = self.rdb();
+        Ok(db
+            .query_row(
+                &format!(
+                    "SELECT (SELECT f.subject FROM messages f WHERE f.thread_id = m.thread_id ORDER BY f.date, f.id LIMIT 1), m.snippet,
+                            nullif(m.reaction, '')
+                     FROM messages m WHERE m.id = ?1
+                       AND EXISTS (SELECT 1 FROM messages c WHERE c.thread_id = m.thread_id AND c.keywords LIKE '% {} %' AND {})",
+                    crate::tags::CHAT_KEYWORD,
+                    LIVE.replace("{m}", "c"),
+                ),
+                [message_id],
+                |r| Ok(ChatNote { subject: r.get(0)?, text: r.get(1)?, reaction: r.get(2)? }),
+            )
+            .optional()?)
+    }
+
+    /// The message of the conversation to mark as a chat, and a folder it's in: its newest
+    /// outside Trash and Spam, other than `except` (being deleted).
+    pub fn chat_mark_place(&self, thread_id: i64, except: &[i64]) -> Result<Option<(i64, i64)>> {
+        let db = self.rdb();
+        Ok(db
+            .query_row(
+                "SELECT m.id, e.folder_id FROM messages m JOIN entries e ON e.message_id = m.id JOIN folders f ON f.id = e.folder_id
+                 WHERE m.thread_id = ?1 AND coalesce(f.role, '') NOT IN ('trash', 'junk')
+                   AND m.id NOT IN (SELECT value FROM json_each(?2))
+                 ORDER BY m.date DESC, m.id DESC, coalesce(f.role, '') = 'all' DESC LIMIT 1",
+                params![thread_id, serde_json::to_string(except)?],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
     }
 
     /// A conversation's messages selected by `scope`, oldest first, and how many the scope hid.
@@ -2430,7 +2687,11 @@ impl Store {
                             WHERE e.message_id = m.id AND f.role IN ('trash', 'junk')),
                     m.keywords,
                     (SELECT o.failed IS NOT NULL FROM outgoing o WHERE o.id = m.pending_send), m.draft_id, m.size, m.to_addrs,
-                    m.from_vouched IS 1, m.sender_auth IS 3
+                    m.from_vouched IS 1, m.sender_auth IS 3,
+                    nullif(m.reaction, ''),
+                    (SELECT t.id FROM messages t WHERE t.thread_id = m.thread_id AND t.id <> m.id
+                        AND t.message_id = CASE WHEN instr(m.in_reply_to, ' ') > 0 THEN substr(m.in_reply_to, 1, instr(m.in_reply_to, ' ') - 1) ELSE m.in_reply_to END
+                        ORDER BY t.id LIMIT 1)
              FROM messages m WHERE m.thread_id = ?1
              ORDER BY m.date, m.has_body DESC, m.id",
         )?;
@@ -2463,11 +2724,13 @@ impl Store {
                     elsewhere: None,
                     from_vouched: r.get(19)?,
                     sender_failed: r.get(20)?,
+                    reaction: r.get(21)?,
+                    replies_to: r.get(22)?,
                 },
             ))
         })?;
         let mut seen = std::collections::HashSet::new();
-        let mut view = ThreadView { messages: Vec::new(), hidden_other: 0, hidden_trash: 0 };
+        let mut view = ThreadView { messages: Vec::new(), hidden_other: 0, hidden_trash: 0, chat: false };
         for row in rows {
             let (mid, (in_folder, in_other, in_trash), summary) = row?;
             if !mid.is_none_or(|m| seen.insert(m)) {
@@ -2482,6 +2745,15 @@ impl Store {
                 view.hidden_trash += 1;
             }
         }
+        view.chat = db.query_row(
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = ?1 AND m.keywords LIKE '% {} %' AND {})",
+                crate::tags::CHAT_KEYWORD,
+                LIVE.replace("{m}", "m"),
+            ),
+            [thread_id],
+            |r| r.get(0),
+        )?;
         Ok(view)
     }
 
@@ -3889,11 +4161,12 @@ impl Store {
         let stored = omitted.is_none() && has_attachments && crate::partial::has_omittable(raw);
         let (vouched, auth) = self.sender_marks(id, raw)?;
         let list_id = crate::unsubscribe::list_headers_of(raw).list_id.unwrap_or_default();
+        let reaction = crate::mime::reaction_of(raw).unwrap_or_default();
         self.db().execute(
             "UPDATE messages SET has_body=1, snippet=?2, has_attachments=?3, omitted=?4, attachments_stored=?5, body_indexed=0, head_indexed=0,
-                                 from_vouched=?6, list_id=?7, sender_auth=?8
+                                 from_vouched=?6, list_id=?7, sender_auth=?8, reaction=?9
              WHERE id=?1",
-            params![id, snippet, has_attachments, omitted, stored, vouched, list_id, auth],
+            params![id, snippet, has_attachments, omitted, stored, vouched, list_id, auth, reaction],
         )?;
         Ok(())
     }
@@ -5865,6 +6138,42 @@ impl Store {
 mod tests {
     use super::*;
 
+    /// A slow read tells waiting for the read connection, held by another read, from the
+    /// query itself: the wait and the number of reads are counted per thread.
+    #[test]
+    fn a_read_counts_the_time_it_waited_for_the_connection() {
+        let dir = std::env::temp_dir().join(format!("mail-core-read-wait-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = std::sync::Arc::new(Store::open(&dir).unwrap());
+        take_read_wait();
+        let _ = store.delta_link(1);
+        let (wait, reads) = take_read_wait();
+        assert_eq!(reads, 1);
+        assert!(wait < std::time::Duration::from_millis(100), "{wait:?}");
+        // Another thread holds the connection for 300 ms.
+        let (held, release) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+        let other = {
+            let store = store.clone();
+            std::thread::spawn(move || {
+                let _db = store.rdb();
+                held.0.send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                let _ = release.1.recv();
+            })
+        };
+        held.1.recv().unwrap();
+        release.0.send(()).unwrap();
+        let _ = store.delta_link(1);
+        let _ = store.delta_link(1);
+        let (wait, reads) = take_read_wait();
+        assert_eq!(reads, 2);
+        assert!(wait >= std::time::Duration::from_millis(250), "{wait:?}");
+        assert_eq!(take_read_wait(), (std::time::Duration::ZERO, 0));
+        other.join().unwrap();
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A domain's picture is for mail its domain vouches for (#103): the account's server checked
     /// the message and its topmost Authentication-Results passes for the From domain, or it's
     /// the user's own. Recorded as the body is stored, and for bodies stored before, after.
@@ -6123,6 +6432,36 @@ mod tests {
         let s = store.account_storage().unwrap();
         assert_eq!((s.len(), s[0].messages, s[0].server_bytes), (1, 3, 30));
         assert_eq!(s[0].local_bytes, (whole.len() + b"Subject: m3\r\n\r\nwhole".len()) as u64);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_renamed_folder_listed_by_its_old_name_for_a_moment_keeps_its_id_and_mail() {
+        let dir = std::env::temp_dir().join(format!("mail-core-rename-lag-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Gmail, "imap.gmail.com", 993).unwrap();
+        let lf = |raw: &str, role| ListedFolder { raw_name: raw.into(), path: raw.split('/').map(str::to_string).collect(), role, selectable: true };
+        let listing = |names: &[&str]| {
+            let mut l = vec![lf("INBOX", Some(FolderRole::Inbox))];
+            l.extend(names.iter().map(|n| lf(n, None)));
+            l
+        };
+        store.sync_folder_list(acct.id, &listing(&["Chats", "Chats/Old"])).unwrap();
+        let id_of = |raw: &str| store.folders(acct.id).unwrap().into_iter().find(|f| f.raw_name == raw).map(|f| f.id);
+        let (chats, old) = (id_of("Chats").unwrap(), id_of("Chats/Old").unwrap());
+        store.upsert_headers(acct.id, chats, &[rec(1, 101, &[])], &HashMap::new()).unwrap();
+        store.rename_folder_rows(acct.id, "Chats", "My Chats", "/").unwrap();
+        // Gmail still lists the old names: read as the new ones, nothing dropped or made again.
+        store.sync_folder_list(acct.id, &listing(&["Chats", "Chats/Old"])).unwrap();
+        assert_eq!((id_of("My Chats"), id_of("My Chats/Old"), id_of("Chats")), (Some(chats), Some(old), None));
+        assert_eq!(store.folders(acct.id).unwrap().iter().find(|f| f.id == chats).unwrap().synced_count, 1, "its mail kept");
+        // Caught up: the new names, the same folders.
+        store.sync_folder_list(acct.id, &listing(&["My Chats", "My Chats/Old"])).unwrap();
+        assert_eq!((id_of("My Chats"), id_of("My Chats/Old")), (Some(chats), Some(old)));
+        // After that, the old name again is another client's rename back: taken as it is.
+        store.sync_folder_list(acct.id, &listing(&["Chats"])).unwrap();
+        assert!(id_of("Chats").is_some() && id_of("My Chats").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -6386,6 +6725,150 @@ mod tests {
     }
 
     #[test]
+    fn a_reaction_is_shown_on_the_message_it_reacts_to_once_its_body_is_here() {
+        let dir = std::env::temp_dir().join(format!("mail-core-reaction-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "h", 993).unwrap();
+        store
+            .sync_folder_list(acct.id, &[ListedFolder { raw_name: "INBOX".into(), path: vec!["INBOX".into()], role: Some(FolderRole::Inbox), selectable: true }])
+            .unwrap();
+        let inbox = store.folders(acct.id).unwrap()[0].id;
+        let mk = |uid: u32, mid: &str, irt: Option<&str>| HeaderRecord {
+            gm_msgid: None,
+            gm_labels: None,
+            message_id: Some(mid.into()),
+            in_reply_to: irt.map(Into::into),
+            refs: irt.map(Into::into),
+            ..rec(uid, 0, &[])
+        };
+        store
+            .upsert_headers(acct.id, inbox, &[mk(1, "a@example.com", None), mk(2, "b@example.com", Some("a@example.com")), mk(3, "c@example.com", Some("a@example.com"))], &HashMap::new())
+            .unwrap();
+        let t = store.list_threads(inbox, ThreadScope::default(), 0, 10).unwrap().threads[0].id;
+        let view = || store.thread_messages(t, inbox, ThreadScope::default()).unwrap().messages;
+        let (first, react, reply) = (view()[0].id, view()[1].id, view()[2].id);
+        // No body yet: an ordinary reply, as far as anyone can tell.
+        assert_eq!(view()[1].reaction, None);
+        let gmail = "From: Jane Doe <jane@example.com>\r\nIn-Reply-To: <a@example.com>\r\nSubject: Re: m1\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nJane reacted\r\n--b\r\nContent-Type: text/vnd.google.email-reaction+json\r\n\r\n{\"emoji\":\"👍\",\"version\":1}\r\n--b--\r\n";
+        store.store_body(react, gmail.as_bytes(), None, false, None).unwrap();
+        store.store_body(reply, b"From: Jane Doe <jane@example.com>\r\nSubject: Re: m1\r\n\r\nThanks!\r\n", None, false, None).unwrap();
+        let v = view();
+        assert_eq!((v[1].reaction.as_deref(), v[1].replies_to), (Some("👍"), Some(first)));
+        // What a message replies to is there for any (a chat takes a reply of only an emoji for
+        // a reaction too).
+        assert_eq!((v[2].reaction.as_deref(), v[2].replies_to), (None, Some(first)), "an ordinary reply");
+        assert_eq!((v[0].reaction.as_deref(), v[0].replies_to), (None, None));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_conversations_people_are_told_apart_by_address_not_name() {
+        let dir = std::env::temp_dir().join(format!("mail-core-people-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "h", 993).unwrap();
+        store
+            .sync_folder_list(acct.id, &[ListedFolder { raw_name: "INBOX".into(), path: vec!["INBOX".into()], role: Some(FolderRole::Inbox), selectable: true }])
+            .unwrap();
+        let inbox = store.folders(acct.id).unwrap()[0].id;
+        let mk = |uid: u32, mid: &str, irt: Option<&str>, name: &str, addr: &str| HeaderRecord {
+            gm_msgid: None,
+            gm_labels: None,
+            message_id: Some(mid.into()),
+            in_reply_to: irt.map(Into::into),
+            refs: irt.map(Into::into),
+            from_name: name.into(),
+            from_addr: addr.into(),
+            ..rec(uid, 0, &[])
+        };
+        store
+            .upsert_headers(acct.id, inbox, &[
+                mk(1, "a@example.com", None, "Jane Doe", "jane@example.org"),
+                mk(2, "b@example.com", Some("<a@example.com>"), "Jim Doe", "jim@example.org"),
+                mk(3, "c@example.com", Some("<b@example.com>"), "Jane M. Doe", "Jane@example.org"),
+            ], &HashMap::new())
+            .unwrap();
+        let t = &store.list_threads(inbox, ThreadScope::default(), 0, 10).unwrap().threads[0];
+        assert_eq!(t.message_count, 3);
+        assert_eq!(t.participants, vec!["Jane M. Doe", "Jim Doe"], "Jane once, by the name she last wrote under");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_chats_members_are_everyone_in_it_but_the_user() {
+        let dir = std::env::temp_dir().join(format!("mail-core-members-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "h", 993).unwrap();
+        store
+            .sync_folder_list(acct.id, &[ListedFolder { raw_name: "INBOX".into(), path: vec!["INBOX".into()], role: Some(FolderRole::Inbox), selectable: true }])
+            .unwrap();
+        let inbox = store.folders(acct.id).unwrap()[0].id;
+        let mk = |uid: u32, mid: &str, irt: Option<&str>, name: &str, addr: &str, to: &str| HeaderRecord {
+            gm_msgid: None,
+            gm_labels: None,
+            message_id: Some(mid.into()),
+            in_reply_to: irt.map(Into::into),
+            refs: irt.map(Into::into),
+            from_name: name.into(),
+            from_addr: addr.into(),
+            to_addrs: to.into(),
+            ..rec(uid, 0, &[])
+        };
+        store
+            .upsert_headers(acct.id, inbox, &[
+                mk(1, "a@example.com", None, "Jane Doe", "jane@example.org", "John Doe <john.doe@example.com>, Jim Doe <jim@example.org>"),
+                mk(2, "b@example.com", Some("<a@example.com>"), "John Doe", "John.Doe@example.com", "jane@example.org, jim@example.org"),
+            ], &HashMap::new())
+            .unwrap();
+        let t = &store.list_threads(inbox, ThreadScope::default(), 0, 10).unwrap().threads[0];
+        // Not John (whatever the case of his address); Jim, who hasn't written, is; each once,
+        // with the name a message gave them.
+        let names: Vec<_> = t.members.iter().map(|a| (a.name.as_deref(), a.addr.as_str())).collect();
+        assert_eq!(names, vec![(Some("Jane Doe"), "jane@example.org"), (Some("Jim Doe"), "jim@example.org")]);
+        assert_eq!(t.latest_from.addr, "John.Doe@example.com");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chats_are_found_by_their_index_and_counted_only_past_a_page() {
+        let dir = std::env::temp_dir().join(format!("mail-core-chat-index-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "h", 993).unwrap();
+        store
+            .sync_folder_list(acct.id, &[ListedFolder { raw_name: "INBOX".into(), path: vec!["INBOX".into()], role: Some(FolderRole::Inbox), selectable: true }])
+            .unwrap();
+        let inbox = store.folders(acct.id).unwrap()[0].id;
+        // Three conversations, two marked as chats.
+        let mk = |uid: u32, chat: bool| HeaderRecord {
+            message_id: Some(format!("c{uid}@example.com")),
+            from_addr: "jane@example.org".into(),
+            keywords: if chat { vec![crate::tags::CHAT_KEYWORD.into()] } else { vec![] },
+            date: 1_700_000_000 + uid as i64,
+            ..rec(uid, uid as u64, &[])
+        };
+        store.upsert_headers(acct.id, inbox, &[mk(1, true), mk(2, false), mk(3, true)], &HashMap::new()).unwrap();
+        // The marked ones are looked up in their index, not by reading every message: the
+        // index's condition is the one `list_chats` asks (the same keyword, written the same way).
+        let plan: Vec<String> = {
+            let db = store.rdb();
+            let mut stmt = db
+                .prepare(&format!("EXPLAIN QUERY PLAN SELECT c.thread_id FROM messages c WHERE c.keywords LIKE '% {} %'", crate::tags::CHAT_KEYWORD))
+                .unwrap();
+            stmt.query_map([], |r| r.get::<_, String>(3)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+        };
+        assert!(plan.iter().any(|p| p.contains("messages_chat")), "{plan:?}");
+        // All on the page: counted from it. Past it: counted, all the same.
+        let all = store.list_chats(None, &[], 0, 10).unwrap();
+        assert_eq!((all.total, all.threads.len()), (2, 2));
+        let first = store.list_chats(None, &[], 0, 1).unwrap();
+        assert_eq!((first.total, first.threads.len()), (2, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn threads_by_references() {
         let dir = std::env::temp_dir().join(format!("mail-core-thread-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -6644,6 +7127,31 @@ mod tests {
         assert_eq!(now, ["AAMk1", "AAMk2"], "the IMAP folders are gone");
         store.sync_folder_list_from(acct.id, &[lf("AAMk2", "Sent Items", Some(FolderRole::Sent))], true).unwrap();
         assert_eq!(raw().len(), 2, "complete, but without an Inbox: a glitch, nothing removed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flags_that_come_in_unchanged_change_nothing() {
+        // A server without CONDSTORE sends every message's flags on every pass.
+        let dir = std::env::temp_dir().join(format!("mail-core-flags-unchanged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let acct = store.insert_account("john.doe@example.com", "John Doe", Provider::Outlook, "h", 993).unwrap();
+        let lf = |name: &str, role| ListedFolder { raw_name: name.into(), path: vec![name.into()], role, selectable: true };
+        store.sync_folder_list(acct.id, &[lf("INBOX", Some(FolderRole::Inbox))]).unwrap();
+        let inbox = store.folders(acct.id).unwrap()[0].id;
+        let none = HashMap::new();
+        store.upsert_headers(acct.id, inbox, &[rec(1, 101, &[]), rec(2, 102, &[])], &none).unwrap();
+        let all = |f: i64| vec![
+            FlagChange { uid: 1, remote_id: None, flags: f, ..Default::default() },
+            FlagChange { uid: 2, remote_id: None, flags: 0, ..Default::default() },
+        ];
+        store.update_flags(inbox, &all(0), &none).unwrap();
+        let writes = || -> i64 { store.db().query_row("SELECT total_changes()", [], |r| r.get(0)).unwrap() };
+        let before = writes();
+        assert!(store.update_flags(inbox, &all(0), &none).unwrap().is_empty(), "as they were: no folder changed");
+        assert_eq!(writes(), before, "and nothing written");
+        assert_eq!(store.update_flags(inbox, &all(flags::SEEN), &none).unwrap(), [inbox], "one read elsewhere");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -7849,12 +8357,12 @@ mod tests {
         let store = Store::open(&dir).unwrap();
         store.insert_account("john.doe@example.com", "John Doe", Provider::Imap, "imap.example.com", 993).unwrap();
         drop(store);
-        let (missed, _) = MIGRATIONS[MIGRATIONS.len() - 2];
+        let (missed, _) = MIGRATIONS[MIGRATIONS.len() - 4];
         assert_eq!(missed, "muted accounts", "the test drops that step's column");
         {
             let db = Connection::open(dir.join("mail.db")).unwrap();
             db.execute("DELETE FROM migrations WHERE name=?1", [missed]).unwrap();
-            db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; PRAGMA user_version={};", SCHEMA_VERSION - 1)).unwrap();
+            db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; PRAGMA user_version={};", SCHEMA_VERSION - 3)).unwrap();
         }
         let store = Store::open(&dir).unwrap();
         let id = store.accounts().unwrap()[0].id;
@@ -8024,8 +8532,8 @@ mod tests {
             // before the nickname step, which is followed by the ones for shared mailboxes, for
             // search in headers, for remote ids, for the waiting copies' index, for vouched
             // senders, for each account's notifications, for mail through Graph, for List-Ids and
-            // for muted accounts and for senders' checks
-            SCHEMA_VERSION - 11
+            // for muted accounts, for senders' checks, for reactions and for the chat index
+            SCHEMA_VERSION - 13
         ))
         .unwrap();
         drop(db);
@@ -8049,7 +8557,7 @@ mod tests {
         };
         // As version 24 left it: no column for muting (the senders' checks step comes after).
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 2)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 4)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         // Added, not muted; what was set before is kept.
@@ -8091,7 +8599,7 @@ mod tests {
         // step adds it, and the background batches fill it in.
         drop(store);
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE messages DROP COLUMN sender_auth; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 1)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE messages DROP COLUMN sender_auth; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 3)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         let auth = |id: i64| -> Option<i64> { store.rdb().query_row("SELECT sender_auth FROM messages WHERE id=?1", [id], |r| r.get(0)).unwrap() };
@@ -8117,8 +8625,8 @@ mod tests {
              ALTER TABLE accounts DROP COLUMN notify_sound;
              DROP TABLE migrations; PRAGMA user_version={};",
             // at 22, before the Graph step (23), the one for List-Ids (24), the one for muted
-            // accounts (25) and the one for senders' checks (26)
-            SCHEMA_VERSION - 4
+            // accounts (25), the one for senders' checks (26), the one for reactions (27) and the chat index (28)
+            SCHEMA_VERSION - 6
         ))
         .unwrap();
         drop(db);
@@ -8139,7 +8647,7 @@ mod tests {
         // As a build of #104 left it: its step (the sender_auth column) as 25, so at 25 without
         // the muted accounts' column; the step for muted accounts (25) is skipped, as done.
         let db = Connection::open(dir.join("mail.db")).unwrap();
-        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 1)).unwrap();
+        db.execute_batch(&format!("ALTER TABLE accounts DROP COLUMN notify_muted; DROP TABLE migrations; PRAGMA user_version={};", SCHEMA_VERSION - 3)).unwrap();
         drop(db);
         let store = Store::open(&dir).unwrap();
         assert_eq!(store.accounts().unwrap().len(), 1, "the accounts read, the column there");

@@ -14,6 +14,7 @@ import {
   removeRows,
   startsGroup,
   startsThrough,
+  STAND_IN,
   type Group,
   type Period,
 } from '../lib/listGroups';
@@ -25,6 +26,8 @@ import {
   listSort,
   mainView,
   rememberedSelection,
+  keepForMail,
+  keptForMail,
   rememberSelection,
   setRestorePending,
   conversationScope,
@@ -64,8 +67,9 @@ import {
 } from '../state';
 import { platform } from '../lib/platform';
 import { ArchiveIcon, ChevronIcon, ClockIcon, DeleteForeverIcon, ForwardIcon, PaperclipIcon, ReadIcon, ReplyIcon, ShieldAlertIcon, StarFilledIcon, StarIcon, TrashIcon, UnreadIcon } from './Icons';
-import { confirmDialog } from './Actions';
-import { openContextMenu } from './ContextMenu';
+import { confirmDialog, useRowMenu, type ActionTarget } from './Actions';
+import { pickedInfo, pickedTarget, pickedTargetShown, type Picked, type PickedRows } from './MultiPane';
+import { contextMenuOpen } from './ContextMenu';
 import { messageItems } from './BodyMenu';
 import { fieldsLabel, scopeLabel } from './SearchOptions';
 import { inSentence, intlLocale, t, parts } from '../locales';
@@ -140,7 +144,7 @@ const LIST_PAD = 3;
 /** The selected row's colours, set on the row itself (see styles.css, `.row:hover`): the
  *  selected background, and while the list has the focus the colours of its contents; grey
  *  while the window is in the background (keys go elsewhere). */
-function selectedRowVars(selected: boolean, active: boolean, away = false): Record<string, string> {
+export function selectedRowVars(selected: boolean, active: boolean, away = false): Record<string, string> {
   if (!selected) return {};
   if (away) return { '--row-bg': 'var(--sel-bg-away)' };
   if (!active) return { '--row-bg': 'var(--sel-bg-inactive)' };
@@ -500,7 +504,8 @@ export function MessageList(props: {
 
   // ---- groups: headers above the first row of each (search results have none)
 
-  const [groups, setGroups] = createSignal<Group[]>([]);
+  // A stand-in header until the groups are counted (see `STAND_IN`).
+  const [groups, setGroups] = createSignal<Group[]>(STAND_IN);
   let periods: Period[] = [];
   let groupsGen = 0;
   // Collapsible groups. A collapsed group keeps one slot in the list, its header alone; its
@@ -519,8 +524,9 @@ export function MessageList(props: {
   };
   // Search results sorted another way: that order's.
   createEffect(on(foldKey, (k) => setCollapsedSig(new Set(foldedGroups.get(k) ?? [])), { defer: true }));
-  const isCollapsed = (g: Group | undefined) => !!g && collapsed().has(g.label);
+  const isCollapsed = (g: Group | undefined) => !!g && !g.standIn && collapsed().has(g.label);
   function toggleGroup(g: Group, all = false) {
+    if (g.standIn) return;
     const next = new Set(collapsed());
     const close = !next.has(g.label);
     for (const x of all ? groups() : [g]) {
@@ -640,9 +646,9 @@ export function MessageList(props: {
       if (pendingSpec) setApplied(pendingSpec);
       pendingSelect = false;
       scrollEl.scrollTop = 0;
-      // New results: their groups (none until they come).
+      // New results: their groups (a stand-in header until they come).
       if (search) {
-        setGroups([]);
+        setGroups(STAND_IN);
         refreshGroups();
       }
       const id = untrack(selectedId);
@@ -815,6 +821,62 @@ export function MessageList(props: {
   });
 
   const isSelected = createSelector(selectedId);
+  const rowMenu = useRowMenu();
+  /** The row a right-click menu is up for: ringed (inline, as `rowHead`), as it needn't be the open one. */
+  const [menuRow, setMenuRow] = createSignal<number | null>(null);
+  createEffect(() => {
+    if (!contextMenuOpen()) setMenuRow(null);
+  });
+  /** Right-click on a row: the action bar's for it (or for all those picked with it, if it's one
+   *  of them), and its own items. Nothing else opens. */
+  function openRowMenu(e: MouseEvent, el: HTMLElement, it: MessageSummary | ThreadSummary) {
+    e.preventDefault();
+    e.stopPropagation();
+    const several = multiPicked() && picked().has(it.id);
+    const items = several ? [...picked()] : [it.id];
+    const id = threaded ? (it as ThreadSummary).latestMessageId : it.id;
+    const toTarget = (i: Picked): ActionTarget => {
+      if (several) return pickedTarget(i, items);
+      const n = i.ids.indexOf(id);
+      return {
+        ids: i.ids,
+        folderId: i.folderId,
+        spread: i.spread,
+        anyUnread: i.anyUnread,
+        starId: id,
+        starred: it.flagged,
+        replyId: id,
+        replyMessage: { subject: i.subjects[n] ?? it.subject, size: i.sizes[n] ?? 0 },
+        // The open one: the next opens in its place, as from the bar; another leaves it open.
+        advance: !multiPicked() && isSelected(it.id),
+        tagSets: i.tagSets,
+        snoozedUntil: i.snoozedUntil,
+      };
+    };
+    // Several picked: the pane beside has them loaded already. Else they're asked for now, as
+    // the menu opens, and what's chosen waits for them (they're nearly always in by then).
+    const loaded = several ? pickedTargetShown(!!props.search) : null;
+    const k: PickedRows = props.search
+      ? { search: true, scope: props.search.folderId, items, threaded: false }
+      : { search: false, folderId, items, threaded };
+    const ready = loaded ? undefined : pickedInfo(k).then((i) => (i && i.ids.length ? toTarget(i) : null));
+    // What the menu shows the row has: its folder (Delete forever, Not spam, tags and snooze),
+    // whether it's unread and starred, and whether there's one to answer.
+    const shown: ActionTarget = loaded ?? {
+      ids: [],
+      folderId: props.search ? (it as MessageSummary).folderId : folderId,
+      anyUnread: !!it.unread,
+      starId: id,
+      starred: it.flagged,
+      replyId: several ? null : id,
+      advance: false,
+      tagSets: [],
+      snoozedUntil: null,
+      ...(several ? { forwardAll: () => {} } : {}),
+    };
+    rowMenu.open(e, el, shown, messageItems(id), ready);
+    setMenuRow(it.id);
+  }
   /** Shown as selected: the rows picked together, or else the open one. */
   const shownSelected = (id: number) => (multiPicked() ? picked().has(id) : isSelected(id));
   const shownAt = (i: number) => {
@@ -833,13 +895,17 @@ export function MessageList(props: {
   /** Of several picked, the end ⇧-arrows and ⇧-click move (the other stays where it was
    *  clicked): ringed, while the keys come here. */
   const rowHead = (i: number): Record<string, string> =>
-    multiPicked() && i === selIndex() && listFocused() && windowActive() && shownAt(i) ? { '--row-head': 'inset 0 0 0 2px var(--sel-head)' } : {};
+    menuRow() != null && model.row(i)?.id === menuRow()
+      ? { '--row-head': 'inset 0 0 0 2px var(--accent)' }
+      : multiPicked() && i === selIndex() && listFocused() && windowActive() && shownAt(i)
+        ? { '--row-head': 'inset 0 0 0 2px var(--sel-head)' }
+        : {};
 
   // ---- picking several rows: ⌘/Ctrl-click one more, ⇧-click a range, ⇧-arrows extend it,
   // Select All takes every row (most not loaded: their ids come from the core). Search results
   // too: always messages, each acted on in its own folder (see MultiPane).
 
-  /** Where ⇧ ranges start: the row clicked last without ⇧. */
+  /** Where ⇧ ranges start: the row clicked last without ⇧ (-1 after a move by key: the open row). */
   let anchorIdx = -1;
   const modKey = (e: MouseEvent | KeyboardEvent) => (platform === 'macos' ? e.metaKey : e.ctrlKey);
   /** Ids of rows lo..hi (inclusive): from the loaded pages, else from the core. */
@@ -892,6 +958,7 @@ export function MessageList(props: {
   }
   /** A click on a group's header: all its rows, picked together. */
   async function pickGroup(g: Group) {
+    if (g.standIn) return;
     scrollEl.focus({ preventScroll: true });
     const ids = await idsBetween(g.start, g.start + g.count - 1);
     anchorIdx = g.start;
@@ -902,6 +969,7 @@ export function MessageList(props: {
   }
   /** Its header's trash: every message in the group, after saying how many. */
   async function deleteGroup(g: Group) {
+    if (g.standIn) return;
     const items = await idsBetween(g.start, g.start + g.count - 1);
     const info = await api.selectionInfo(folderId, items, threaded);
     const n = info.ids.length;
@@ -1039,7 +1107,7 @@ export function MessageList(props: {
     // Enter/Space on a focused button, link or menu item activates it (popup triggers, toolbar…).
     if ((e.key === 'Enter' || e.key === ' ') && e.target instanceof Element && e.target.closest('button, a[href], summary, [role="button"], [role^="menuitem"], [role="option"]')) return;
     if (document.querySelector('.modal-backdrop')) return;
-    if (mainView() !== 'mail') return; // the address book is over the list
+    if (mainView() !== 'mail') return; // the address book, or Chats' list, is over the list
     // Only one list drives the keyboard: results while searching, the folder otherwise.
     if (!!search !== searchActive()) return;
     // The sender panel has its own keys.
@@ -1066,6 +1134,8 @@ export function MessageList(props: {
     }
     // Keys come from the keymap (lib/shortcuts.ts), remappable in Settings.
     const command = commandFor(e);
+    // A move without ⇧ is where ⇧ ranges start from next, as a click is.
+    if (command && ['next', 'prev', 'first', 'last', 'page-down', 'page-up', 'next-unread', 'prev-unread'].includes(command)) anchorIdx = -1;
     // Moving on leaves the rows picked together (the open one moves as before).
     if (multiPicked() && command && ['next', 'prev', 'first', 'last', 'page-down', 'page-up', 'open'].includes(command)) {
       anchorIdx = -1;
@@ -1161,8 +1231,11 @@ export function MessageList(props: {
           } else asked?.fallback?.();
           return;
         }
-        // The user may have picked something meanwhile: never override that.
-        if (!force && untrack(selectedId) != null) return;
+        // The user may have picked something meanwhile: never override that. (While Chats is open,
+        // a conversation found is kept for Mail, `keepForMail`: the one selected is a chat.)
+        const forMail = threaded && untrack(mainView) === 'chats';
+        const taken = () => (forMail ? keptForMail() != null : untrack(selectedId) != null);
+        if (!force && taken()) return;
         // Scroll only if the row isn't on screen, then centred. (Before the first page lands the
         // list may not be that long yet, so this is repeated once the row is here.)
         const reveal = (i: number) => {
@@ -1176,7 +1249,7 @@ export function MessageList(props: {
         // Open it as soon as its row (one page, fetched directly) is here.
         let m = await model.rowAt(idx);
         let k = idx;
-        if (disposed || (!force && untrack(selectedId) != null)) return;
+        if (disposed || (!force && taken())) return;
         if (m?.id !== target) {
           // List shifted between index_of and the page fetch: find it nearby.
           k = model.indexOfId(target);
@@ -1186,7 +1259,8 @@ export function MessageList(props: {
         setSelIndex(k);
         // A conversation: its reader opens the message asked for, not the newest.
         if (asked && threaded) focusInConversation(m.id, asked.id);
-        select(m);
+        if (forMail) keepForMail(m as ThreadSummary);
+        else select(m);
         queueMicrotask(() => reveal(k));
       })
       .finally(() => {
@@ -1285,6 +1359,9 @@ export function MessageList(props: {
           } else if (n > 0 && first >= 0) selectIndex(Math.min(first, n - 1));
           else threaded ? selectThread(null) : selectMessage(null);
         });
+      },
+      hold() {
+        return model.hold();
       },
       pickAll() {
         void pickAll();
@@ -1745,15 +1822,17 @@ export function MessageList(props: {
               const m = () => model.row(mi());
               const head = () => startsGroup(groups(), mi());
               const folded = () => isCollapsed(head());
+              // The stand-in's name: the first row's group, once that row is in.
+              const headLabel = (g: Group) => (g.standIn ? ((m() && groupLabel(m()!)) ?? '') : g.label);
               return (
                 <>
                 <Show when={head()}>
                   {(g) => (
                     <div
                       class="group-head"
-                      classList={{ folded: folded() }}
+                      classList={{ folded: folded(), 'stand-in': !!g().standIn }}
                       role="button"
-                      title={t('messageList.selectGroup', { count: g().count, name: g().label })}
+                      title={g().standIn ? undefined : t('messageList.selectGroup', { count: g().count, name: g().label })}
                       style={{ transform: `translateY(${item.start}px)` }}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => void pickGroup(g())}
@@ -1771,8 +1850,8 @@ export function MessageList(props: {
                       >
                         <ChevronIcon size={12} />
                       </button>
-                      <span class="group-label">{g().label}</span>
-                      <Show when={sortNow() !== 'received' || folded()}>
+                      <span class="group-label">{headLabel(g())}</span>
+                      <Show when={!g().standIn && (sortNow() !== 'received' || folded())}>
                         <span class="group-count">{fmtNum(g().count)}</span>
                       </Show>
                       {/* (Not on search results: they're in several folders; pick the group
@@ -1855,9 +1934,7 @@ export function MessageList(props: {
                   onDblClick={() => props.onOpen()}
                   onContextMenu={(e) => {
                     const it = m();
-                    if (!it) return;
-                    const id = threaded ? (it as ThreadSummary).latestMessageId : it.id;
-                    openContextMenu(e, messageItems(id));
+                    if (it) void openRowMenu(e, e.currentTarget, it);
                   }}
                 >
                   <Show when={swipeBar()?.id === m()?.id ? swipeBar() : null}>
@@ -1902,6 +1979,7 @@ export function MessageList(props: {
           </For>
         </div>
       </div>
+      {rowMenu.pickers()}
     </section>
   );
 }

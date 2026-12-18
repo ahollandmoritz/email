@@ -145,6 +145,16 @@ export const PeopleIcon = (p: P) => (
     <path d="M10.5 3.2a2.4 2.4 0 0 1 0 4.6M12 9.8c1.2.5 2 1.7 2.25 3.45" />
   </Svg>
 );
+/** An address book: a card with a person on it, tabs on its edge. All contacts, apart from
+ *  the people icon that switches to the address book. */
+export const ContactsIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="2.25" y="1.75" width="10.5" height="12.5" rx="1.5" />
+    <circle cx="7.5" cy="6.4" r="1.9" />
+    <path d="M4.6 11.6c.4-1.5 1.5-2.35 2.9-2.35s2.5.85 2.9 2.35" />
+    <path d="M14.5 4.25v2M14.5 9.25v2" />
+  </Svg>
+);
 export const HelpIcon = (p: P) => (
   <Svg {...p}>
     <circle cx="8" cy="8" r="6" />
@@ -158,10 +168,13 @@ export const TagIcon = (p: P) => (
     <circle cx="5.5" cy="5.5" r="1" fill="currentColor" stroke="none" />
   </Svg>
 );
-export const SidebarIcon = (p: P) => (
+/** The sidebar, with a chevron in its open part saying which way the button goes: in (`fold`,
+ *  to the rail) or out (to the full sidebar). */
+export const SidebarIcon = (p: P & { fold?: boolean }) => (
   <Svg {...p}>
     <rect x="2" y="2.75" width="12" height="10.5" rx="1.75" />
     <path d="M6 2.75v10.5" />
+    <path d={p.fold ? 'M10.75 6 8.75 8l2 2' : 'M8.75 6l2 2-2 2'} />
   </Svg>
 );
 export const FoldersIcon = (p: P) => (
@@ -282,6 +295,27 @@ export const ThreadIcon = (p: P) => (
   </Svg>
 );
 
+/** A conversation shown as a chat (#131): a speech bubble. */
+export const ChatIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M3.5 3h9A1.5 1.5 0 0 1 14 4.5v5.5a1.5 1.5 0 0 1-1.5 1.5H8l-3 2.5v-2.5H3.5A1.5 1.5 0 0 1 2 10V4.5A1.5 1.5 0 0 1 3.5 3Z" />
+    <path d="M5 6.25h6M5 8.5h3.5" />
+  </Svg>
+);
+/** All chats: two bubbles, one behind the other, apart from the single one that switches to
+ *  Chats. */
+export const ChatsIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M3 6h6.25a1.25 1.25 0 0 1 1.25 1.25v3.5A1.25 1.25 0 0 1 9.25 12H6.25L3.75 14v-2H3a1.25 1.25 0 0 1-1.25-1.25v-3.5A1.25 1.25 0 0 1 3 6Z" />
+    <path d="M5.25 6V3.75A1.25 1.25 0 0 1 6.5 2.5h6.25A1.25 1.25 0 0 1 14 3.75v3.5a1.25 1.25 0 0 1-1.25 1.25h-.5v1.75l-1.75-1.4" />
+  </Svg>
+);
+/** Send, in a chat's box: an arrow up. */
+export const ArrowUpIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M8 13V3.5M3.75 7.5 8 3.25l4.25 4.25" />
+  </Svg>
+);
 export const ComposeIcon = (p: P) => (
   <Svg {...p}>
     <path d="M7.5 2.75H4A1.75 1.75 0 0 0 2.25 4.5v7.5A1.75 1.75 0 0 0 4 13.75h7.5A1.75 1.75 0 0 0 13.25 12V8.5" />

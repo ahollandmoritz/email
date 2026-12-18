@@ -4,9 +4,7 @@ import { Portal } from 'solid-js/web';
 import { AiAppsSection } from './AiApps';
 import { GoogleClientNote, GoogleContactsField } from './GoogleContacts';
 import { BrowserSignIn, SwitchToGoogle } from './AccountSignIn';
-import { pictureLevel, setPictureLevel, type PictureLevel } from '../lib/senderIcons';
 import { attachmentSearch, domainRules, httpPictures, setAttachmentSearch, setDomainRules, setHttpPictures } from '../lib/privacy';
-import { setTheme, theme, THEMES } from '../lib/theme';
 import { setUndoSeconds, undoSeconds, UNDO_SECONDS } from '../lib/compose';
 import { pinFavorites, setPinFavorites } from '../lib/favorites';
 import { SWIPE_ACTIONS, type SwipeAction } from '../lib/swipe';
@@ -44,6 +42,8 @@ import { autoUpdates, checkForUpdate, restartToUpdate, setAutoUpdates, updateSta
 import { AiSection } from './AiSettings';
 import { platform } from '../lib/platform';
 import { Modal } from './Modal';
+import { askAgain, askNewAccounts, setAskNewAccounts } from '../lib/onboarding';
+import { Choice, DefaultMailApp, PictureLevels, StartAtLogin, ThemePicker } from './SettingsControls';
 import { broadcast, endBoot, focusThisWindow, isSettingsWindow, onBroadcast, openSettingsWindow, requestCloseThisWindow, type SettingsAt } from '../lib/windows';
 import { isTauri } from '../api';
 import { ToastHost } from './Toast';
@@ -512,7 +512,7 @@ function MarkColor(props: { account: Account; onPick: (color: string | null) => 
 /** The account's nickname, how the app names it (the sidebar, favorites, its marker's letter);
  *  empty: its address. Not the name its mail goes out under: that's in the addresses table.
  *  Saved when changed. */
-function NicknameField(props: { account: Account; onError: (text: string) => void }) {
+export function NicknameField(props: { account: Account; onError: (text: string) => void }) {
   return (
     <Field label={t('settings.account.nickname')}>
       <input
@@ -534,7 +534,7 @@ function NicknameField(props: { account: Account; onError: (text: string) => voi
   );
 }
 
-function MarkField(props: { account: Account; onError: (text: string) => void }) {
+export function MarkField(props: { account: Account; onError: (text: string) => void }) {
   const mark = () => accountMark(props.account);
   const save = async (letter: string | null, color: string | null) => {
     try {
@@ -720,19 +720,6 @@ function SharedMailboxes(props: { account: Account; onMessage: (m: { text: strin
   );
 }
 
-/** A checkbox with a line under it saying what it means. */
-function Choice(props: { checked: boolean; onChange: (on: boolean) => void; label: string; note: string }) {
-  return (
-    <label class="st-level">
-      <input type="checkbox" checked={props.checked} onChange={(e) => props.onChange(e.currentTarget.checked)} />
-      <span>
-        {props.label}
-        <span class="st-level-note">{props.note}</span>
-      </span>
-    </label>
-  );
-}
-
 /** Where the account's mail goes out (Settings › Accounts › Connection): shown, changed in place
  *  once a test sign-in works (nothing is sent), or back to the usual one for its IMAP server.
  *  Not set (a server of one's own where none was found): open to fill in. */
@@ -857,7 +844,7 @@ function SmtpField(props: { d: AccountDetails; fixed?: boolean; onMessage: (m: {
   );
 }
 
-function Field(props: { label: string; class?: string; children: JSX.Element }) {
+export function Field(props: { label: string; class?: string; children: JSX.Element }) {
   return (
     <div class={props.class ? `st-field ${props.class}` : 'st-field'}>
       <span class="st-field-label">{props.label}</span>
@@ -1260,25 +1247,8 @@ function AccountsSection() {
 
 // ------------------------------------------------------------- troubleshooting
 
-/** Settings › General › Sender pictures: each level, and what it looks up. */
+/** Settings › Keyboard and trackpad › Trackpad: what a swipe can do. */
 const SWIPE_OPTIONS = SWIPE_ACTIONS.map((a: SwipeAction) => ({ value: a, label: t(`settings.trackpad.actions.${a}`) }));
-
-const PICTURE_LEVELS: { id: PictureLevel; label: string; note: string }[] = [
-  { id: 'off', label: t('settings.general.pictures.off.label'), note: t('settings.general.pictures.off.note') },
-  { id: 'contacts', label: t('settings.general.pictures.contacts.label'), note: t('settings.general.pictures.contacts.note') },
-  { id: 'known', label: t('settings.general.pictures.known.label'), note: t('settings.general.pictures.known.note') },
-  { id: 'all', label: t('settings.general.pictures.all.label'), note: t('settings.general.pictures.all.note') },
-];
-
-/** A theme in miniature: its sidebar, its page, and a line in its accent. */
-function ThemeSwatch(props: { colors: [string, string, string] }) {
-  return (
-    <span class="st-tp" style={{ background: props.colors[1] }}>
-      <span class="st-tp-side" style={{ background: props.colors[0] }} />
-      <span class="st-tp-sel" style={{ background: props.colors[2] }} />
-    </span>
-  );
-}
 
 /** A titled part of a settings page, with a line above it after the first. */
 function SettingsGroup(props: { title: string; class?: string; children: JSX.Element }) {
@@ -1296,30 +1266,6 @@ const UNDO_OPTIONS = UNDO_SECONDS.map((n) => ({
 }));
 
 function GeneralSection() {
-  const [status, { refetch }] = createResource(() => api.defaultMailStatus().catch(() => null));
-  const [msg, setMsg] = createSignal<string | null>(null);
-  const make = async () => {
-    setMsg(null);
-    try {
-      await api.makeDefaultMail();
-    } catch (e) {
-      setMsg(errorMessage(e));
-    }
-    await refetch();
-  };
-  // Starting at login: asked of the system each time the page opens.
-  const [atLogin, { mutate: setAtLogin }] = createResource(() => api.startAtLogin().catch(() => false));
-  const [loginMsg, setLoginMsg] = createSignal<string | null>(null);
-  const changeAtLogin = async (on: boolean) => {
-    setLoginMsg(null);
-    setAtLogin(on);
-    try {
-      await api.setStartAtLogin(on);
-    } catch (e) {
-      setAtLogin(!on);
-      setLoginMsg(errorMessage(e));
-    }
-  };
   return (
     <div class="st-body">
       <SettingsGroup title={t('settings.general.language')}>
@@ -1339,42 +1285,29 @@ function GeneralSection() {
       </SettingsGroup>
       <SettingsGroup title={t('settings.general.startup')}>
         <Field label={t('settings.general.atLogin')} class="st-field-top">
+          <StartAtLogin />
+        </Field>
+        <Field label={t('settings.general.setupQuestions')} class="st-field-top">
+          <div class="st-stack">
+            <button class="btn secondary" onClick={askAgain}>
+              {t('settings.general.askAgain')}
+            </button>
+            <span class="st-muted st-field-note">{t('settings.general.askAgainNote')}</span>
+          </div>
+        </Field>
+        <Field label={t('settings.general.newAccounts')} class="st-field-top">
           <Choice
-            checked={!!atLogin()}
-            onChange={(on) => void changeAtLogin(on)}
-            label={t('settings.general.openAtLogin')}
-            note={platform === 'macos' ? t('settings.general.atLoginDock') : t('settings.general.atLoginOpen')}
+            checked={askNewAccounts()}
+            onChange={setAskNewAccounts}
+            label={t('settings.general.askNewAccounts')}
+            note={t('settings.general.askNewAccountsNote')}
           />
         </Field>
-        <Show when={loginMsg()}>
-          <Field label="">
-            <span class="st-status error">{loginMsg()}</span>
-          </Field>
-        </Show>
       </SettingsGroup>
       <SettingsGroup title={t('settings.general.appearance')}>
         <div class="st-field st-field-top">
           <span class="st-field-label">{t('settings.general.theme')}</span>
-          <div class="st-themes" role="radiogroup" aria-label={t('settings.general.theme')}>
-            <For each={THEMES}>
-              {(th) => (
-                <button
-                  type="button"
-                  role="radio"
-                  class="st-theme"
-                  classList={{ on: theme() === th.id }}
-                  aria-checked={theme() === th.id}
-                  onClick={() => setTheme(th.id)}
-                >
-                  <span class="st-theme-preview" classList={{ split: !!th.darkSwatch }} aria-hidden="true">
-                    <ThemeSwatch colors={th.swatch} />
-                    <Show when={th.darkSwatch}>{(d) => <ThemeSwatch colors={d()} />}</Show>
-                  </span>
-                  <span class="st-theme-label">{th.label}</span>
-                </button>
-              )}
-            </For>
-          </div>
+          <ThemePicker />
         </div>
         <Field label={t('settings.general.addresses')}>
           <label class="st-check">
@@ -1404,19 +1337,7 @@ function GeneralSection() {
             options switches between Off and the level chosen here. */}
         <div class="st-field st-field-top">
           <span class="st-field-label">{t('settings.general.senderPictures')}</span>
-          <div class="st-levels" role="radiogroup" aria-label={t('settings.general.senderPictures')}>
-            <For each={PICTURE_LEVELS}>
-              {(l) => (
-                <label class="st-level">
-                  <input type="radio" name="picture-level" checked={pictureLevel() === l.id} onChange={() => setPictureLevel(l.id)} />
-                  <span>
-                    {l.label}
-                    <span class="st-level-note">{l.note}</span>
-                  </span>
-                </label>
-              )}
-            </For>
-          </div>
+          <PictureLevels />
         </div>
         <RemoteSenders />
         <Field label={t('settings.general.insecurePictures')} class="st-field-top st-divided">
@@ -1470,31 +1391,8 @@ function GeneralSection() {
       </SettingsGroup>
       <SettingsGroup title={t('settings.general.emailLinks')}>
         <Field label={t('settings.general.defaultApp')}>
-          <Show when={status()} fallback={<span class="st-muted">…</span>}>
-            {(s) => (
-              <Show when={s().supported} fallback={<span class="st-muted">{t('settings.general.inSystemSettings')}</span>}>
-                <Show
-                  when={s().isDefault}
-                  fallback={
-                    <>
-                      <span class="st-muted">{t('settings.general.notDefault')}</span>
-                      <button class="btn secondary st-field-action" onClick={() => void make()}>
-                        {t('settings.general.makeDefault')}
-                      </button>
-                    </>
-                  }
-                >
-                  <span>{t('settings.general.isDefault')}</span>
-                </Show>
-              </Show>
-            )}
-          </Show>
+          <DefaultMailApp />
         </Field>
-      <Show when={msg()}>
-          <Field label="">
-            <span class="st-status error">{msg()}</span>
-          </Field>
-        </Show>
       </SettingsGroup>
       <SettingsGroup title={t('settings.general.anotherComputer')}>
         <Field label={t('settings.general.settings')} class="st-field-top">
@@ -1613,7 +1511,11 @@ function TroubleshootingSection() {
       <Field label={t('settings.troubleshooting.updates')}>
         <Show
           when={updateStatus()?.supported}
-          fallback={<span class="st-muted" classList={{ 'st-unknown': !updateStatus() }}>{t('settings.troubleshooting.builtHere')}</span>}
+          fallback={
+            <span class="st-muted" classList={{ 'st-unknown': !updateStatus() }}>
+              {updateStatus()?.flatpak ? t('settings.troubleshooting.flatpak') : t('settings.troubleshooting.builtHere')}
+            </span>
+          }
         >
           <label class="st-check">
             <input type="checkbox" checked={autoUpdates()} onChange={(e) => setAutoUpdates(e.currentTarget.checked)} />

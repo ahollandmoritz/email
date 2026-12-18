@@ -336,16 +336,30 @@ const SCENES = [
     },
   },
   {
-    // A conversation: a reply of yours in Sent, hidden here, as a row where it falls.
+    // A row's right-click menu: the action bar's buttons, for a message that isn't the open one.
+    name: 'row-menu',
+    async run({ page, shot }) {
+      await openRow(page, '.row:has-text("Morning Brief")');
+      await page.locator('.folder-layer .row').nth(2).click({ button: 'right' });
+      await page.waitForSelector('.ctx-menu');
+      await page.waitForTimeout(200);
+      await shot(page);
+    },
+  },
+  {
+    // A conversation: a reply of yours in Sent, shown under the message it answers by that
+    // message's tab.
     name: 'conversation',
     async run({ page, shot }) {
       const rows = page.locator('.folder-layer .row');
-      const sent = page.locator('.reveal-row[data-reveal="show"]', { hasText: 'in Sent' });
-      for (let i = 0; i < 10 && !(await sent.count()); i++) {
+      const tab = page.locator('.conv-scroll .cm-seam');
+      for (let i = 0; i < 10 && !(await tab.count()); i++) {
         await rows.nth(i).click();
         await page.waitForSelector('.conv-scroll .card-slot');
         await page.waitForTimeout(300);
       }
+      await tab.first().click();
+      await page.waitForTimeout(300);
       await bodyShown(page);
       await shot(page);
     },
@@ -389,6 +403,123 @@ const SCENES = [
       // The first two accounts folded (their Inbox counts on their headers): the muted one in sight.
       for (const email of ['john.doe@example.com', 'john@example.org']) await page.click(`.account-head:has(.account-name:text-is("${email}"))`);
       await page.waitForTimeout(300);
+      await shot(page);
+    },
+  },
+  {
+    // A conversation as a chat (#131): each message's new text in a bubble, the box at the bottom.
+    name: 'chat',
+    query: '&chat',
+    themes: ['light', 'dark'],
+    async run({ page, shot }) {
+      await page.click('.row:has-text("Saturday")');
+      await page.locator('.chat-switch').click();
+      await page.locator('.chat-row.last.mine').last().waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      await page.waitForTimeout(700);
+      await shot(page);
+    },
+  },
+  {
+    // Reply on an earlier bubble in a chat: what it answers over the box, the answer being written.
+    name: 'chat-reply',
+    query: '&chat',
+    async run({ page, shot }) {
+      await page.click('.row:has-text("Saturday")');
+      await page.locator('.chat-switch').click();
+      await page.locator('.chat-row.last.mine').last().waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      // The chat settles at its end first (a scroll closes the menu), then a bubble well in view.
+      await page.waitForTimeout(1000);
+      await page.locator('.chat-row:not(.mine) .chat-bubble', { hasText: 'How about 9' }).click({ button: 'right' });
+      // (By where it is: the menu's opening animation is held still here, so it never "settles".)
+      const item = await page.locator('.ctx-menu .vm-item', { hasText: /^Reply$/ }).boundingBox();
+      await page.mouse.click(item.x + item.width / 2, item.y + item.height / 2);
+      await page.keyboard.type('Sounds good, count me in');
+      await page.waitForTimeout(700);
+      await shot(page);
+    },
+  },
+  {
+    // Reactions in a chat (#131): Jim's ❤️ under John's reply, and React's row over Jim's first.
+    name: 'chat-reactions',
+    query: '&chat',
+    async run({ page, shot }) {
+      await page.click('.row:has-text("Seed library")');
+      await page.locator('.chat-switch').click();
+      await page.locator('.chat-react').waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      await page.locator('.chat-row:not(.mine) .chat-bubble').first().click({ button: 'right' });
+      // (By where it is: the menu's opening animation is held still here, so it never "settles".)
+      const item = await page.locator('.ctx-menu .vm-item', { hasText: 'React' }).boundingBox();
+      await page.mouse.click(item.x + item.width / 2, item.y + item.height / 2);
+      await page.locator('.chat-react-pop').waitFor();
+      await page.waitForTimeout(500);
+      await shot(page);
+    },
+  },
+  {
+    // Chats (#131): every conversation shown as a chat, beside the sidebar, one open.
+    name: 'chats',
+    query: '&chat',
+    async run({ page, shot }) {
+      for (const subject of ['Hike on Sunday?', 'Seed library', 'Saturday']) {
+        await page.click(`.row:has-text("${subject}")`);
+        await page.locator('.chat-switch').click();
+        await page.locator('.chat-row').first().waitFor();
+      }
+      await page.locator('.sidebar-top-btns button[aria-label^="Chats"]').click();
+      await page.waitForFunction(() => document.querySelectorAll('.chat-list-row').length === 3);
+      await page.click('.chat-list-row:has-text("Saturday")');
+      await page.locator('.chat-row.last.mine').last().waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      await page.waitForTimeout(700);
+      await shot(page);
+    },
+  },
+  {
+    // A chat's picture, clicked: over the window.
+    name: 'chat-picture',
+    query: '&chat',
+    async run({ page, shot }) {
+      await page.click('.row:has-text("Hike on Sunday?")');
+      await page.locator('.chat-switch').click();
+      await page.locator('.chat-row .chat-pic').first().waitFor();
+      await page.waitForFunction(() => !document.querySelector('.chat-bubble.loading'));
+      await page.locator('.chat-row .chat-pic').first().click();
+      await page.locator('.pic-view img').waitFor();
+      await page.waitForTimeout(500);
+      await shot(page);
+    },
+  },
+  {
+    // The setup questions, asked once when Email is new here: the keys, each set's own.
+    name: 'onboarding',
+    query: '&onboarding',
+    async run({ page, shot }) {
+      await page.locator('.setup-questions').waitFor();
+      await page.locator('.setup-questions .btn.primary').click();
+      await page.locator('.setup-questions input[name="ob-preset"]').first().waitFor();
+      await page.waitForTimeout(300);
+      await shot(page);
+    },
+  },
+  {
+    // An account just added: how it shows and its new mail, asked once.
+    name: 'account-setup',
+    query: '&onboarding',
+    async run({ page, shot }) {
+      await page.evaluate(() => localStorage.setItem('onboarding.answered', JSON.stringify(['theme', 'keys', 'pictures', 'computer'])));
+      await page.reload();
+      await page.waitForSelector('.row');
+      await page.keyboard.press('Control+Comma');
+      await page.click('.settings .st-nav-item:has-text("Accounts")');
+      await page.click('button:has-text("+ Add account")');
+      await page.fill('input[placeholder="you@example.com"]', 'jane.doe@example.org');
+      await page.locator('input[type="password"]').first().fill('pw');
+      await page.click('button:has-text("Add Account")');
+      await page.locator('.account-setup').waitFor({ timeout: 15000 });
+      await page.waitForTimeout(400);
       await shot(page);
     },
   },

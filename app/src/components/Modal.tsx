@@ -1,4 +1,4 @@
-import { onCleanup, onMount, type JSX } from 'solid-js';
+import { createSignal, onCleanup, onMount, type JSX } from 'solid-js';
 import { Portal } from 'solid-js/web';
 
 // Every dialog (Settings, a confirmation, Export, Add account…) is a Modal: one way of opening
@@ -11,6 +11,9 @@ const MENUS = '.sel-menu, .st-color-panel';
 
 /** The open dialogs' backdrops, oldest first: the last is the one on top. */
 const open: HTMLElement[] = [];
+const [count, setCount] = createSignal(0);
+/** How many dialogs are open (what asks something by itself waits for none). */
+export const openDialogs = count;
 
 /** Whether `backdrop` is the dialog on top: the one Esc (and other keys) are for. */
 export function isTopDialog(backdrop: Element | null | undefined): boolean {
@@ -42,6 +45,7 @@ export function Modal(props: {
   let card!: HTMLDivElement;
   onMount(() => {
     open.push(back);
+    setCount(open.length);
     // On the window, first: a dialog under this one (also listening) mustn't take the key.
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || !isTopDialog(back)) return;
@@ -56,6 +60,7 @@ export function Modal(props: {
     onCleanup(() => {
       window.removeEventListener('keydown', onKey, true);
       open.splice(open.indexOf(back), 1);
+      setCount(open.length);
     });
   });
   return (

@@ -18,6 +18,8 @@ mod default_mail;
 mod log_files;
 #[cfg(target_os = "macos")]
 mod login_item;
+#[cfg(target_os = "linux")]
+mod login_portal;
 mod mcp;
 mod notify;
 mod scroll_lift;
@@ -72,7 +74,7 @@ async fn list_messages(
     filter: Option<ListFilter>,
 ) -> Res<MessagePage> {
     let filter = filter.unwrap_or_default();
-    timed("list_messages", || core.list_messages_by(folder_id, sort.unwrap_or_default(), &filter, offset, limit)).map_err(err)
+    timed(format_args!("list_messages folder={folder_id} offset={offset} limit={limit}"), || core.list_messages_by(folder_id, sort.unwrap_or_default(), &filter, offset, limit)).map_err(err)
 }
 
 /// The groups the folder's list is shown in (see `Store::list_groups`).
@@ -86,7 +88,7 @@ async fn list_groups(
     bounds: Vec<i64>,
 ) -> Res<Vec<ListGroup>> {
     let filter = filter.unwrap_or_default();
-    timed("list_groups", || core.list_groups(folder_id, threaded, sort.unwrap_or_default(), &filter, &bounds)).map_err(err)
+    timed(format_args!("list_groups folder={folder_id} threaded={threaded} bounds={}", bounds.len()), || core.list_groups(folder_id, threaded, sort.unwrap_or_default(), &filter, &bounds)).map_err(err)
 }
 
 /// `allow_remote` is enforced by the reader's iframe CSP; the core always returns the same
@@ -262,7 +264,7 @@ async fn list_threads(
     filter: Option<ListFilter>,
 ) -> Res<ThreadPage> {
     let filter = filter.unwrap_or_default();
-    timed("list_threads", || core.list_threads(folder_id, thread_scope(scope, include_trash), &filter, offset, limit)).map_err(err)
+    timed(format_args!("list_threads folder={folder_id} offset={offset} limit={limit}"), || core.list_threads(folder_id, thread_scope(scope, include_trash), &filter, offset, limit)).map_err(err)
 }
 
 #[tauri::command]
@@ -273,7 +275,20 @@ async fn get_thread(
     scope: Option<ConversationScope>,
     include_trash: Option<bool>,
 ) -> Res<ThreadView> {
-    timed("get_thread", || core.thread_messages(thread_id, folder_id, thread_scope(scope, include_trash))).map_err(err)
+    timed(format_args!("get_thread thread={thread_id} folder={folder_id}"), || core.thread_messages(thread_id, folder_id, thread_scope(scope, include_trash))).map_err(err)
+}
+
+/// The conversations shown as chats (#131), of one account or all; `extra`: those marked on
+/// this computer (their server keeps no keywords).
+#[tauri::command]
+async fn list_chats(core: State<'_, Arc<Core>>, account_id: Option<i64>, extra: Vec<i64>, offset: u32, limit: u32) -> Res<ThreadPage> {
+    timed(format_args!("list_chats account={account_id:?} extra={} offset={offset} limit={limit}", extra.len()), || core.list_chats(account_id, &extra, offset, limit)).map_err(err)
+}
+
+/// Show a conversation as a chat on every device, or not (`Core::set_chat`).
+#[tauri::command]
+async fn set_chat(core: State<'_, Arc<Core>>, thread_id: i64, on: bool) -> Res<()> {
+    core.set_chat(thread_id, on).map_err(err)
 }
 
 #[tauri::command]
@@ -296,19 +311,58 @@ async fn account_storage(core: State<'_, Arc<Core>>) -> Res<Vec<AccountStorage>>
 }
 
 /// Run a read the window waits on, logging it when slow (to see whether reads slow down over a
-/// long session).
-fn timed<T>(what: &str, f: impl FnOnce() -> T) -> T {
+/// long session). `wait_ms` is the part spent waiting for the read connection while another
+/// read held it, `reads` how many times it was taken; `what` names the command and, for the
+/// common ones, its arguments (formatted only when logged).
+fn timed<T>(what: impl std::fmt::Display, f: impl FnOnce() -> T) -> T {
+    mail_core::store::take_read_wait();
     let started = std::time::Instant::now();
     let out = f();
     let ms = started.elapsed().as_millis() as u64;
+    let (wait, reads) = mail_core::store::take_read_wait();
     if ms > 200 {
-        tracing::info!(ms, "slow read: {what}");
+        tracing::info!(ms, wait_ms = wait.as_millis() as u64, reads, "slow read: {what}");
     }
     out
 }
 
 /// Every 15 minutes, how much memory the app holds and for how long it has run: shows whether a
 /// long session grows (`ps` works on Linux and macOS alike).
+/// The web view's page process can end on its own (WebKit stops it when one of its checks fails,
+/// or the system kills it for memory), and the window then stays blank for good, the app still
+/// syncing behind it: its page is loaded again. At most three times a minute for a window, so a
+/// page that ends as it loads doesn't go round for ever.
+fn reload_after_page_ended(label: &str) -> bool {
+    static ENDED: std::sync::Mutex<Vec<(String, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+    let now = std::time::Instant::now();
+    let mut ended = ENDED.lock().unwrap_or_else(|e| e.into_inner());
+    ended.retain(|(_, at)| now.duration_since(*at) < Duration::from_secs(60));
+    if ended.iter().filter(|(l, _)| l == label).count() >= 3 {
+        tracing::error!(window = label, "the page's process keeps ending; not loading it again");
+        return false;
+    }
+    ended.push((label.to_string(), now));
+    true
+}
+
+/// Linux: WebKitGTK says when the page's process has ended (see `reload_after_page_ended`).
+/// (macOS: Tauri's `on_web_content_process_terminate`, in `run`.)
+#[cfg(all(unix, not(target_os = "macos")))]
+fn reload_when_page_ends(window: &tauri::WebviewWindow) {
+    let label = window.label().to_string();
+    let _ = window.with_webview(move |wv| {
+        use webkit2gtk::WebViewExt;
+        wv.inner().connect_web_process_terminated(move |view, reason| {
+            tracing::warn!(window = %label, ?reason, "the page's process ended; loading the page again");
+            if reload_after_page_ended(&label) {
+                view.reload();
+            }
+        });
+    });
+}
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+fn reload_when_page_ends(_window: &tauri::WebviewWindow) {}
+
 async fn health_log() {
     let started = std::time::Instant::now();
     let mut tick = tokio::time::interval(Duration::from_secs(15 * 60));
@@ -1271,6 +1325,8 @@ async fn forward_events(app: tauri::AppHandle, core: Arc<Core>) {
     let mut folders_dirty: BTreeSet<i64> = BTreeSet::new();
     let mut accounts_dirty: BTreeSet<i64> = BTreeSet::new();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
+    let mut tally = ChangeTally::default();
+    let mut minute = tokio::time::interval(Duration::from_secs(60));
     loop {
         tokio::select! {
             ev = rx.recv() => match ev {
@@ -1309,40 +1365,124 @@ async fn forward_events(app: tauri::AppHandle, core: Arc<Core>) {
             },
             _ = tick.tick() => {
                 if !folders_dirty.is_empty() {
-                    let folder_ids = std::mem::take(&mut folders_dirty).into_iter().collect();
+                    let folder_ids: Vec<i64> = std::mem::take(&mut folders_dirty).into_iter().collect();
+                    tally.messages_changed(&folder_ids);
                     let _ = app.emit("messages-changed", FolderIdsPayload { folder_ids });
                 }
                 for account_id in std::mem::take(&mut accounts_dirty) {
+                    tally.folders_changed();
                     let _ = app.emit("folders-changed", AccountPayload { account_id });
+                }
+            }
+            _ = minute.tick() => {
+                if let Some(line) = tally.take_line() {
+                    tracing::info!("{line}");
                 }
             }
         }
     }
 }
 
+/// How often the window was told to read its lists again in the last minute, and for which
+/// folders: each notice makes it reload what it shows, so a log line when that happens often
+/// (more than [`ChangeTally::LOG_FROM`] times) shows what keeps it busy.
+#[derive(Default)]
+struct ChangeTally {
+    messages: u32,
+    /// Folder id → notices naming it.
+    folders: std::collections::BTreeMap<i64, u32>,
+    folder_lists: u32,
+}
+
+impl ChangeTally {
+    const LOG_FROM: u32 = 20;
+    /// Folders named in the line, the most often first.
+    const FOLDERS_SHOWN: usize = 8;
+
+    fn messages_changed(&mut self, folder_ids: &[i64]) {
+        self.messages += 1;
+        for id in folder_ids {
+            *self.folders.entry(*id).or_default() += 1;
+        }
+    }
+
+    fn folders_changed(&mut self) {
+        self.folder_lists += 1;
+    }
+
+    /// The line to log for the minute just past, if it had enough notices; starts a new minute.
+    fn take_line(&mut self) -> Option<String> {
+        let t = std::mem::take(self);
+        if t.messages + t.folder_lists <= Self::LOG_FROM {
+            return None;
+        }
+        let mut folders: Vec<(i64, u32)> = t.folders.into_iter().collect();
+        folders.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        let mut shown: Vec<String> = folders.iter().take(Self::FOLDERS_SHOWN).map(|(id, n)| format!("{id}: {n}")).collect();
+        if folders.len() > Self::FOLDERS_SHOWN {
+            shown.push(format!("{} more", folders.len() - Self::FOLDERS_SHOWN));
+        }
+        Some(format!(
+            "window told to reload in the last minute: messages-changed {} times (folder id: times, {}), folders-changed {} times",
+            t.messages,
+            shown.join(", "),
+            t.folder_lists
+        ))
+    }
+}
+
+#[cfg(test)]
+mod change_tally_tests {
+    use super::ChangeTally;
+
+    #[test]
+    fn a_busy_minute_is_logged_with_its_folders_the_most_often_first() {
+        let mut t = ChangeTally::default();
+        for _ in 0..ChangeTally::LOG_FROM {
+            t.messages_changed(&[7]);
+        }
+        assert_eq!(t.take_line(), None, "a quiet minute isn't logged");
+        assert_eq!(t.take_line(), None);
+        for i in 0..30 {
+            t.messages_changed(&[3, 12]);
+            if i % 2 == 0 {
+                t.messages_changed(&[5]);
+            }
+        }
+        for id in 20..30 {
+            t.messages_changed(&[id]);
+        }
+        t.folders_changed();
+        let line = t.take_line().unwrap();
+        assert_eq!(
+            line,
+            "window told to reload in the last minute: messages-changed 55 times (folder id: times, 3: 30, 12: 30, 5: 15, 20: 1, 21: 1, 22: 1, 23: 1, 24: 1, 5 more), folders-changed 1 times"
+        );
+        assert_eq!(t.take_line(), None, "each minute starts over");
+    }
+}
+
+/// Set while `cannot_open`'s message is up: the main window is gone, and with no window left
+/// the app would quit at once (on Linux before the message ever shows), so it waits for it.
+static SAYING_CANNOT_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The mail data can't be opened: say so in a window of its own (a panic would only show in a
 /// terminal, and launched from the desktop nothing at all), then quit when it's closed.
 fn cannot_open(app: &tauri::AppHandle, e: &anyhow::Error) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
     tracing::error!("opening the mail data: {e:#}");
+    SAYING_CANNOT_OPEN.store(true, std::sync::atomic::Ordering::SeqCst);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.destroy();
     }
+    // (GTK shows the title twice, as the window's and over the text: it says what happened,
+    // the text why and what to do.)
     let (title, text) = match e.downcast_ref::<mail_core::store::NewerDatabase>() {
-        Some(newer) if newer.step.is_some() => (
-            "Email needs updating",
-            format!(
-                "The mail on this computer was last opened by a newer version of Email, or by a test build with \
-                 changes this one doesn't have ({} is too old for it).\n\n\
-                 Install the latest version of Email to open it. Nothing has been changed.",
-                version_label()
-            ),
-        ),
         Some(_) => (
-            "Email needs updating",
+            "Email can't open your mail",
             format!(
-                "The mail on this computer was last opened by a newer version of Email ({} is too old for it).\n\n\
-                 Install the latest version of Email to open it. Nothing has been changed.",
+                "The mail database on this computer has changes this version of Email ({}) does not understand.\n\n\
+                 Try installing the newest version of Email.",
                 version_label()
             ),
         ),
@@ -1429,6 +1569,7 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
         .build()?;
 
     window_state::track(&window, saved, requested, window_state::MAIN);
+    reload_when_page_ends(&window);
     forget_cookies(window.clone());
 
     // macOS: closing the main window (⌘W, its close button) hides it, as Mac apps do: mail
@@ -1477,24 +1618,38 @@ fn start_at_login(app: tauri::AppHandle) -> Res<bool> {
     }
     #[cfg(not(target_os = "macos"))]
     {
+        // A Flatpak: through the Background portal (login_portal.rs).
+        #[cfg(target_os = "linux")]
+        if updater::in_flatpak() {
+            return Ok(login_portal::is_enabled(&app.path().app_data_dir().map_err(|e| e.to_string())?));
+        }
         use tauri_plugin_autostart::ManagerExt;
         app.autolaunch().is_enabled().map_err(|e| e.to_string())
     }
 }
 
+#[cfg(target_os = "macos")]
 #[tauri::command]
 fn set_start_at_login(app: tauri::AppHandle, on: bool) -> Res<()> {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = app;
-        login_item::set(on)
+    let _ = app;
+    login_item::set(on)
+}
+
+/// Async here: a Flatpak waits for the system's answer, which may be the user's, and the window
+/// doesn't stop meanwhile.
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+async fn set_start_at_login(app: tauri::AppHandle, on: bool) -> Res<()> {
+    #[cfg(target_os = "linux")]
+    if updater::in_flatpak() {
+        let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        return tauri::async_runtime::spawn_blocking(move || login_portal::set(&dir, on, STARTED_AT_LOGIN))
+            .await
+            .map_err(|e| e.to_string())?;
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        use tauri_plugin_autostart::ManagerExt;
-        let l = app.autolaunch();
-        if on { l.enable() } else { l.disable() }.map_err(|e| format!("Couldn't change starting at login: {e}"))
-    }
+    use tauri_plugin_autostart::ManagerExt;
+    let l = app.autolaunch();
+    if on { l.enable() } else { l.disable() }.map_err(|e| format!("Couldn't change starting at login: {e}"))
 }
 
 /// An export is running: the window asks whether to stop it and close (or, `quit`, quit).
@@ -1869,6 +2024,7 @@ async fn open_compose(app: tauri::AppHandle, draft_id: i64) -> Res<()> {
         .build()
         .map_err(|e| e.to_string())?;
     window_state::track(&window, saved, requested, window_state::COMPOSE);
+    reload_when_page_ends(&window);
     Ok(())
 }
 
@@ -1926,6 +2082,7 @@ async fn open_settings(app: tauri::AppHandle, at: Option<String>, account_id: Op
         .map_err(|e| e.to_string())?;
     tracing::info!(ms = asked.elapsed().as_millis() as u64, "settings window: made");
     window_state::track(&window, saved, requested, window_state::SETTINGS);
+    reload_when_page_ends(&window);
     {
         let w = window.clone();
         window.on_window_event(move |event| {
@@ -2059,6 +2216,14 @@ fn mail_image_protocol<R: tauri::Runtime>(ctx: tauri::UriSchemeContext<'_, R>, r
 pub fn run() {
 
     let builder = tauri::Builder::default();
+    // A window's page whose process ended: loaded again (see `reload_after_page_ended`).
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(|webview| {
+        tracing::warn!(window = webview.label(), "the page's process ended; loading the page again");
+        if reload_after_page_ended(webview.label()) {
+            let _ = webview.reload();
+        }
+    });
     #[cfg(target_os = "macos")]
     let builder = builder.menu(macos_menu).on_menu_event(|app, event| {
         let id = event.id().as_ref().to_string();
@@ -2244,6 +2409,8 @@ pub fn run() {
             settings_import,
             set_remote_sender,
             get_thread,
+            list_chats,
+            set_chat,
             update_password,
             change_smtp_server,
             set_keep_attachments,
@@ -2314,7 +2481,9 @@ pub fn run() {
         .run(|_app, _event| {
             // ⌘Q (or the like) with an export running: ask first.
             if let tauri::RunEvent::ExitRequested { api, code: None, .. } = &_event {
-                if ask_before_closing(_app, true) {
+                // The mail data couldn't be opened: its message is still to be read (closing it
+                // quits).
+                if SAYING_CANNOT_OPEN.load(std::sync::atomic::Ordering::SeqCst) || ask_before_closing(_app, true) {
                     api.prevent_exit();
                 }
             }

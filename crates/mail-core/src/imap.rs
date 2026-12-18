@@ -366,7 +366,7 @@ pub async fn connect(cfg: &ServerConfig) -> Result<Connection> {
 }
 
 async fn connect_inner(cfg: &ServerConfig) -> Result<Connection> {
-    let tcp = TcpStream::connect((cfg.host.as_str(), cfg.port))
+    let tcp = crate::net::connect(&cfg.host, cfg.port)
         .await
         .with_context(|| format!("connecting to {}:{}", cfg.host, cfg.port))?;
     tcp.set_nodelay(true)?;
@@ -607,19 +607,28 @@ impl Connection {
     }
 
     /// Fetch headers for a sequence-number range (newest-first chunking uses sequence numbers
-    /// because they are dense, so each chunk is exactly N messages regardless of UID gaps).
+    /// because they are dense, so each chunk is exactly N messages regardless of UID gaps). Each
+    /// answer is read as it comes, as in `fetch_flags`.
     pub async fn fetch_headers_seq(&mut self, range: &str) -> Result<Vec<HeaderRecord>> {
         let q = self.header_query();
-        let fetches: Vec<Fetch> = self.session.fetch(range, &q).await?.try_collect().await?;
-        let mut recs: Vec<HeaderRecord> = fetches.iter().filter_map(parse_header_fetch).collect();
+        let mut recs = Vec::new();
+        let mut fetches = self.session.fetch(range, &q).await?;
+        while let Some(f) = fetches.try_next().await? {
+            recs.extend(parse_header_fetch(&f));
+        }
+        drop(fetches);
         self.add_email_ids(&mut recs).await?;
         Ok(recs)
     }
 
     pub async fn fetch_headers_uid(&mut self, uid_range: &str) -> Result<Vec<HeaderRecord>> {
         let q = self.header_query();
-        let fetches: Vec<Fetch> = self.session.uid_fetch(uid_range, &q).await?.try_collect().await?;
-        let mut recs: Vec<HeaderRecord> = fetches.iter().filter_map(parse_header_fetch).collect();
+        let mut recs = Vec::new();
+        let mut fetches = self.session.uid_fetch(uid_range, &q).await?;
+        while let Some(f) = fetches.try_next().await? {
+            recs.extend(parse_header_fetch(&f));
+        }
+        drop(fetches);
         self.add_email_ids(&mut recs).await?;
         Ok(recs)
     }
@@ -688,13 +697,17 @@ impl Connection {
             Some(m) => format!("(UID FLAGS{gm}) (CHANGEDSINCE {m})"),
             None => format!("(UID FLAGS{gm})"),
         };
-        let fetches: Vec<Fetch> = self.session.uid_fetch(uid_range, &q).await?.try_collect().await?;
-        Ok(fetches
-            .iter()
-            .filter_map(|f| {
-                Some(crate::store::FlagChange { uid: f.uid?, remote_id: None, flags: flag_bits(f), keywords: keywords(f), labels: gmail_labels(f) })
-            })
-            .collect())
+        // Each answer read as it comes, not all of them kept first: without CONDSTORE this is
+        // every message in the folder, and each answer holds a buffer of a few KB (330 MB at
+        // the peak for 51,000 messages, kept by glibc afterwards).
+        let mut fetches = self.session.uid_fetch(uid_range, &q).await?;
+        let mut changes = Vec::new();
+        while let Some(f) = fetches.try_next().await? {
+            if let Some(uid) = f.uid {
+                changes.push(crate::store::FlagChange { uid, remote_id: None, flags: flag_bits(&f), keywords: keywords(&f), labels: gmail_labels(&f) });
+            }
+        }
+        Ok(changes)
     }
 
     pub async fn uid_search_all(&mut self) -> Result<Vec<u32>> {
@@ -780,8 +793,13 @@ impl Connection {
         Ok(f.flags().any(|x| matches!(x, async_imap::types::Flag::Custom(k) if k.eq_ignore_ascii_case(keyword))))
     }
 
+    /// Whether message `uid` is still in the selected folder (`UID SEARCH UID`).
+    async fn still_here(&mut self, uid: u32) -> Result<bool> {
+        Ok(self.session.uid_search(format!("UID {uid}")).await?.contains(&uid))
+    }
+
     async fn run_addressed(&mut self, op: &crate::actions::ServerOp) -> Result<()> {
-        use crate::actions::{ServerOp, quote};
+        use crate::actions::ServerOp;
         async fn store(c: &mut Connection, uid: u32, query: String) -> Result<()> {
             let r: Vec<Fetch> = c.session.uid_store(uid.to_string(), query).await?.try_collect().await?;
             drop(r);
@@ -791,19 +809,26 @@ impl Connection {
             ServerOp::Labels { folder, at, add, remove } => {
                 let uid = &imap_uid(at)?;
                 self.ensure_selected(folder).await?;
-                let list = |l: &[String]| l.iter().map(|x| quote(x)).collect::<Vec<_>>().join(" ");
-                if !add.is_empty() {
-                    store(self, *uid, format!("+X-GM-LABELS.SILENT ({})", list(add))).await?;
-                }
-                if !remove.is_empty() {
-                    store(self, *uid, format!("-X-GM-LABELS.SILENT ({})", list(remove))).await?;
+                for step in label_steps(add, remove) {
+                    match step {
+                        LabelStep::Copy(mailbox) => self.session.uid_copy(uid.to_string(), mailbox).await?,
+                        LabelStep::Store(query) => store(self, *uid, query).await?,
+                    }
                 }
             }
             ServerOp::Move { folder, at, target } => {
                 let uid = &imap_uid(at)?;
                 self.ensure_selected(folder).await?;
                 if self.caps.move_ext {
-                    self.session.uid_mv(uid.to_string(), target).await?;
+                    if let Err(e) = self.session.uid_mv(uid.to_string(), target).await {
+                        // Gmail sometimes answers a move it made with NO ("System Error
+                        // (Failure)"): the message has left this folder, so the move is done.
+                        // Still here, it's a real refusal.
+                        if !matches!(e, async_imap::error::Error::No(_)) || self.still_here(*uid).await? {
+                            return Err(e.into());
+                        }
+                        tracing::info!(folder, target, "the server refused a move it made: the message has left the folder");
+                    }
                 } else {
                     self.session.uid_copy(uid.to_string(), target).await?;
                     store(self, *uid, "+FLAGS.SILENT (\\Deleted)".into()).await?;
@@ -1307,6 +1332,33 @@ pub fn server_for(email: &str) -> Option<(&'static str, u16, crate::model::Provi
     })
 }
 
+/// One IMAP command of a Gmail label change (`ServerOp::Labels`).
+#[derive(Debug, PartialEq)]
+enum LabelStep<'a> {
+    /// A user label added by copying the message to its mailbox, by the name the folder list
+    /// has. Gmail answers OK to `+X-GM-LABELS` with a name it keeps for itself ("Chats") and
+    /// adds nothing; a copy goes to the very mailbox, or is refused (NO) when it's missing.
+    Copy(&'a str),
+    Store(String),
+}
+
+/// The commands of a label change, the additions first: a label is taken off only once the
+/// others are on, so a refused one leaves the message where it was rather than in none.
+/// System labels (`\Inbox`) are set with X-GM-LABELS, which has no mailbox for some of them.
+fn label_steps<'a>(add: &'a [String], remove: &[String]) -> Vec<LabelStep<'a>> {
+    use crate::actions::quote;
+    let list = |l: &[&String]| l.iter().map(|x| quote(x)).collect::<Vec<_>>().join(" ");
+    let (system, user): (Vec<&String>, Vec<&String>) = add.iter().partition(|l| l.starts_with('\\'));
+    let mut steps: Vec<LabelStep> = user.into_iter().map(|l| LabelStep::Copy(l)).collect();
+    if !system.is_empty() {
+        steps.push(LabelStep::Store(format!("+X-GM-LABELS.SILENT ({})", list(&system))));
+    }
+    if !remove.is_empty() {
+        steps.push(LabelStep::Store(format!("-X-GM-LABELS.SILENT ({})", list(&remove.iter().collect::<Vec<_>>()))));
+    }
+    steps
+}
+
 /// The UID an action is addressed to over IMAP. A service's id (Microsoft Graph's) can't be used
 /// here: refused, so it's dropped rather than tried again.
 fn imap_uid(at: &crate::actions::Remote) -> Result<u32> {
@@ -1323,6 +1375,27 @@ fn imap_uid(at: &crate::actions::Remote) -> Result<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gmail_label_is_added_by_a_copy_to_its_mailbox_before_the_old_one_comes_off() {
+        let s = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // A move to a label: copied there (refused if Gmail has no such mailbox), then out of Inbox.
+        let (add, remove) = (s(&["Chats"]), s(&["\\Inbox"]));
+        assert_eq!(
+            label_steps(&add, &remove),
+            vec![LabelStep::Copy("Chats"), LabelStep::Store("-X-GM-LABELS.SILENT (\\Inbox)".into())]
+        );
+        // Back to the Inbox from a label: the system label set by name, then the label off.
+        let (add, remove) = (s(&["\\Inbox"]), s(&["Work/2026"]));
+        assert_eq!(
+            label_steps(&add, &remove),
+            vec![
+                LabelStep::Store("+X-GM-LABELS.SILENT (\\Inbox)".into()),
+                LabelStep::Store("-X-GM-LABELS.SILENT (\"Work/2026\")".into()),
+            ]
+        );
+        assert_eq!(label_steps(&[], &s(&["Work"])), vec![LabelStep::Store("-X-GM-LABELS.SILENT (\"Work\")".into())]);
+    }
 
     #[test]
     fn an_action_addressed_by_a_service_id_is_refused_over_imap() {

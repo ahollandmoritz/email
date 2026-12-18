@@ -40,6 +40,10 @@ export interface ListNav {
   /** Drop several rows (own action on rows picked together) and select the row now where the
    *  first of them was (with `keepOpen`, the open row stays open: they weren't it). */
   removeMany(items: number[], keepOpen?: boolean): void;
+  /** Taken before `advance` or `removeMany` drop rows the core hasn't stored the removal of yet:
+   *  until the returned function is called (stored, or refused) a page read may still have
+   *  them, so it isn't shown but read again after. */
+  hold(): () => void;
   /** Pick all rows (Select All). */
   pickAll(): void;
   /** The ids of up to `n` loaded rows after row `id`, in order (none if it isn't loaded). */
@@ -178,6 +182,8 @@ export async function runAction(action: Action, o: RunOpts): Promise<void> {
   const many = removing && !!o.items?.length;
   // Search results acted on still match (in their new folder): they stay, shown anew after.
   const inSearch = searchActive();
+  // The list holds back pages read before the core has the change.
+  const settle = removing && (many ? !inSearch : o.advance && !inSearch) ? (nav?.hold() ?? (() => {})) : () => {};
   if (many) {
     if (!inSearch) nav?.removeMany(o.items!, o.keepOpen);
     setPicked(o.keepOpen ? [...picked()].filter((id) => !o.items!.includes(id)) : []);
@@ -203,6 +209,7 @@ export async function runAction(action: Action, o: RunOpts): Promise<void> {
   setRunning((n) => n + 1);
   try {
     const res = await applyAll(action, o);
+    settle();
     if (many && inSearch) nav?.refresh();
     if (action.kind === 'read' || action.kind === 'unread') {
       for (const id of o.ids) patchSelectedSummary(id, { unread: action.kind === 'unread' });
@@ -233,9 +240,11 @@ export async function runAction(action: Action, o: RunOpts): Promise<void> {
       lastUndo = entry;
     }
   } catch (e) {
+    settle();
     putBack();
     showToast({ kind: 'error', text: errorMessage(e) });
   } finally {
+    settle();
     setRunning((n) => n - 1);
   }
 }
@@ -278,10 +287,17 @@ export function undoLast(): boolean {
   return true;
 }
 
+/** What `advancePastRemoved` did: `putBack` puts the selection back (on undo); `settled` is
+ *  called once the core has the change, or refused it (see `ListNav.hold`). */
+export interface Advanced {
+  putBack: () => void;
+  settled: () => void;
+}
+
 /** A removal made outside the list (the sender pane) that takes the item open in the overview:
- *  select the next row in its place right away, as an own action does, and return how to put the
- *  selection back (on undo). Null when the open item stays where it is. */
-export async function advancePastRemoved(chosen: MessageSummary[]): Promise<(() => void) | null> {
+ *  select the next row in its place right away, as an own action does. Null when the open item
+ *  stays where it is. */
+export async function advancePastRemoved(chosen: MessageSummary[]): Promise<Advanced | null> {
   const nav = activeNav();
   if (!nav) return null;
   const ids = new Set(chosen.map((m) => m.id));
@@ -308,17 +324,19 @@ export async function advancePastRemoved(chosen: MessageSummary[]): Promise<(() 
       gone.push(id);
     }
     const prev = snapshot();
+    const settled = nav.hold();
     nav.removeMany(gone);
-    return back(prev, currentId());
+    return { putBack: back(prev, currentId()), settled };
   }
   const open = selectedMessageId();
   if (open == null || !ids.has(open)) return null;
   const prev = snapshot();
   // Search results span folders: a trashed message still matches, so keep it and step on.
+  const settled = searchActive() ? () => {} : nav.hold();
   if (searchActive()) nav.step();
   else if (chosen.length === 1) nav.advance();
   else nav.removeMany([...ids]);
-  return back(prev, currentId());
+  return { putBack: back(prev, currentId()), settled };
 }
 
 // ------------------------------------------------------------- reader header shortcuts
@@ -334,6 +352,7 @@ export type BarCommand =
   | 'reply'
   | 'replyAll'
   | 'forward'
+  | 'forwardAttachment'
   | 'tag-menu'
   | 'tag-clear'
   | 'snooze'
@@ -358,6 +377,7 @@ const BAR_COMMANDS: Record<string, BarCommand> = {
   reply: 'reply',
   'reply-all': 'replyAll',
   forward: 'forward',
+  'forward-attachment': 'forwardAttachment',
   'tag-menu': 'tag-menu',
   snooze: 'snooze',
 };

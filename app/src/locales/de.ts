@@ -278,6 +278,7 @@ export const de = {
       version: 'Version',
       updates: 'Updates',
       builtHere: 'Diese Kopie aktualisiert sich nicht selbst: Sie wurde auf diesem Computer gebaut oder bevor Updates eingeschaltet wurden. Kopien aus den GitHub-Releases tun das jetzt.',
+      flatpak: 'Diese Kopie ist ein Flatpak und aktualisiert sich daher nicht selbst: Installieren Sie das nächste aus der neuesten Version auf dieselbe Weise (flatpak install --user --reinstall Email_*.flatpak).',
       checkNow: 'Jetzt suchen',
       restart: 'Zum Aktualisieren neu starten',
       update: {
@@ -543,9 +544,12 @@ export const de = {
     replyAll: 'Allen antworten',
     forward: 'Weiterleiten',
     forwardAttachments: 'Als Anhänge weiterleiten',
+    forwardAttachment: 'Als Anhang weiterleiten',
     replyLatest: 'Auf die neueste Nachricht antworten (von {name})',
     replyAllLatest: 'Allen auf die neueste Nachricht antworten (von {name})',
     forwardLatest: 'Die neueste Nachricht weiterleiten (von {name})',
+    /** The Forward button's tooltip, under its name: {shift} is ⇧ or Shift. */
+    shiftForAttachment: '{shift}-Klick: als Anhang',
     noMessage: '{action}: hier keine Nachricht zum Beantworten',
     archive: 'Archivieren',
     archiveConversation: 'Die Unterhaltung archivieren',
@@ -784,6 +788,7 @@ export const de = {
     reply: 'Antworten',
     replyAll: 'Allen antworten',
     forward: 'Weiterleiten',
+    forwardAttachment: 'Als Anhang weiterleiten',
     archive: 'Archivieren',
     delete: 'Löschen',
     move: 'Verschieben nach…',
@@ -1550,8 +1555,6 @@ export const de = {
   addressBook: {
     title: 'Adressbuch',
     newContact: 'Neuer Kontakt',
-    backToMail: 'Zurück zu den E-Mails',
-    backToMailTitle: 'Zurück zu den E-Mails (Esc · {key})',
     search: 'Namen, Adressen, Firmen suchen…',
     searchLabel: 'Das Adressbuch durchsuchen',
     contacts: 'Kontakte',
