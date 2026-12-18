@@ -280,7 +280,7 @@ const IDLE: Duration = Duration::from_secs(90);
 
 /// The request sent; the connection, to read its answer from.
 async fn connect(headers: &[(&str, String)], body: &str) -> Result<tokio_rustls::client::TlsStream<TcpStream>> {
-    let tcp = tokio::time::timeout(Duration::from_secs(20), TcpStream::connect((HOST, 443)))
+    let tcp = tokio::time::timeout(Duration::from_secs(20), crate::net::connect(HOST, 443))
         .await
         .map_err(|_| anyhow!("Couldn't reach {HOST} (timed out)."))?
         .with_context(|| format!("connecting to {HOST}"))?;

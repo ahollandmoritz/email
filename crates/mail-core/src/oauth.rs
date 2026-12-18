@@ -320,7 +320,7 @@ pub(crate) async fn https_raw(
     body: &str,
     activity: Option<&crate::imap::Activity>,
 ) -> Result<(u16, String, Vec<u8>)> {
-    let tcp = tokio::time::timeout(Duration::from_secs(20), TcpStream::connect((host, 443)))
+    let tcp = tokio::time::timeout(Duration::from_secs(20), crate::net::connect(host, 443))
         .await
         .map_err(|_| anyhow!("connecting to {host} timed out"))?
         .with_context(|| format!("connecting to {host}"))?;

@@ -12,6 +12,7 @@ pub mod compose;
 pub mod contacts;
 pub mod graph;
 pub mod mime;
+pub mod net;
 pub mod oauth;
 pub mod model;
 pub mod partial;

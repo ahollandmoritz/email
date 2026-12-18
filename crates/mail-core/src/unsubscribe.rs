@@ -10,7 +10,6 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
 
 use crate::mime::{top_auth_results, without_comments};
 use crate::model::{UnsubscribeFailure, UnsubscribeMethod, UnsubscribeOutcome};
@@ -356,10 +355,11 @@ pub async fn one_click(url: &str) -> UnsubscribeOutcome {
             Err(e) => return Err(failed(Offline, format!("couldn't look up {host}: {e}"))),
         };
         // A name can point anywhere: never this computer or the local network.
-        let Some(addr) = addrs.into_iter().find(|a| crate::icons::is_public(a.ip())) else {
+        let addrs: Vec<SocketAddr> = addrs.into_iter().filter(|a| crate::icons::is_public(a.ip())).collect();
+        if addrs.is_empty() {
             return Err(failed(Failed, format!("{host} isn't on the internet (an address on this computer or the local network)")));
-        };
-        let tcp = TcpStream::connect(addr).await.map_err(|e| failed(Offline, format!("couldn't connect to {host}: {e}")))?;
+        }
+        let tcp = crate::net::connect_any(&host, &addrs).await.map_err(|e| failed(Offline, e.to_string()))?;
         let name = tokio_rustls::rustls::pki_types::ServerName::try_from(host.clone())
             .map_err(|e| failed(Failed, format!("{host}: {e}")))?;
         tokio_rustls::TlsConnector::from(crate::imap::tls_config())

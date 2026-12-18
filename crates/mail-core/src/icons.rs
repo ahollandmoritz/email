@@ -478,11 +478,13 @@ pub(crate) fn is_public(ip: IpAddr) -> bool {
 /// checked is the one connected to, so a name can't change its answer in between).
 async fn connect(host: &str, port: u16, public_only: bool) -> Result<TcpStream> {
     if !public_only {
-        return Ok(TcpStream::connect((host, port)).await?);
+        return Ok(crate::net::connect(host, port).await?);
     }
-    let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host, port)).await?.collect();
-    let addr = addrs.into_iter().find(|a| is_public(a.ip())).ok_or_else(|| anyhow!("{host} isn't a public address"))?;
-    Ok(TcpStream::connect(addr).await?)
+    let addrs: Vec<SocketAddr> = crate::net::lookup(host, port).await?.into_iter().filter(|a| is_public(a.ip())).collect();
+    if addrs.is_empty() {
+        return Err(anyhow!("{host} isn't a public address"));
+    }
+    Ok(crate::net::connect_any(host, &addrs).await?)
 }
 
 fn header(head: &str, name: &str) -> Option<String> {
