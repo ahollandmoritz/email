@@ -15,7 +15,6 @@ export const SETTINGS_KEYS: string[] = [
   'ui.showRecipientAddresses',
   'ui.pinFavorites',
   'ui.swipeOn',
-  'ui.swipePercent',
   'ui.swipeLeft',
   'ui.swipeRight',
   'ui.senderPictureLevel',

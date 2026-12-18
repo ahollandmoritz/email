@@ -10,7 +10,7 @@ import { setTheme, theme, THEMES } from '../lib/theme';
 import { setUndoSeconds, undoSeconds, UNDO_SECONDS } from '../lib/compose';
 import { pinFavorites, setPinFavorites } from '../lib/favorites';
 import { SWIPE_ACTIONS, type SwipeAction } from '../lib/swipe';
-import { SWIPE_PERCENT, setSwipeFlip, setSwipeLeft, setSwipeOn, setSwipePercent, setSwipeRight, swipeFlip, swipeLeft, swipeOn, swipePercent, swipeRight } from '../lib/swipeActions';
+import { setSwipeFlip, setSwipeLeft, setSwipeOn, setSwipeRight, swipeFlip, swipeLeft, swipeOn, swipeRight } from '../lib/swipeActions';
 import { SendSettings } from './SettingsImport';
 import { accountLogo, logoFromFile, setAccountLogo } from '../lib/accountLogos';
 import {
@@ -305,28 +305,6 @@ function TrackpadSection() {
       </Field>
       <Field label={t('settings.trackpad.right')} class="st-field-top">
         <Select value={swipeRight()} options={SWIPE_OPTIONS} onChange={setSwipeRight} label={t('settings.trackpad.right')} disabled={!swipeOn()} />
-      </Field>
-      <Field label={t('settings.trackpad.distance')} class="st-field-top">
-        <span class="st-range-row">
-          <input
-            class="st-range"
-            type="range"
-            min={SWIPE_PERCENT.min}
-            max={SWIPE_PERCENT.max}
-            step={SWIPE_PERCENT.step}
-            value={swipePercent()}
-            disabled={!swipeOn()}
-            aria-label={t('settings.trackpad.distance')}
-            onInput={(e) => setSwipePercent(Number(e.currentTarget.value))}
-          />
-          <span class="st-range-value">{t('settings.trackpad.percent', { percent: swipePercent() })}</span>
-          <button class="btn secondary" disabled={!swipeOn() || swipePercent() === SWIPE_PERCENT.normal} onClick={() => setSwipePercent(SWIPE_PERCENT.normal)}>
-            {t('settings.keyboard.default')}
-          </button>
-        </span>
-      </Field>
-      <Field label="">
-        <span class="st-muted st-field-note">{t('settings.trackpad.distanceNote')}</span>
       </Field>
       <Field label={t('settings.trackpad.direction')} class="st-field-top">
         <Choice checked={swipeFlip()} onChange={setSwipeFlip} label={t('settings.trackpad.flip')} note={t('settings.trackpad.flipNote')} />

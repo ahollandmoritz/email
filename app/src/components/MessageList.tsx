@@ -1,6 +1,6 @@
 import { type JSX, batch, on, createEffect, createMemo, createSelector, createSignal, For, Match, onCleanup, onMount, Show, Switch, untrack } from 'solid-js';
 import { createVirtualizer } from '@tanstack/solid-virtual';
-import { api, type Account, type Addr, type Folder, type ListSort, type MessageSummary, type SearchField, type ThreadSummary } from '../api';
+import { api, events, type Account, type Addr, type Folder, type ListSort, type MessageSummary, type SearchField, type ThreadSummary } from '../api';
 import { createPagedList } from '../lib/messageList';
 import { senderPictures } from '../lib/senderIcons';
 import { Avatar } from './Avatar';
@@ -104,8 +104,8 @@ import { TagDots, tintStyle } from './Tags';
 import { AccountDot, climbToParent, FolderCrumbs, folderPathLabel } from './FolderSwitcher';
 import { registerListNav, runAction, runShortcut } from '../lib/actions';
 import { startMessageDrag } from '../lib/messageDrag';
-import { newSwipe, swipeActs, swipeLetGo, swipeOffset, swipeProgress, swipeSide, swipeStep, wheelPixels, swipeWait, type Swipe, type SwipeAction } from '../lib/swipe';
-import { swipeFlip, swipeLeft, swipeOn, swipePercent, swipeRight } from '../lib/swipeActions';
+import { newSwipe, swipeActsOnLift, swipeOffset, swipePast, swipeProgress, swipeSide, swipeStep, wheelPixels, swipeWait, SWIPE_LIFT_HOLD_MS, type Swipe, type SwipeAction } from '../lib/swipe';
+import { swipeFlip, swipeLeft, swipeOn, swipeRight } from '../lib/swipeActions';
 import { commandFor, hint } from '../lib/shortcuts';
 import { hideToast, showToast } from './Toast';
 import { badgeFor, railOrder } from './Sidebar';
@@ -1349,10 +1349,10 @@ export function MessageList(props: {
     w.el.style.setProperty('--swipe-w', '0px');
     setTimeout(() => {
       if (swiping?.el === w.el && !swiping.g.done) return; // swiped again meanwhile
-      for (const k of ['swipe', 'swipeLabel', 'swipeKind', 'swipeArmed', 'release']) delete w.el.dataset[k];
+      for (const k of ['swipe', 'swipeLabel', 'swipeKind', 'swipeArmed', 'release', 'leaving']) delete w.el.dataset[k];
       for (const k of ['--swipe-x', '--swipe-w', '--swipe-p']) w.el.style.removeProperty(k);
       if (!swiping || swiping.el === w.el) setSwipeBar(null);
-    }, 200);
+    }, 450); // (after its spring back)
   }
   /** Acts on the row with message or conversation `id` (it may have moved by now). */
   async function swipeAct(id: number, action: SwipeAction) {
@@ -1390,6 +1390,7 @@ export function MessageList(props: {
     }
     swipeDraw = null;
     w.el.dataset.release = '';
+    w.el.dataset.leaving = '';
     w.el.style.setProperty('--swipe-x', `${side === 'left' ? -w.width : w.width}px`);
     w.el.style.setProperty('--swipe-w', `${w.width}px`);
     w.el.style.setProperty('--swipe-p', '1');
@@ -1419,21 +1420,34 @@ export function MessageList(props: {
       const dy = was - el.getBoundingClientRect().top;
       if (Math.abs(dy) < 1) continue;
       const to = Number(at[1]);
-      el.animate([{ transform: `translateY(${to + dy}px)` }, { transform: `translateY(${to}px)` }], { duration: 220, easing: 'cubic-bezier(.2,.7,.2,1)' });
+      el.animate([{ transform: `translateY(${to + dy}px)` }, { transform: `translateY(${to}px)` }], { duration: 340, easing: 'cubic-bezier(.3,1.35,.5,1)' });
     }
   }
+  /** With the system's word for the fingers lifting (the app says it has it: `scroll_lift.rs`,
+   *  or one has come: the tests send one), a swipe acts when they lift. Without, it acts when
+   *  the bar is full. */
+  let liftSeen = false;
+  let liftNative = false;
+  const lifting = () => liftSeen || liftNative;
   /** They let go: what the swipe does, or the row slides back. */
   function swipeDecide(w: NonNullable<typeof swiping>) {
-    const g = swipeLetGo(w.g);
-    const side = swipeSide(g);
+    const side = swipeSide(w.g);
     const action = side ? actionFor(side) : 'none';
     const it = model.row(w.i);
-    if (g.done || !side || action === 'none' || !it || !swipeActs(g, w.width, swipePercent() / 100)) {
-      w.g = { ...g, done: true };
+    if (w.g.done || !side || action === 'none' || !it || !swipeActsOnLift(w.g, w.width)) {
+      w.g = { ...w.g, done: true };
       if (!w.busy) swipeRelease(w);
       return;
     }
     swipeCommit(w, side, action, it.id);
+  }
+  function onLift() {
+    const w = swiping;
+    if (!w || w.g.axis !== 'x' || w.g.done || w.busy) return;
+    // (The last events may still be on their way to the page.)
+    setTimeout(() => {
+      if (swiping === w && !w.g.done && !w.busy) swipeDecide(w);
+    }, 60);
   }
   /** The row under the pointer, if any: where a gesture begins. */
   function swipeRowAt(e: WheelEvent): { el: HTMLElement; i: number } | null {
@@ -1453,10 +1467,11 @@ export function MessageList(props: {
     }
     let w = swiping;
     const [wx, dy] = wheelPixels(e, scrollEl.clientHeight);
-    const next = swipeStep(w.g, swipeFlip() ? -wx : wx, dy, e.timeStamp, Object.is(e.deltaX, -0));
+    const hold = lifting() ? SWIPE_LIFT_HOLD_MS : undefined;
+    const next = swipeStep(w.g, swipeFlip() ? -wx : wx, dy, e.timeStamp, hold);
     if (next.began && w.g.at !== -Infinity) {
       // A new swipe over the old one's momentum (or after its pause): on the row now under the
-      // pointer (the old one may have gone, and the rows moved up).
+      // pointer (the old one may have gone, and the rows moved up). One left short slides back.
       if (!w.g.done && !w.busy) swipeRelease(w);
       const at = swipeRowAt(e);
       if (!at) {
@@ -1471,9 +1486,8 @@ export function MessageList(props: {
     swipeTimer = setTimeout(() => {
       swiping = null;
       if (mine.busy) return; // on its way off: its own end puts it right
-      if (mine.g.axis === 'x' && !mine.g.done) swipeDecide(mine);
-      else swipeRelease(mine);
-    }, swipeWait(w.g));
+      swipeRelease(mine); // (left alone short of full: back it goes; for one that has acted, its end)
+    }, swipeWait(w.g, hold));
     // Up and down is the list scrolling, as ever.
     if (w.g.axis !== 'x') return;
     e.preventDefault();
@@ -1482,7 +1496,6 @@ export function MessageList(props: {
     const action = side ? actionFor(side) : 'none';
     const it = model.row(w.i);
     if (!side || action === 'none' || !it) return;
-    const at = swipePercent() / 100;
     if (w.el.dataset.swipe !== side || w.el.dataset.swipeKind !== action) {
       const says = swipeSays(action, it);
       w.el.dataset.swipe = side;
@@ -1491,15 +1504,18 @@ export function MessageList(props: {
       setSwipeBar({ id: it.id, side, kind: action, icon: says.icon, label: says.label });
     }
     delete w.el.dataset.release;
-    const p = swipeProgress(w.g, w.width, at);
-    // Taken the whole way: letting go now acts (the bar says so).
-    if (p >= 1) w.el.dataset.swipeArmed = '';
-    else delete w.el.dataset.swipeArmed;
-    const x = swipeOffset(w.g, w.width, at);
-    swipeDraw = { el: w.el, x, w: Math.abs(x), p };
+    const lift = lifting();
+    const x = swipeOffset(w.g, w.width, undefined, lift);
+    swipeDraw = { el: w.el, x, w: Math.abs(x), p: swipeProgress(w.g, w.width) };
     if (!swipeFrame) swipeFrame = requestAnimationFrame(drawSwipe);
-    // The fingers have let go (its momentum has begun): decide now, not when it has run down.
-    if (w.g.released) swipeDecide(w);
+    if (lift) {
+      // Lifting now would act (the icon grows to say so); it's decided when they lift.
+      if (swipeActsOnLift(w.g, w.width)) w.el.dataset.swipeArmed = '';
+      else delete w.el.dataset.swipeArmed;
+    } else if (swipePast(w.g, w.width)) {
+      // The bar is full: it acts, as the bar showed it would.
+      swipeCommit(w, side, action, it.id);
+    }
   }
   onCleanup(() => {
     clearTimeout(swipeTimer);
@@ -1508,6 +1524,12 @@ export function MessageList(props: {
 
   onMount(() => {
     scrollEl.addEventListener('wheel', onWheel, { passive: false });
+    void api.scrollLiftAvailable().then((yes) => (liftNative = yes));
+    const unLift = events.onScrollLift(() => {
+      liftSeen = true;
+      onLift();
+    });
+    onCleanup(() => void unLift.then((f) => f()));
     window.addEventListener('keydown', onKey);
     // Results mount while the user types; don't steal focus from the search field.
     // (Not away from the sender panel: opening a message there brings its folder up.)

@@ -183,13 +183,13 @@ const SCENES = [
     },
   },
   {
-    // Settings › Keyboard and trackpad › Trackpad: what swiping does, and how far it must go.
+    // Settings › Keyboard and trackpad › Trackpad: what swiping does.
     name: 'trackpad',
     async run({ page, shot }) {
       await page.keyboard.press('Control+Comma');
       await page.click('.st-nav-item:has-text("Keyboard and trackpad")');
       await page.click('.st-tab:has-text("Trackpad")');
-      await page.waitForSelector('.st-range');
+      await page.waitForSelector('.st-tab.on:has-text("Trackpad")');
       await shot(page);
     },
   },
