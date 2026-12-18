@@ -1234,7 +1234,7 @@ export function createMockBackend(): Backend {
     const trail =
       'data:image/svg+xml;base64,' +
       btoa(
-        '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160" viewBox="0 0 320 160"><rect width="320" height="160" fill="#dbe9d4"/>' +
+        '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 320 160"><rect width="320" height="160" fill="#dbe9d4"/>' +
           '<path d="M0 120 70 60 120 95 190 30 250 80 320 50V160H0Z" fill="#7aa36b"/><path d="M20 140C80 120 110 130 150 100S230 70 290 60" fill="none" stroke="#8a5a2b" stroke-width="4" stroke-dasharray="10 7"/>' +
           '<circle cx="290" cy="60" r="7" fill="#d9534f"/></svg>',
       );
