@@ -5,7 +5,7 @@
 //!
 //! Only builds made by CI with the signing key have the updater's configuration (see
 //! .github/workflows/build.yml): a build made on this computer has none, and never replaces
-//! itself (`enabled`).
+//! itself (`enabled`), and neither does a Flatpak.
 //!
 //! The frontend decides when to look (at start and every few hours, unless turned off in
 //! Settings) and calls `check_for_update`; the download is kept in memory until `install_update`.
@@ -21,7 +21,17 @@ use tokio::sync::Mutex;
 
 /// This build has the updater's configuration (made by CI with the signing key).
 pub fn enabled(config: &tauri::Config) -> bool {
+    // A Flatpak (flatpak/) is updated by installing the next one, and couldn't install a .deb
+    // from inside its sandbox anyway.
+    if in_flatpak() {
+        return false;
+    }
     config.plugins.0.get("updater").is_some_and(|c| !c.is_null())
+}
+
+/// Running as a Flatpak (Flatpak puts this file in every sandbox).
+pub fn in_flatpak() -> bool {
+    std::path::Path::new("/.flatpak-info").exists()
 }
 
 #[derive(Default)]
@@ -53,11 +63,13 @@ pub struct UpdateStatus {
     checked: Option<i64>,
     /// Why the last check or download failed.
     error: Option<String>,
+    /// A Flatpak: updated by installing the next one (Settings says so).
+    flatpak: bool,
 }
 
 async fn status(app: &AppHandle) -> UpdateStatus {
     let Some(state) = app.try_state::<Arc<UpdateState>>() else {
-        return UpdateStatus { supported: false, checking: false, ready: None, checked: None, error: None };
+        return UpdateStatus { supported: false, checking: false, ready: None, checked: None, error: None, flatpak: in_flatpak() };
     };
     let i = state.inner.lock().await;
     UpdateStatus {
@@ -66,6 +78,7 @@ async fn status(app: &AppHandle) -> UpdateStatus {
         ready: i.ready.as_ref().map(|r| r.0.version.clone()),
         checked: i.checked,
         error: i.error.clone(),
+        flatpak: false,
     }
 }
 

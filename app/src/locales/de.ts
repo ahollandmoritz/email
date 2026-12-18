@@ -262,6 +262,7 @@ export const de = {
       version: 'Version',
       updates: 'Updates',
       builtHere: 'Diese Kopie aktualisiert sich nicht selbst: Sie wurde auf diesem Computer gebaut oder bevor Updates eingeschaltet wurden. Kopien aus den GitHub-Releases tun das jetzt.',
+      flatpak: 'Diese Kopie ist ein Flatpak und aktualisiert sich daher nicht selbst: Installieren Sie das nächste aus der neuesten Version auf dieselbe Weise (flatpak install --user --reinstall Email_*.flatpak).',
       checkNow: 'Jetzt suchen',
       restart: 'Zum Aktualisieren neu starten',
       update: {

@@ -12,6 +12,12 @@ pub struct DefaultMail {
 }
 
 pub fn status(app: &tauri::AppHandle) -> DefaultMail {
+    // A Flatpak can't: there's no xdg-mime in its sandbox, and the desktop's choice of mail
+    // program is outside it. Its desktop entry handles mailto:, so the system's own settings
+    // offer it.
+    if crate::updater::in_flatpak() {
+        return DefaultMail { supported: false, is_default: false };
+    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     return DefaultMail { supported: true, is_default: imp::is_default(app) };
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -22,6 +28,9 @@ pub fn status(app: &tauri::AppHandle) -> DefaultMail {
 }
 
 pub fn make_default(app: &tauri::AppHandle) -> Result<(), String> {
+    if crate::updater::in_flatpak() {
+        return Err("A Flatpak can’t set this itself: choose Email for email links in your system’s default apps settings.".into());
+    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     return imp::make_default(app);
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]

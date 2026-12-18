@@ -1919,6 +1919,8 @@ export function createMockBackend(): Backend {
     ready: null,
     checked: null,
     error: null,
+    // `?flatpak`: a Flatpak, which doesn't update itself.
+    flatpak: typeof location !== 'undefined' && new URLSearchParams(location.search).has('flatpak'),
   };
   // `?demo`: for screenshots (scripts/screenshots.js): no test samples, sync already done,
   // nothing arriving or changing on its own.
@@ -3858,6 +3860,8 @@ export function createMockBackend(): Backend {
       if (acc) acc.displayName = name.trim() || acc.email;
     },
     async default_mail_status() {
+      // `?flatpak`: set in the system's settings, not from here.
+      if (mockUpdate.flatpak) return { supported: false, isDefault: false };
       return { supported: true, isDefault: mailDefault };
     },
     async make_default_mail() {

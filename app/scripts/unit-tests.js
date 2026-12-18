@@ -807,3 +807,15 @@ test('the release notes have a Linux row for each architecture', () => {
   // Without ARM files, no ARM row.
   assert.equal(row(notes(LINUX_FILES.slice(0, 3)), 'ARM64'), '');
 });
+
+test('each Linux row links its architecture’s Flatpak, with how to install it', () => {
+  const text = execFileSync('node', ['../.github/release-notes.js', '0.1.9', 'abc1234def', 'example/email', 'false'], {
+    encoding: 'utf8',
+    input: JSON.stringify({ assets: [...LINUX_FILES, 'Email_0.1.9_x86_64.flatpak', 'Email_0.1.9_aarch64.flatpak'].map((name) => ({ name })) }),
+  });
+  const row = (system) => text.split('\n').find((l) => l.startsWith(`| **Linux** (${system})`)) ?? '';
+  assert.match(row('x86-64'), /\[Flatpak\]\([^)]*Email_0\.1\.9_x86_64\.flatpak\)/);
+  assert.match(row('ARM64'), /\[Flatpak\]\([^)]*Email_0\.1\.9_aarch64\.flatpak\)/);
+  assert.doesNotMatch(row('x86-64'), /aarch64\.flatpak/);
+  for (const system of ['x86-64', 'ARM64']) assert.match(row(system), /flatpak install --user --reinstall/);
+});
