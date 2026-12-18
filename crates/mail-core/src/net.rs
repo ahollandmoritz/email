@@ -78,7 +78,14 @@ where
         tokio::select! {
             Some((addr, result)) = trying.next() => match result {
                 Ok(conn) => return Ok(conn),
-                Err(e) => errors.push((addr, e)),
+                Err(e) => {
+                    errors.push((addr, e));
+                    // The next starts now, not a stagger later, even while others are pending.
+                    if let Some(&addr) = addrs.get(next) {
+                        trying.push(attempt(addr));
+                        next += 1;
+                    }
+                }
             },
             _ = tokio::time::sleep(stagger), if next < addrs.len() => {
                 trying.push(attempt(addrs[next]));
@@ -157,6 +164,29 @@ mod tests {
         for want in ["imap.example.com", "2001:db8::1", "192.0.2.2", "IPv6", "firewall"] {
             assert!(text.contains(want), "{want} in {text}");
         }
+    }
+
+    /// A failure while another attempt is still pending starts the next at once too.
+    #[tokio::test]
+    async fn a_failure_moves_on_at_once_while_another_is_pending() {
+        let silent = a("[2001:db8::1]:443");
+        let refused = a("192.0.2.1:443");
+        let answers = a("[2001:db8::2]:443");
+        let started = Instant::now();
+        let got = race(&[silent, refused, answers], Duration::from_millis(500), |addr| async move {
+            if addr == silent {
+                std::future::pending::<io::Result<SocketAddr>>().await
+            } else if addr == refused {
+                Err(io::Error::new(io::ErrorKind::ConnectionRefused, "refused"))
+            } else {
+                Ok(addr)
+            }
+        })
+        .await;
+        assert_eq!(got.unwrap(), answers);
+        // One stagger (500 ms) to start the second; waiting another for the third would be 1 s.
+        let took = started.elapsed();
+        assert!(took < Duration::from_millis(750), "took {took:?}");
     }
 
     #[tokio::test]
