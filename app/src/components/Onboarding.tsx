@@ -1,10 +1,26 @@
 import { createEffect, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js';
+import { api, type AccountDetails } from '../api';
 import { t } from '../locales';
 import { accounts, setThreaded, threadedPref } from '../state';
-import { ask, asking, markAnswered, onboardingEnabled, skip, stopAskingNow, unanswered, type Question } from '../lib/onboarding';
+import {
+  accountAsked,
+  accountQueue,
+  ask,
+  asking,
+  markAnswered,
+  onboardingEnabled,
+  setAskNewAccounts,
+  skip,
+  stopAskingNow,
+  unanswered,
+  type Question,
+} from '../lib/onboarding';
 import { ownKeys, preset, PRESETS, presetHint, resetKeys, setPreset, type PresetId } from '../lib/shortcuts';
 import { Modal, openDialogs } from './Modal';
 import { Choice, DefaultMailApp, PictureLevels, StartAtLogin, ThemePicker } from './SettingsControls';
+import { Field, MarkField, NicknameField } from './Settings';
+import { AccountNotificationsTab } from './AccountNotifications';
+import { GoogleContactsField } from './GoogleContacts';
 
 // The setup questions (lib/onboarding.ts): a few choices worth making early, each the same
 // control as on its Settings page and applied as it's made, so Next through them all changes
@@ -17,7 +33,8 @@ const DELAY_MS = 1500;
 /** The main window's: asks the questions not answered yet, once nothing else is asking. */
 export function OnboardingHost() {
   createEffect(() => {
-    if (!onboardingEnabled || asking() || !accounts()?.length || openDialogs() > 0) return;
+    // (An account just added is asked about first.)
+    if (!onboardingEnabled || asking() || accountQueue().length || !accounts()?.length || openDialogs() > 0) return;
     if (!unanswered().length) return;
     const timer = setTimeout(() => ask(unanswered()), DELAY_MS);
     onCleanup(() => clearTimeout(timer));
@@ -123,6 +140,92 @@ function OnboardingDialog(props: { questions: Question[] }) {
         </button>
         <button class="btn primary" onClick={next}>
           {last() ? t('onboarding.done') : t('onboarding.next')}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+/** The main window's: asks about each account added, one at a time, once no other dialog is
+ *  open (the Microsoft offer goes first). Its details are read first, so the dialog opens whole. */
+export function AccountSetupHost() {
+  const [showing, setShowing] = createSignal<AccountDetails | null>(null);
+  createEffect(() => {
+    const id = accountQueue()[0];
+    if (id == null || showing() || openDialogs() > 0) return;
+    let gone = false;
+    // A moment, so a dialog opened along with the account (the Microsoft offer) is open first.
+    const timer = setTimeout(() => {
+      void api.accountDetails().then(
+        (all) => {
+          if (gone) return;
+          const d = all.find((x) => x.id === id);
+          if (d && openDialogs() === 0) setShowing(d);
+          else if (!d) accountAsked(id);
+        },
+        () => accountAsked(id),
+      );
+    }, 400);
+    onCleanup(() => {
+      gone = true;
+      clearTimeout(timer);
+    });
+  });
+  const close = (id: number) => {
+    setShowing(null);
+    accountAsked(id);
+  };
+  return (
+    <Show when={showing()} keyed>
+      {(d) => <AccountSetup d={d} onClose={() => close(d.id)} />}
+    </Show>
+  );
+}
+
+/** An account just added: its nickname and marker, its notifications, and for Gmail its contacts,
+ *  each as on its page in Settings › Accounts and saved as it's changed. */
+function AccountSetup(props: { d: AccountDetails; onClose: () => void }) {
+  const account = () => accounts()?.find((a) => a.id === props.d.id);
+  const [msg, setMsg] = createSignal<string | null>(null);
+  const never = () => {
+    setAskNewAccounts(false);
+    props.onClose();
+  };
+  return (
+    <Modal label={t('onboarding.account.label')} class="setup-questions account-setup" onClose={props.onClose} onBackdrop={false} focusCard>
+      <div class="modal-head">
+        <h2>{t('onboarding.account.title', { email: props.d.email })}</h2>
+      </div>
+      <div class="ob-body">
+        <p class="ob-intro">{t('onboarding.account.intro')}</p>
+        <Show when={account()}>
+          {(a) => (
+            <>
+              <h3 class="ob-title">{t('onboarding.account.looks')}</h3>
+              <NicknameField account={a()} onError={setMsg} />
+              <MarkField account={a()} onError={setMsg} />
+              <h3 class="ob-title ob-next">{t('onboarding.account.notifications')}</h3>
+              <AccountNotificationsTab d={props.d} onError={setMsg} />
+              <Show when={a().provider === 'gmail'}>
+                <h3 class="ob-title ob-next">{t('onboarding.account.contacts')}</h3>
+                <Field label={t('settings.account.googleContacts')}>
+                  <GoogleContactsField account={a()} />
+                </Field>
+              </Show>
+            </>
+          )}
+        </Show>
+      </div>
+      {/* Always there (no shift): why a change didn't take. */}
+      <p class="st-status error ob-msg" classList={{ 'ob-hidden': !msg() }} aria-live="polite">
+        {msg() ?? ''}
+      </p>
+      <div class="form-actions ob-actions">
+        <button class="link-btn ob-skip" onClick={never}>
+          {t('onboarding.account.dontAsk')}
+        </button>
+        <button class="btn primary" onClick={props.onClose}>
+          {t('onboarding.done')}
         </button>
       </div>
     </Modal>

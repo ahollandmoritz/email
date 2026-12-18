@@ -255,6 +255,9 @@ export const en = {
       setupQuestions: 'Setup questions',
       askAgain: 'Ask them again',
       askAgainNote: 'The questions asked when Email was new here: its look, its keys, sender pictures and this computer.',
+      newAccounts: 'New accounts',
+      askNewAccounts: 'Ask how to set up each account added',
+      askNewAccountsNote: 'Its nickname and marker, its notifications and, for Gmail, its contacts.',
     },
     notifications: {
       newMail: 'New mail',
@@ -1855,6 +1858,17 @@ export const en = {
     computer: {
       title: 'On this computer',
       intro: 'Open Email when you log in, so new mail is noticed, and have email links open in it.',
+    },
+    /** Asked about each account added. */
+    account: {
+      label: 'Set up an account',
+      title: 'Set up {email}',
+      intro: 'How this account shows, and how it tells you about new mail. Its page in Settings › Accounts has these and more.',
+      looks: 'How it shows',
+      notifications: 'New mail',
+      contacts: 'Contacts',
+      /** Turns this off for accounts added later (Settings › General turns it on again). */
+      dontAsk: 'Don’t ask for new accounts',
     },
   },
   /** The address book: its contacts, the one chosen, and whose contacts it lists. */

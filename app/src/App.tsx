@@ -72,7 +72,8 @@ import { ContactCard, ContactList, ContactsSession } from './components/Contacts
 import { sourcesToChoose } from './lib/contactSources';
 import { CompactHost } from './components/Compact';
 import { GraphOfferHost, offerGraph } from './components/GraphOffer';
-import { OnboardingHost } from './components/Onboarding';
+import { AccountSetupHost, OnboardingHost } from './components/Onboarding';
+import { askAboutAccount } from './lib/onboarding';
 import { AddAccountModal, Onboarding } from './components/AddAccount';
 import { ContextMenuHost, markFolderRead } from './components/ContextMenu';
 import { MessageDragGhost } from './components/MessageDragGhost';
@@ -321,7 +322,11 @@ export function App() {
   const added = (a: Account) => {
     setAddingAccount(false);
     // A Microsoft account: then whether to keep tags and snooze too (a sign-in of their own).
-    void onAccountAdded(a).then(() => offerGraph(a, 'added'));
+    // Then how to set it up (its name, marker, notifications…), once that's answered.
+    void onAccountAdded(a).then(() => {
+      offerGraph(a, 'added');
+      askAboutAccount(a.id);
+    });
   };
 
   const openReader = () => {
@@ -491,6 +496,7 @@ export function App() {
           <CompactHost />
           <GraphOfferHost />
           <OnboardingHost />
+          <AccountSetupHost />
           <FolderSwitcherHost />
           <Show when={addingAccount()}>
             <AddAccountModal onAdded={added} onClose={() => setAddingAccount(false)} />

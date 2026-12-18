@@ -40,7 +40,7 @@ import { autoUpdates, checkForUpdate, restartToUpdate, setAutoUpdates, updateSta
 import { AiSection } from './AiSettings';
 import { platform } from '../lib/platform';
 import { Modal } from './Modal';
-import { askAgain } from '../lib/onboarding';
+import { askAgain, askNewAccounts, setAskNewAccounts } from '../lib/onboarding';
 import { Choice, DefaultMailApp, PictureLevels, StartAtLogin, ThemePicker } from './SettingsControls';
 import { broadcast, endBoot, focusThisWindow, isSettingsWindow, onBroadcast, openSettingsWindow, requestCloseThisWindow, type SettingsAt } from '../lib/windows';
 import { isTauri } from '../api';
@@ -446,7 +446,7 @@ function MarkColor(props: { account: Account; onPick: (color: string | null) => 
 /** The account's nickname, how the app names it (the sidebar, favorites, its marker's letter);
  *  empty: its address. Not the name its mail goes out under: that's in the addresses table.
  *  Saved when changed. */
-function NicknameField(props: { account: Account; onError: (text: string) => void }) {
+export function NicknameField(props: { account: Account; onError: (text: string) => void }) {
   return (
     <Field label={t('settings.account.nickname')}>
       <input
@@ -468,7 +468,7 @@ function NicknameField(props: { account: Account; onError: (text: string) => voi
   );
 }
 
-function MarkField(props: { account: Account; onError: (text: string) => void }) {
+export function MarkField(props: { account: Account; onError: (text: string) => void }) {
   const mark = () => accountMark(props.account);
   const save = async (letter: string | null, color: string | null) => {
     try {
@@ -778,7 +778,7 @@ function SmtpField(props: { d: AccountDetails; fixed?: boolean; onMessage: (m: {
   );
 }
 
-function Field(props: { label: string; class?: string; children: JSX.Element }) {
+export function Field(props: { label: string; class?: string; children: JSX.Element }) {
   return (
     <div class={props.class ? `st-field ${props.class}` : 'st-field'}>
       <span class="st-field-label">{props.label}</span>
@@ -1225,6 +1225,14 @@ function GeneralSection() {
             </button>
             <span class="st-muted st-field-note">{t('settings.general.askAgainNote')}</span>
           </div>
+        </Field>
+        <Field label={t('settings.general.newAccounts')} class="st-field-top">
+          <Choice
+            checked={askNewAccounts()}
+            onChange={setAskNewAccounts}
+            label={t('settings.general.askNewAccounts')}
+            note={t('settings.general.askNewAccountsNote')}
+          />
         </Field>
       </SettingsGroup>
       <SettingsGroup title={t('settings.general.appearance')}>

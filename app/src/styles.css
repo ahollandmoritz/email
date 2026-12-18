@@ -9359,3 +9359,11 @@ body.dragging-message iframe {
 .ob-hidden {
   visibility: hidden;
 }
+/* After an account is added (AccountSetup): Settings' rows, under titled parts. */
+.ob-title.ob-next {
+  margin-top: 18px;
+}
+.ob-msg {
+  min-height: 1.4em;
+  margin: 8px 0 0;
+}

@@ -1,6 +1,6 @@
 import { createSignal } from 'solid-js';
 import { isTauri } from '../api';
-import { localSetting } from './settings';
+import { localSetting, onUnlessOff } from './settings';
 
 // The setup questions (components/Onboarding.tsx): a few choices worth making early, asked once
 // a moment after the main window first has an account. Each question has an id; the ones
@@ -49,6 +49,25 @@ export function ask(questions: Question[]): void {
 
 export function stopAskingNow(): void {
   setAsking(null);
+}
+
+// ------------------------------------------------------------- each account added
+
+/** Each account added is asked about (its name and marker, notifications…) unless "Don't ask
+ *  for new accounts" turned it off; Settings › General turns it back on. */
+export const [askNewAccounts, setAskNewAccounts] = localSetting('onboarding.newAccounts', onUnlessOff);
+
+/** Accounts added, not asked about yet: one at a time, once no other dialog is open. */
+const [accountQueue, setAccountQueue] = createSignal<number[]>([]);
+export { accountQueue };
+
+/** Just added: ask about it (after the Microsoft offer, before the questions above). */
+export function askAboutAccount(id: number): void {
+  if (onboardingEnabled && askNewAccounts() && !accountQueue().includes(id)) setAccountQueue([...accountQueue(), id]);
+}
+
+export function accountAsked(id: number): void {
+  setAccountQueue(accountQueue().filter((x) => x !== id));
 }
 
 /** Settings › General: every question again, now. */

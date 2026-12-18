@@ -477,6 +477,25 @@ const SCENES = [
     },
   },
   {
+    // An account just added: how it shows and its new mail, asked once.
+    name: 'account-setup',
+    query: '&onboarding',
+    async run({ page, shot }) {
+      await page.evaluate(() => localStorage.setItem('onboarding.answered', JSON.stringify(['theme', 'keys', 'pictures', 'computer'])));
+      await page.reload();
+      await page.waitForSelector('.row');
+      await page.keyboard.press('Control+Comma');
+      await page.click('.settings .st-nav-item:has-text("Accounts")');
+      await page.click('button:has-text("+ Add account")');
+      await page.fill('input[placeholder="you@example.com"]', 'jane.doe@example.org');
+      await page.locator('input[type="password"]').first().fill('pw');
+      await page.click('button:has-text("Add Account")');
+      await page.locator('.account-setup').waitFor({ timeout: 15000 });
+      await page.waitForTimeout(400);
+      await shot(page);
+    },
+  },
+  {
     // Its Notifications tab, muted: the other choices kept, but off meanwhile.
     name: 'mute-settings',
     query: '&shared',

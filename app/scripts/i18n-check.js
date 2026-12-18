@@ -26,6 +26,9 @@ const ONBOARDING = [
   'onboarding.theme.title', 'onboarding.theme.intro', 'onboarding.keys.title', 'onboarding.keys.intro', 'onboarding.keys.example',
   'onboarding.keys.own', 'onboarding.keys.conversations', 'onboarding.keys.conversationsNote', 'onboarding.pictures.title',
   'onboarding.pictures.intro', 'onboarding.computer.title', 'onboarding.computer.intro',
+  'settings.general.newAccounts', 'settings.general.askNewAccounts', 'settings.general.askNewAccountsNote',
+  'onboarding.account.label', 'onboarding.account.title', 'onboarding.account.intro', 'onboarding.account.looks',
+  'onboarding.account.notifications', 'onboarding.account.contacts', 'onboarding.account.dontAsk',
 ];
 export const NOT_YET = {
   da: [...CHAT, ...HIDDEN, ...VIEWS, ...ONBOARDING],

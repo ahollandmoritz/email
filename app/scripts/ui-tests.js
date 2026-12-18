@@ -1161,6 +1161,48 @@ describe('the setup questions', () => {
     }
   });
 
+  test('an account added: its name, marker and notifications asked; Don’t ask for new accounts stops it', async () => {
+    const { page, errors, close } = await open({
+      threaded: false,
+      query: '&onboarding',
+      // (The questions of the first start answered already.)
+      init: () => localStorage.setItem('onboarding.answered', JSON.stringify(['theme', 'keys', 'pictures', 'computer'])),
+    });
+    try {
+      const add = async (email) => {
+        await page.keyboard.press('ControlOrMeta+,');
+        await page.locator('.settings .st-nav-item', { hasText: 'Accounts' }).click().catch(() => {});
+        await page.getByRole('button', { name: '+ Add account' }).click();
+        await page.fill('input[placeholder="you@example.com"]', email);
+        await page.locator('input[type="password"]').first().fill('pw');
+        await page.getByRole('button', { name: 'Add Account' }).click();
+        await page.waitForSelector(`.sidebar .account-name:has-text("${email}")`, { timeout: 15000 });
+      };
+      await add('ann@mail.example.net');
+      const dialog = page.locator('.account-setup');
+      await dialog.waitFor();
+      assert.match(await dialog.locator('h2').textContent(), /Set up ann@mail\.example\.net/);
+      // Its nickname, saved as on its Settings page.
+      await dialog.locator('input[aria-label="Nickname"]').fill('Ann');
+      await dialog.locator('input[aria-label="Nickname"]').press('Tab');
+      await page.waitForSelector('.sidebar .account-name:has-text("Ann")');
+      assert.equal(await dialog.locator('input[name="notify-new-mail"]').count(), 1);
+      await dialog.locator('.ob-skip').click();
+      await dialog.waitFor({ state: 'detached' });
+      // The next account isn't asked about.
+      await add('bob@mail.example.net');
+      await page.waitForTimeout(1500);
+      assert.equal(await dialog.count(), 0);
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'General' }).click();
+      const ask = page.locator('.st-level', { hasText: 'Ask how to set up each account added' }).locator('input');
+      assert.equal(await ask.isChecked(), false);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
   test('Skip closes them for good; Settings › General asks them again', async () => {
     const { page, errors, close } = await open({ threaded: false, query: '&onboarding' });
     try {
