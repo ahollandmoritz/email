@@ -26,6 +26,10 @@ import { de } from '../src/locales/de.ts';
 import { zhCN } from '../src/locales/zh-CN.ts';
 import { uiTextProblems } from './ui-text-check.js';
 import { catalogProblems, i18nProblems } from './i18n-check.js';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const a = (addr, name = null) => ({ name, addr });
 const addrs = (list) => list.map((x) => x.addr);
@@ -766,4 +770,40 @@ test("an email's queries on its frame's height are answered for a frame as tall 
     tallFrameMedia(html),
     `<style>.a{color:red}@media screen and (max-width: 767px) and (max-width: 0px){.t{width:360px}}</style><style media="(max-width: 0px)">.u{}</style><p>orientation: landscape</p>`,
   );
+});
+
+// The release scripts (.github/): what CI writes for the updates and the release's notes.
+const LINUX_FILES = ['Email_0.1.9_amd64.deb', 'Email-0.1.9-1.x86_64.rpm', 'Email_0.1.9_amd64.AppImage', 'Email_0.1.9_arm64.deb', 'Email-0.1.9-1.aarch64.rpm', 'Email_0.1.9_aarch64.AppImage'];
+
+test('latest.json hands each Linux architecture its own files', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sigs-'));
+  try {
+    for (const f of LINUX_FILES) writeFileSync(join(dir, `${f}.sig`), `sig of ${f}`);
+    const out = JSON.parse(execFileSync('node', ['../.github/latest-json.js', dir, '0.1.9', 'abc1234', 'https://x'], { encoding: 'utf8' }));
+    const file = (key) => out.platforms[key]?.url.replace('https://x/', '');
+    assert.equal(file('linux-x86_64-deb'), 'Email_0.1.9_amd64.deb');
+    assert.equal(file('linux-x86_64-rpm'), 'Email-0.1.9-1.x86_64.rpm');
+    assert.equal(file('linux-x86_64-appimage'), 'Email_0.1.9_amd64.AppImage');
+    assert.equal(file('linux-aarch64-deb'), 'Email_0.1.9_arm64.deb');
+    assert.equal(file('linux-aarch64-rpm'), 'Email-0.1.9-1.aarch64.rpm');
+    assert.equal(file('linux-aarch64-appimage'), 'Email_0.1.9_aarch64.AppImage');
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test('the release notes have a Linux row for each architecture', () => {
+  const notes = (names) =>
+    execFileSync('node', ['../.github/release-notes.js', '0.1.9', 'abc1234def', 'example/email', 'false'], {
+      encoding: 'utf8',
+      input: JSON.stringify({ assets: names.map((name) => ({ name })) }),
+    });
+  const row = (text, system) => text.split('\n').find((l) => l.startsWith(`| **Linux** (${system})`)) ?? '';
+  const both = notes(LINUX_FILES);
+  assert.match(row(both, 'x86-64'), /amd64\.deb.*x86_64\.rpm/s);
+  assert.doesNotMatch(row(both, 'x86-64'), /arm64|aarch64/);
+  assert.match(row(both, 'ARM64'), /aarch64\.AppImage.*arm64\.deb.*aarch64\.rpm/s);
+  assert.doesNotMatch(row(both, 'ARM64'), /amd64|x86_64/);
+  // Without ARM files, no ARM row.
+  assert.equal(row(notes(LINUX_FILES.slice(0, 3)), 'ARM64'), '');
 });
