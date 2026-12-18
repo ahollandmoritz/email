@@ -1472,33 +1472,32 @@ export function MessageList(props: {
     w.el.style.setProperty('--swipe-w', `${w.width}px`);
     w.el.style.setProperty('--swipe-p', '1');
     setTimeout(() => {
-      const before = rowTops();
-      void swipeAct(id, action).finally(() => {
-        glideRows(before);
-        swipeRelease(w);
-      });
+      // The gap closes first: the rows below slide up over it, and only then is the message
+      // removed (the list is already as it will be, so nothing jumps).
+      void closeGap(w.el).then((held) =>
+        swipeAct(id, action).finally(() => {
+          // Canceled once the list has drawn without the row (the rows are then where they were held).
+          requestAnimationFrame(() => requestAnimationFrame(() => held.forEach((a) => a.cancel())));
+          swipeRelease(w);
+        }),
+      );
     }, 160);
   }
-  /** Where each row on screen is (by its id), to see afterward which have moved. */
-  function rowTops(): Map<string, number> {
-    const m = new Map<string, number>();
-    for (const el of scrollEl.querySelectorAll<HTMLElement>('.row[data-id]')) m.set(el.dataset.id!, el.getBoundingClientRect().top);
-    return m;
-  }
-  /** Rows that moved up because one went (a swipe's delete or archive) glide to their new
-   *  place instead of jumping there. The list places a row by `translateY`, so each one is
-   *  animated from where it was to where it is. */
-  function glideRows(before: Map<string, number>) {
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  /** The rows below `gone` (which has slid off) slide up by its height, and stay there until
+   *  the returned animations are canceled. The list places a row by `translateY`. Resolves
+   *  when they have arrived. */
+  function closeGap(gone: HTMLElement): Promise<Animation[]> {
+    const place = (el: HTMLElement) => Number(/translateY\(([-\d.]+)px\)/.exec(el.style.transform)?.[1] ?? NaN);
+    const top = place(gone);
+    const h = gone.getBoundingClientRect().height;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || Number.isNaN(top) || !h) return Promise.resolve([]);
+    const held: Animation[] = [];
     for (const el of scrollEl.querySelectorAll<HTMLElement>('.row[data-id]')) {
-      const was = before.get(el.dataset.id!);
-      const at = /translateY\(([-\d.]+)px\)/.exec(el.style.transform);
-      if (was === undefined || !at) continue;
-      const dy = was - el.getBoundingClientRect().top;
-      if (Math.abs(dy) < 1) continue;
-      const to = Number(at[1]);
-      el.animate([{ transform: `translateY(${to + dy}px)` }, { transform: `translateY(${to}px)` }], { duration: 340, easing: 'cubic-bezier(.3,1.35,.5,1)' });
+      const y = place(el);
+      if (el === gone || !(y > top)) continue;
+      held.push(el.animate([{ transform: `translateY(${y}px)` }, { transform: `translateY(${y - h}px)` }], { duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' }));
     }
+    return Promise.all(held.map((a) => a.finished.catch(() => {}))).then(() => held);
   }
   /** With the system's word for the fingers lifting (the app says it has it: `scroll_lift.rs`,
    *  or one has come: the tests send one), a swipe acts when they lift. Without, it acts when
