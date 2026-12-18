@@ -1481,16 +1481,26 @@ export function MessageList(props: {
     setTimeout(() => {
       // The gap closes first: the rows below slide up over it, and only then is the message
       // removed (the list is already as it will be, so nothing jumps).
-      void closeGap(w.el).then((held) =>
-        swipeAct(id, action).finally(() => {
-          // The list has drawn without the row (its element may now hold the next one): in one
-          // step, the held rows are let go and the swipe's marks are taken off, with no slide.
+      void closeGap(w.el).then((held) => {
+        // The list is drawn by position, so once the row has left, its elements show other
+        // messages: the held rows and the swipe's marks are let go in that very step (before
+        // anything is painted), not when the core has answered, or the list would show a row
+        // out of place meanwhile.
+        const letGo = () => {
+          seen.disconnect();
+          held.forEach((a) => a.cancel());
+          swipeClear(w);
+        };
+        const seen = new MutationObserver(letGo);
+        seen.observe(scrollEl, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-id'] });
+        return swipeAct(id, action).finally(() => {
+          seen.disconnect();
           held.forEach((a) => a.cancel());
           // (One that was refused is still there: it slides back.)
           if (model.indexOfId(id) >= 0) swipeRelease(w);
           else swipeClear(w);
-        }),
-      );
+        });
+      });
     }, 160);
   }
   /** The rows below `gone` (which has slid off) slide up by its height, and its bar closes to nothing, and they stay so until
