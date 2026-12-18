@@ -51,6 +51,18 @@ main.wide { max-width: 56rem; }
 figure { margin: 1.2em 0 1.8em; }
 figure img, .hero img { display: block; width: 100%; height: auto; }
 figure.narrow { max-width: 40rem; }
+/* The Features page's pictures, two to a row (one on a narrow screen), each with a caption;
+   click one for it at full size. */
+.shots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr));
+  gap: 20px 24px;
+  align-items: start;
+  margin: 1.2em 0 1.8em;
+}
+.shots figure { margin: 0; }
+.shots img { border-radius: 6px; border: 1px solid var(--rule); }
+figcaption { font-size: 0.9rem; color: var(--muted); margin-top: 6px; }
 .hero { display: block; margin: 0 -8% 1.6em; }
 .toc { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 1em; }
 section { scroll-margin-top: 16px; }
