@@ -9298,3 +9298,64 @@ body.dragging-message iframe {
   flex: none;
   align-self: stretch;
 }
+/* Settings › General › Email links: the status, and the button at the end of the row. */
+.st-default-mail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: stretch;
+  min-height: 32px;
+}
+.st-field-value > .st-stack:has(> .st-default-mail) {
+  flex: 1;
+}
+/* The setup questions (Onboarding.tsx): one question at a time, the card the same size for
+   each, so Next and Back stay where they are. */
+.modal.setup-questions {
+  width: min(600px, calc(100vw - 48px));
+  max-width: none;
+}
+.ob-count {
+  font-size: 12.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.ob-body {
+  height: 380px;
+  overflow-y: auto;
+  font-size: 13px;
+}
+.ob-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.ob-intro {
+  margin: 0 0 16px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.ob-note {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+.ob-gap {
+  height: 18px;
+}
+.ob-label {
+  margin-bottom: 6px;
+  color: var(--text-3);
+}
+.ob-actions {
+  align-items: center;
+  margin-top: 16px;
+}
+.ob-skip {
+  margin-right: auto;
+  font-size: 13px;
+}
+.ob-hidden {
+  visibility: hidden;
+}

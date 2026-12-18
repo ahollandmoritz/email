@@ -1124,6 +1124,67 @@ describe('a busy sync', () => {
   });
 });
 
+describe('the setup questions', () => {
+  test('each choice applies as it’s made; Done closes them, and they aren’t asked again', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&onboarding' });
+    try {
+      const dialog = page.locator('.setup-questions');
+      await dialog.waitFor();
+      assert.match(await dialog.locator('.ob-count').textContent(), /1 of 4/);
+      // The theme: applied at once.
+      await dialog.locator('.st-theme', { hasText: 'Dark' }).first().click();
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.scheme), 'dark');
+      // Back stays in its place, hidden, on the first question: Next doesn't move.
+      const nextBox = await dialog.locator('.btn.primary').boundingBox();
+      await dialog.locator('.btn.primary').click();
+      assert.deepEqual(await dialog.locator('.btn.primary').boundingBox(), nextBox);
+      // The keys: each set shows its own.
+      const thunderbird = dialog.locator('.st-level', { hasText: 'Thunderbird' });
+      assert.match(await thunderbird.textContent(), /A archives/);
+      await thunderbird.locator('input').check();
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('ui.keyPreset'))), 'thunderbird');
+      await dialog.locator('.btn.primary').click();
+      // Sender pictures, then this computer: Done.
+      await dialog.locator('.st-level', { hasText: 'Your contacts’ photos' }).locator('input').check();
+      await dialog.locator('.btn.primary').click();
+      await dialog.locator('.btn.primary', { hasText: 'Done' }).click();
+      await dialog.waitFor({ state: 'detached' });
+      // Started again: not asked.
+      await page.reload();
+      await page.locator('.folder-layer .row').first().waitFor();
+      await page.waitForTimeout(2500);
+      assert.equal(await dialog.count(), 0);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.scheme), 'dark');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('Skip closes them for good; Settings › General asks them again', async () => {
+    const { page, errors, close } = await open({ threaded: false, query: '&onboarding' });
+    try {
+      const dialog = page.locator('.setup-questions');
+      await dialog.waitFor();
+      await dialog.locator('.btn.primary').click();
+      await dialog.locator('.ob-skip').click();
+      await dialog.waitFor({ state: 'detached' });
+      await page.reload();
+      await page.locator('.folder-layer .row').first().waitFor();
+      await page.waitForTimeout(2500);
+      assert.equal(await dialog.count(), 0);
+      await page.keyboard.press('ControlOrMeta+,');
+      await page.locator('.st-nav-item', { hasText: 'General' }).click();
+      await page.getByRole('button', { name: 'Ask them again' }).click();
+      await dialog.waitFor();
+      assert.match(await dialog.locator('.ob-count').textContent(), /1 of 4/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('a busy sync, archiving', () => {
   test('a message archived while a slow read is under way doesn’t come back for a moment', async () => {
     const { page, errors, close } = await open({ threaded: false });

@@ -252,6 +252,9 @@ export const en = {
       isDefault: 'Email opens email links (mailto:).',
       anotherComputer: 'Another computer',
       settings: 'Settings',
+      setupQuestions: 'Setup questions',
+      askAgain: 'Ask them again',
+      askAgainNote: 'The questions asked when Email was new here: its look, its keys, sender pictures and this computer.',
     },
     notifications: {
       newMail: 'New mail',
@@ -1821,6 +1824,38 @@ export const en = {
     waiting: 'Waiting for Microsoft…',
     /** The toast once it's on. */
     done: 'Tags and snooze are on for {email}',
+  },
+  /** The setup questions, asked once when Email is new here (Onboarding.tsx). */
+  onboarding: {
+    title: 'Set up Email',
+    /** Which question of how many. */
+    count: '{n} of {total}',
+    next: 'Next',
+    back: 'Back',
+    done: 'Done',
+    /** Closes them: none is asked again (Settings › General asks them all again). */
+    skip: 'Skip',
+    theme: {
+      title: 'How should Email look?',
+      intro: 'Choose a theme. Messages stay on white, as they were written.',
+    },
+    keys: {
+      title: 'Which keys are you used to?',
+      intro: 'There’s a key for everything. Start from the keys of a mail app you know; you can change any of them in Settings › Keyboard.',
+      /** Under each set of keys: its own keys for these. */
+      example: '{archive} archives, {remove} deletes, {next} and {prev} go to the next and previous message',
+      own: 'Choosing the other set starts the keys you changed over.',
+      conversations: 'Group messages into conversations',
+      conversationsNote: 'A message and its replies as one row, read together.',
+    },
+    pictures: {
+      title: 'Pictures beside each message?',
+      intro: 'They help tell senders apart at a glance. Each choice says what it looks up; Off is the most private.',
+    },
+    computer: {
+      title: 'On this computer',
+      intro: 'Open Email when you log in, so new mail is noticed, and have email links open in it.',
+    },
   },
   /** The address book: its contacts, the one chosen, and whose contacts it lists. */
   addressBook: {

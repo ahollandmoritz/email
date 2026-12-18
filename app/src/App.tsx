@@ -72,6 +72,7 @@ import { ContactCard, ContactList, ContactsSession } from './components/Contacts
 import { sourcesToChoose } from './lib/contactSources';
 import { CompactHost } from './components/Compact';
 import { GraphOfferHost, offerGraph } from './components/GraphOffer';
+import { OnboardingHost } from './components/Onboarding';
 import { AddAccountModal, Onboarding } from './components/AddAccount';
 import { ContextMenuHost, markFolderRead } from './components/ContextMenu';
 import { MessageDragGhost } from './components/MessageDragGhost';
@@ -489,6 +490,7 @@ export function App() {
           <SettingsHost />
           <CompactHost />
           <GraphOfferHost />
+          <OnboardingHost />
           <FolderSwitcherHost />
           <Show when={addingAccount()}>
             <AddAccountModal onAdded={added} onClose={() => setAddingAccount(false)} />

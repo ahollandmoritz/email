@@ -465,6 +465,18 @@ const SCENES = [
     },
   },
   {
+    // The setup questions, asked once when Email is new here: the keys, each set's own.
+    name: 'onboarding',
+    query: '&onboarding',
+    async run({ page, shot }) {
+      await page.locator('.setup-questions').waitFor();
+      await page.locator('.setup-questions .btn.primary').click();
+      await page.locator('.setup-questions input[name="ob-preset"]').first().waitFor();
+      await page.waitForTimeout(300);
+      await shot(page);
+    },
+  },
+  {
     // Its Notifications tab, muted: the other choices kept, but off meanwhile.
     name: 'mute-settings',
     query: '&shared',

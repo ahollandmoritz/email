@@ -2,6 +2,7 @@ import { createEffect, createSignal, on, Show } from 'solid-js';
 import { api, errorMessage, type Account } from '../api';
 import { parts, t } from '../locales';
 import { accounts, folderById, reloadAccounts } from '../state';
+import { asking } from '../lib/onboarding';
 import { Modal } from './Modal';
 import { showToast } from './Toast';
 
@@ -53,11 +54,15 @@ export function offerGraph(account: Account, why: Why): void {
 
 /** The main window's: the offer, and once per account on this computer, a while after start. */
 export function GraphOfferHost() {
+  // Not over the setup questions (Onboarding.tsx): once they're answered.
   createEffect(
-    on(accounts, (list) => {
-      if (!list || request()) return;
+    on([accounts, asking], ([list, questions]) => {
+      if (!list || request() || questions) return;
       const next = list.find((a) => needsGraph(a) && !asked().includes(a.email.toLowerCase()));
-      if (next) setTimeout(() => offerGraph(next, 'startup'), 3000);
+      if (next)
+        setTimeout(() => {
+          if (!asking()) offerGraph(next, 'startup');
+        }, 3000);
     }),
   );
   return (

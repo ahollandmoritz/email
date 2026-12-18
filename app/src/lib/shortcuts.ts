@@ -220,6 +220,16 @@ const [overrides, save] = localSetting<Record<string, Key[]>>(PREF, (raw) =>
   raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, Key[]>) : {},
 );
 
+/** The user has changed some keys (choosing another preset starts them over). */
+export const ownKeys = (): boolean => Object.keys(overrides()).length > 0;
+
+/** A preset's own first key for a command, as shown ('' when it has none): the setup questions
+ *  show each preset's keys, whichever is chosen. */
+export function presetHint(p: PresetId, id: string): string {
+  const k = PRESET_KEYS[p][id]?.[0];
+  return k ? label(k).join(platform === 'macos' ? '' : '+') : '';
+}
+
 /** Keys the user gave to some command: the preset's binding of them gives way. */
 const claimed = createRoot(() => createMemo(() => new Set(Object.values(overrides()).flat())));
 
