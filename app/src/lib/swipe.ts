@@ -65,6 +65,11 @@ export function wheelPixels(e: { deltaX: number; deltaY: number; deltaMode: numb
   return [e.deltaX * k, e.deltaY * k];
 }
 
+/** A step this small is never a new swipe over the momentum of one that has acted: the tail's
+ *  steps are whole pixels that jump about (1, 1, 3), and taking one for a swipe began one on
+ *  the row that had moved up under the pointer. */
+export const AGAIN_MIN = 6;
+
 /** How long without an event ends this gesture. */
 export const swipeWait = (s: Swipe, hold = SWIPE_HOLD_MS): number => (s.axis === 'x' && !s.done ? hold : SWIPE_QUIET_MS);
 
@@ -74,7 +79,7 @@ export const swipeWait = (s: Swipe, hold = SWIPE_HOLD_MS): number => (s.axis ===
 export function swipeStep(s: Swipe, dx: number, dy: number, at: number, hold = SWIPE_HOLD_MS): Swipe {
   const abs = Math.abs(dx);
   const pause = at - s.at > swipeWait(s, hold);
-  const again = !pause && s.done && abs > 2 && (abs > Math.max(2, s.last * 2) || (s.x !== 0 && dx * s.x < 0));
+  const again = !pause && s.done && abs >= AGAIN_MIN && (abs > s.last * 2 || (s.x !== 0 && dx * s.x < 0));
   const fresh = pause || again;
   const n = fresh ? newSwipe() : { ...s };
   n.began = fresh;

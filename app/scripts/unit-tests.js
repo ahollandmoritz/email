@@ -689,6 +689,15 @@ test('a swipe begun while the last one’s momentum goes on is a new one', () =>
   assert.equal(swipeStep(s, 2, 0, 600).began, true);
 });
 
+test('the end of a momentum tail, its steps jumping about by a pixel or two, is not a new swipe', () => {
+  let s = { ...wheel(newSwipe(), 12, 20, 0, 0, 8), done: true, last: 1 };
+  for (const [dx, at] of [[1, 100], [3, 116], [1, 132], [5, 148], [2, 164], [-2, 180], [-5, 196]]) {
+    s = swipeStep(s, dx, 0, at);
+    assert.equal(s.began, false, `a step of ${dx}`);
+    assert.equal(s.done, true);
+  }
+});
+
 test('where the fingers lifting is known, it acts by how far it went, or how fast', () => {
   // Half of a 400 px row: 200 px.
   const slow = (n) => wheel(newSwipe(), n, 5, 0, 0, 40);
